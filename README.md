@@ -124,6 +124,16 @@ bash setup.sh --repair    # Re-run every install step over an existing install
 
 Your manuscripts, canon files, and git history are never touched by an upgrade. If a migration fails, setup stops at that step, names what was applied and what was not, and leaves the recorded version at the last step that completed — so re-running resumes from there.
 
+### What an Upgrade Does to Files You Edited
+
+The forge records a checksum for every file it installs. On the next upgrade it compares each file against that record:
+
+- **Unchanged** — replaced silently. Nothing of yours is at stake.
+- **Edited by you** — your version is copied to `~/novels/.novel-forge/backups/` under a name that cannot collide with an earlier backup, and the path is printed in the upgrade summary. **Your changes are not merged forward.** Re-apply anything you still want.
+- **Installed before checksums existed** — treated as edited, so your first upgrade may produce backups of files you never touched. That is the safe direction to be wrong in.
+
+`opencode.json` is handled differently because you may have added your own entries. The forge updates only the servers it installed and leaves everything else alone. If the file cannot be parsed, it is backed up and replaced, and the summary says so.
+
 ### Custom Options
 
 ```bash
@@ -258,15 +268,20 @@ After setup, your novels repo:
 ├── AI Prompt.md                 # Prose style guide
 ├── opencode.json                # AI tool config
 ├── .opencode/skills/            # AI skills
+│   ├── chapter-review/          #   ↳ Staged review orchestrator
 │   ├── continuity-checker/      #   ↳ Canon enforcement
+│   ├── manuscript-processor/    #   ↳ DOCX conversion
+│   ├── narrative-workshop/      #   ↳ Narrative pattern reference
 │   ├── prose-auditor/           #   ↳ Style checking
-│   ├── world-bible/             #   ↳ Lore reference
-│   └── manuscript-processor/    #   ↳ DOCX conversion
+│   ├── story-memory/            #   ↳ Persistent editorial memory
+│   └── world-bible/             #   ↳ Lore reference
 ├── .novel-forge/                # Framework internals
 │   ├── watcher.sh               #   ↳ File watcher
 │   ├── platform.sh              #   ↳ OS detection
 │   ├── notify.sh                #   ↳ Notifications
 │   ├── intake.sh                #   ↳ Transactional intake
+│   ├── backups/                 #   ↳ Your edits, preserved on upgrade
+│   ├── deployed.manifest        #   ↳ What the forge installed
 │   └── templates/               #   ↳ New series templates
 ├── .inbox/                      # Intake jobs: tmp/, ready/, quarantine/
 │
