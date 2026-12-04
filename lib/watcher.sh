@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
 # watcher.sh — DropZone file watcher daemon for novel-forge
 #
-# Watches ~/DropZone/ for .zip files. When one appears:
-#   1. Validates zip safety (no path traversal)
-#   2. Creates .inbox/<zip-name-without-extension>/ (nukes if exists)
-#   3. Extracts zip contents there
-#   4. Removes the zip from DropZone
-#   5. Tells the running OpenCode server to process the inbox
+# Watches ~/DropZone/ for dropped manuscripts. Every accepted drop is handed to
+# the intake transaction in lib/intake.sh, which archives the source, extracts
+# into a private temporary directory, and publishes the job by atomic rename.
 #
-# This script is DUMB. It does not convert files, check series, or
-# make decisions. It only moves files and notifies OpenCode.
+# This script is DUMB. It does not convert files, check series, or make
+# editorial decisions. It observes the DropZone, serializes intake, and tells
+# OpenCode when a job is ready.
 
 set -euo pipefail
 
@@ -18,194 +16,144 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/platform.sh"
 # shellcheck source=lib/notify.sh
 source "${SCRIPT_DIR}/notify.sh"
+# shellcheck source=lib/intake.sh
+source "${SCRIPT_DIR}/intake.sh"
 
 # ─── Configuration ──────────────────────────────────────────────────────────
 
-# These can be overridden via environment variables
-NF_DROPZONE="${NF_DROPZONE:-${HOME}/DropZone}"
-NF_NOVELS_DIR="${NF_NOVELS_DIR:-${HOME}/novels}"
-NF_INBOX_DIR="${NF_NOVELS_DIR}/.inbox"
+nf_resolve_paths
+
 NF_OPENCODE_PORT="${NF_OPENCODE_PORT:-4096}"
 NF_OPENCODE_URL="http://localhost:${NF_OPENCODE_PORT}"
-
-# ─── Setup ──────────────────────────────────────────────────────────────────
-
-ensure_dirs() {
-  mkdir -p "$NF_DROPZONE"
-  mkdir -p "$NF_INBOX_DIR"
-}
-
-# ─── Zip Safety Check ──────────────────────────────────────────────────────
-
-# Validate that a zip file doesn't contain path traversal attacks (Zip Slip)
-# or absolute paths that could write outside the target directory.
-validate_zip_safety() {
-  local zip_path="$1"
-
-  # List all entries and check for dangerous paths
-  local bad_entries
-  bad_entries="$(unzip -l "$zip_path" 2>/dev/null | awk 'NR>3 && !/^-/ && NF>=4 {print $NF}' | grep -E '(^/|\.\./)')" || true
-
-  if [[ -n "$bad_entries" ]]; then
-    log_error "SECURITY: Zip file contains dangerous paths (path traversal):"
-    echo "$bad_entries" >&2
-    return 1
-  fi
-
-  return 0
-}
-
-# ─── Wait for File Complete ─────────────────────────────────────────────────
-
-# Wait until a file stops growing (copy is complete).
-# Checks file size twice with a delay; if size is stable, file is ready.
-wait_for_file_complete() {
-  local filepath="$1"
-  local max_wait=60  # seconds
-  local elapsed=0
-
-  while [[ $elapsed -lt $max_wait ]]; do
-    [[ -f "$filepath" ]] || return 1
-
-    local size1 size2
-    size1="$(stat -c%s "$filepath" 2>/dev/null || stat -f%z "$filepath" 2>/dev/null)" || return 1
-    sleep 2
-    size2="$(stat -c%s "$filepath" 2>/dev/null || stat -f%z "$filepath" 2>/dev/null)" || return 1
-
-    if [[ "$size1" == "$size2" && "$size1" -gt 0 ]]; then
-      return 0  # File size stable and non-zero
-    fi
-
-    elapsed=$((elapsed + 2))
-  done
-
-  log_warn "Timed out waiting for file to finish copying: $(basename "$filepath")"
-  return 1
-}
-
-# ─── Zip Processing ────────────────────────────────────────────────────────
-
-process_zip() {
-  local zip_path="$1"
-  local zip_filename
-  zip_filename="$(basename "$zip_path")"
-  local inbox_name="${zip_filename%.zip}"
-
-  log_info "Detected: ${zip_filename}"
-
-  # Wait for file to finish copying
-  if ! wait_for_file_complete "$zip_path"; then
-    log_error "File not ready or disappeared: ${zip_filename}"
-    return 1
-  fi
-
-  # Validate zip safety (Zip Slip protection)
-  if ! validate_zip_safety "$zip_path"; then
-    log_error "Rejecting unsafe zip file: ${zip_filename}"
-    nf_notify_error "Rejected ${zip_filename} — contains unsafe file paths."
-    return 1
-  fi
-
-  # Create inbox folder (nuke if exists)
-  local inbox_path="${NF_INBOX_DIR}/${inbox_name}"
-  if [[ -d "$inbox_path" ]]; then
-    log_info "Clearing existing inbox: ${inbox_name}"
-    rm -rf "$inbox_path"
-  fi
-  mkdir -p "$inbox_path"
-
-  # Extract zip contents
-  log_info "Extracting to .inbox/${inbox_name}/"
-  if ! unzip -q -o "$zip_path" -d "$inbox_path" 2>/dev/null; then
-    log_error "Failed to extract ${zip_filename}"
-    nf_notify_error "Failed to extract ${zip_filename}. Check if the zip file is valid."
-    rm -rf "$inbox_path"
-    return 1
-  fi
-
-  # Remove the zip from DropZone
-  rm -f "$zip_path"
-  log_ok "Extracted ${zip_filename} → .inbox/${inbox_name}/"
-
-  # Tell OpenCode to process
-  notify_opencode "$inbox_name"
-}
+NF_NOTIFY_ATTEMPTS="${NF_NOTIFY_ATTEMPTS:-3}"
+# Intake is serialized, so an unbounded notification blocks every later drop.
+# "opencode run --attach" against a stopped server waits indefinitely, so the
+# wait has to be bounded here rather than left to the client.
+NF_NOTIFY_TIMEOUT="${NF_NOTIFY_TIMEOUT:-60}"
 
 # ─── OpenCode Communication ────────────────────────────────────────────────
 
 notify_opencode() {
-  local inbox_name="$1"
-  local message="New manuscript files in .inbox/${inbox_name}/. Process them."
+  local job_id="$1"
+  local job_dir="${NF_INBOX_READY_DIR}/${job_id}"
+  local message="New manuscript job ready in .inbox/ready/${job_id}/. Read its manifest.json, then process the files in content/."
+  local attempt status out_file
 
   log_info "Notifying OpenCode..."
 
-  # Retry up to 3 times with backoff if OpenCode isn't reachable
-  local attempt
-  for attempt in 1 2 3; do
-    if "${NF_OPENCODE}" run --attach "${NF_OPENCODE_URL}" "${message}" 2>/dev/null; then
+  out_file="${job_dir}/.notify-output"
+
+  for ((attempt = 1; attempt <= NF_NOTIFY_ATTEMPTS; attempt++)); do
+    status=0
+    nf_run_with_timeout "$NF_NOTIFY_TIMEOUT" \
+      "${NF_OPENCODE}" run --attach "${NF_OPENCODE_URL}" "${message}" \
+      > "$out_file" 2>&1 || status=$?
+
+    if [[ $status -eq 0 ]]; then
+      rm -f "$out_file"
       log_ok "OpenCode notified."
       return 0
     fi
-    if [[ $attempt -lt 3 ]]; then
-      log_warn "OpenCode not reachable (attempt ${attempt}/3), retrying in ${attempt}0s..."
+
+    {
+      if [[ $status -eq 124 ]]; then
+        printf '%s attempt %d/%d timed out after %ss\n' \
+          "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$attempt" "$NF_NOTIFY_ATTEMPTS" "$NF_NOTIFY_TIMEOUT"
+      else
+        printf '%s attempt %d/%d failed with status %d\n' \
+          "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$attempt" "$NF_NOTIFY_ATTEMPTS" "$status"
+      fi
+      cat "$out_file"
+    } >> "${job_dir}/notify.log"
+    rm -f "$out_file"
+
+    if [[ $attempt -lt $NF_NOTIFY_ATTEMPTS ]]; then
+      log_warn "OpenCode not reachable (attempt ${attempt}/${NF_NOTIFY_ATTEMPTS}), retrying in $((attempt * 10))s..."
       sleep "$((attempt * 10))"
     fi
   done
 
-  log_warn "Could not reach OpenCode server at ${NF_OPENCODE_URL} after 3 attempts"
-  log_warn "Files are ready in .inbox/${inbox_name}/ — process manually when OpenCode is running."
-  nf_notify_error "OpenCode server not reachable. Files saved to .inbox/${inbox_name}/"
+  log_warn "Could not reach OpenCode at ${NF_OPENCODE_URL} after ${NF_NOTIFY_ATTEMPTS} attempts"
+  log_warn "Job remains in .inbox/ready/${job_id}/ — process it when OpenCode is running."
+  nf_notify_error "Your files were saved to .inbox/ready/${job_id}/ but review did not start: OpenCode is not reachable. Details are in that job's notify.log."
   return 1
+}
+
+# ─── Drop Handling ──────────────────────────────────────────────────────────
+
+handle_drop() {
+  local path="$1"
+
+  [[ -f "$path" ]] || return 0
+  nf_should_ignore_drop "$(basename "$path")" && return 0
+
+  if ! nf_acquire_lock "$NF_LOCK_TIMEOUT"; then
+    log_error "Skipping $(basename "$path"): could not acquire the intake lock"
+    return 1
+  fi
+
+  if nf_process_drop "$path"; then
+    nf_release_lock
+    notify_opencode "$NF_JOB_ID" ||
+      log_warn "Review was not started for job ${NF_JOB_ID}; the job is still in ready/."
+  else
+    nf_release_lock
+  fi
 }
 
 # ─── Watch Loop ─────────────────────────────────────────────────────────────
 
 watch_dropzone_linux() {
-  log_info "Watching ${NF_DROPZONE}/ for .zip files (inotifywait)..."
+  local filename
 
-  # Use close_write to ensure the file is fully written before processing.
-  # Also watch moved_to for files moved into the directory.
-  inotifywait -m -e close_write -e moved_to --format '%f' "$NF_DROPZONE" | while read -r filename; do
-    if [[ "$filename" == *.zip ]]; then
-      process_zip "${NF_DROPZONE}/${filename}"
-    fi
-  done
+  log_info "Watching ${NF_DROPZONE}/ (inotifywait)..."
+
+  # Process substitution, not a pipe: a piped `while read` runs its body in a
+  # subshell, where lock state and traps would not survive the iteration.
+  while IFS= read -r filename; do
+    handle_drop "${NF_DROPZONE}/${filename}"
+  done < <(inotifywait -m -q -e close_write -e moved_to --format '%f' "$NF_DROPZONE")
 }
 
 watch_dropzone_macos() {
-  log_info "Watching ${NF_DROPZONE}/ for .zip files (fswatch)..."
+  local filepath
 
-  # fswatch flags: -0 for null-delimited output
-  # Use --event flags if supported, fall back to basic monitoring
-  # The wait_for_file_complete function handles the "still copying" race condition
+  log_info "Watching ${NF_DROPZONE}/ (fswatch)..."
+
   if fswatch --help 2>&1 | grep -q -- '--event'; then
-    fswatch -0 --event Created --event Updated --event Renamed "$NF_DROPZONE" | while read -r -d '' filepath; do
-      if [[ "$filepath" == *.zip ]]; then
-        process_zip "$filepath"
-      fi
-    done
+    while IFS= read -r -d '' filepath; do
+      handle_drop "$filepath"
+    done < <(fswatch -0 --event Created --event Updated --event Renamed "$NF_DROPZONE")
   else
-    # Older fswatch without --event support
-    fswatch -0 "$NF_DROPZONE" | while read -r -d '' filepath; do
-      if [[ "$filepath" == *.zip ]]; then
-        process_zip "$filepath"
-      fi
-    done
+    while IFS= read -r -d '' filepath; do
+      handle_drop "$filepath"
+    done < <(fswatch -0 "$NF_DROPZONE")
   fi
+}
+
+sweep_dropzone() {
+  local existing
+
+  while IFS= read -r existing; do
+    [[ -n "$existing" ]] || continue
+    handle_drop "$existing"
+  done < <(find "$NF_DROPZONE" -maxdepth 1 -type f 2>/dev/null)
 }
 
 # ─── Main ───────────────────────────────────────────────────────────────────
 
 main() {
-  ensure_dirs
+  nf_intake_ensure_dirs
+  nf_install_lock_traps
 
   log_info "novel-forge watcher starting"
-  log_info "  DropZone:  ${NF_DROPZONE}"
-  log_info "  Inbox:     ${NF_INBOX_DIR}"
-  log_info "  OpenCode:  ${NF_OPENCODE_URL}"
+  log_info "  DropZone:   ${NF_DROPZONE}"
+  log_info "  Ready:      ${NF_INBOX_READY_DIR}"
+  log_info "  Quarantine: ${NF_INBOX_QUARANTINE_DIR}"
+  log_info "  Archive:    ${NF_ARCHIVE_DIR}"
+  log_info "  OpenCode:   ${NF_OPENCODE_URL}"
   echo ""
 
-  # Check that the file watcher tool is available
   local watcher_tool
   watcher_tool="$(detect_file_watcher)"
   if [[ "$watcher_tool" == "missing" ]]; then
@@ -218,17 +166,14 @@ main() {
     exit 1
   fi
 
-  # Also process any .zip files already sitting in DropZone
-  for existing_zip in "${NF_DROPZONE}"/*.zip; do
-    [[ -f "$existing_zip" ]] || continue
-    process_zip "$existing_zip"
-  done
+  sweep_dropzone
 
-  # Start watching
   case "$NF_OS" in
     linux) watch_dropzone_linux ;;
     macos) watch_dropzone_macos ;;
   esac
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  main "$@"
+fi
