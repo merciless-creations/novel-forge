@@ -46,7 +46,9 @@ NF_SHELL_CONFIG="$(detect_shell_config)"
 # ─── Tool Paths ─────────────────────────────────────────────────────────────
 
 # OpenCode binary — resolve dynamically, fall back to known location
-if command -v opencode &>/dev/null; then
+if [[ -n "${NF_OPENCODE:-}" ]]; then
+  : # caller supplied an explicit binary
+elif command -v opencode &>/dev/null; then
   NF_OPENCODE="$(command -v opencode)"
 elif [[ -x "${HOME}/.opencode/bin/opencode" ]]; then
   NF_OPENCODE="${HOME}/.opencode/bin/opencode"
@@ -178,6 +180,57 @@ elif [[ "$NF_SERVICE_MANAGER" == "launchd" ]]; then
   NF_SERVICE_DIR="${HOME}/Library/LaunchAgents"
 fi
 
+# ─── Intake Paths ───────────────────────────────────────────────────────────
+# Derived from HOME and NF_NOVELS_DIR. Callers that change either one must call
+# nf_resolve_paths again; the values are recomputed, never defaulted in place.
+
+nf_resolve_paths() {
+  NF_NOVELS_DIR="${NF_NOVELS_DIR:-${HOME}/novels}"
+  NF_DROPZONE="${NF_DROPZONE:-${HOME}/DropZone}"
+
+  NF_INBOX_DIR="${NF_NOVELS_DIR}/.inbox"
+  NF_INBOX_TMP_DIR="${NF_INBOX_DIR}/tmp"
+  NF_INBOX_READY_DIR="${NF_INBOX_DIR}/ready"
+  NF_INBOX_QUARANTINE_DIR="${NF_INBOX_DIR}/quarantine"
+
+  NF_ARCHIVE_DIR="${HOME}/.local/share/novel-forge/archive"
+  NF_ARCHIVE_INDEX="${NF_ARCHIVE_DIR}/.checksums"
+  NF_LOCK_PATH="${HOME}/.local/state/novel-forge/intake.lock"
+}
+
+nf_resolve_paths
+
+# ─── Content Identity ───────────────────────────────────────────────────────
+
+nf_sha256() {
+  local path="$1"
+
+  if command -v sha256sum &>/dev/null; then
+    sha256sum "$path" | awk '{print $1}'
+  elif command -v shasum &>/dev/null; then
+    shasum -a 256 "$path" | awk '{print $1}'
+  else
+    log_error "No SHA-256 tool available (need sha256sum or shasum)."
+    return 1
+  fi
+}
+
+nf_file_size() {
+  stat -c%s "$1" 2>/dev/null || stat -f%z "$1" 2>/dev/null
+}
+
+# Job identifiers are generated, never derived from a dropped filename.
+# The output contains only lowercase hexadecimal characters and hyphens.
+nf_new_job_id() {
+  if command -v uuidgen &>/dev/null; then
+    uuidgen | tr '[:upper:]' '[:lower:]'
+  elif [[ -r /proc/sys/kernel/random/uuid ]]; then
+    cat /proc/sys/kernel/random/uuid
+  else
+    printf '%s-%s-%s\n' "$(date -u +%s)" "$$" "${RANDOM}${RANDOM}"
+  fi
+}
+
 # ─── Utility Functions ──────────────────────────────────────────────────────
 
 log_info() {
@@ -254,4 +307,32 @@ prompt_secret() {
 
   # Safe variable assignment — no eval, no injection risk
   printf -v "$var_name" '%s' "$value"
+}
+
+# Bounded wait for a command, in place of timeout(1), which GNU coreutils
+# provides and macOS does not. Returns 124 when the command outlives the
+# budget, matching timeout(1) so callers can tell a slow command from a
+# failing one. Output redirection applied to this call reaches the command.
+nf_run_with_timeout() {
+  local seconds="$1"
+  shift
+
+  local pid waited=0
+
+  "$@" &
+  pid=$!
+
+  while kill -0 "$pid" 2> /dev/null; do
+    if [[ $waited -ge $seconds ]]; then
+      kill -TERM "$pid" 2> /dev/null
+      sleep 2
+      kill -KILL "$pid" 2> /dev/null
+      wait "$pid" 2> /dev/null || true
+      return 124
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+
+  wait "$pid"
 }
