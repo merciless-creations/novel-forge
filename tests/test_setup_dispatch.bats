@@ -1,0 +1,223 @@
+#!/usr/bin/env bats
+
+load 'helpers/common'
+
+setup() {
+  nf_sandbox_setup
+  NF_SETUP="${NF_REPO_ROOT}/setup.sh"
+}
+
+teardown() {
+  nf_sandbox_teardown
+}
+
+guard() {
+  run bash -c '
+    setup="$1"; dir="$2"
+    set --
+    source "$setup" > /dev/null 2>&1
+    is_removable_installer_dir "$dir"
+  ' _ "${NF_SETUP}" "$1"
+}
+
+make_installer_dir() {
+  local dir="$1"
+  mkdir -p "${dir}/lib" "${dir}/templates"
+  touch "${dir}/setup.sh" "${dir}/lib/platform.sh"
+}
+
+@test "status reports no installation when nothing is present" {
+  run bash "${NF_SETUP}" --status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no existing installation"* ]]
+}
+
+@test "status changes nothing" {
+  nf_fake_legacy_install
+  run bash "${NF_SETUP}" --status
+  [ "$status" -eq 0 ]
+  [ ! -e "${NF_INSTALL_MARKER}" ]
+}
+
+@test "status recognises an installation predating version markers" {
+  nf_fake_legacy_install
+  run bash "${NF_SETUP}" --status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"before version markers existed"* ]]
+}
+
+@test "status lists the missing components of an incomplete installation" {
+  nf_fake_partial_install
+  run bash "${NF_SETUP}" --status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"incomplete installation"* ]]
+  [[ "$output" == *"missing: ${HOME}/.local/bin/novel-forge-watcher"* ]]
+}
+
+@test "status reports an older marked installation as upgradable" {
+  mkdir -p "${NF_CONFIG_DIR}"
+  printf 'framework_version=0.1.5\n' > "${NF_INSTALL_MARKER}"
+  run bash "${NF_SETUP}" --status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"at version 0.1.5"* ]]
+}
+
+@test "status reports a marker from a newer installer" {
+  mkdir -p "${NF_CONFIG_DIR}"
+  printf 'framework_version=99.0.0\n' > "${NF_INSTALL_MARKER}"
+  run bash "${NF_SETUP}" --status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"newer than this installer"* ]]
+}
+
+@test "status fails without mutating when the marker cannot be classified" {
+  mkdir -p "${NF_CONFIG_DIR}"
+  printf 'installed_at=yesterday\n' > "${NF_INSTALL_MARKER}"
+  run bash "${NF_SETUP}" --status
+  [ "$status" -ne 0 ]
+  run cat "${NF_INSTALL_MARKER}"
+  [ "$output" = "installed_at=yesterday" ]
+}
+
+@test "upgrade migrates an installation predating version markers" {
+  nf_fake_legacy_install
+  run bash "${NF_SETUP}" --upgrade
+  [ "$status" -eq 0 ]
+  run grep -c '^framework_version=0.2.0$' "${NF_INSTALL_MARKER}"
+  [ "$output" = "1" ]
+}
+
+@test "upgrade records the novels directory it migrated" {
+  nf_fake_legacy_install
+  run bash "${NF_SETUP}" --upgrade
+  [ "$status" -eq 0 ]
+  run grep '^novels_dir=' "${NF_INSTALL_MARKER}"
+  [ "$output" = "novels_dir=${NF_NOVELS_DIR}" ]
+}
+
+@test "upgrade is idempotent" {
+  nf_fake_legacy_install
+  bash "${NF_SETUP}" --upgrade
+  run bash "${NF_SETUP}" --upgrade
+  [ "$status" -eq 0 ]
+  run grep -c '^framework_version=' "${NF_INSTALL_MARKER}"
+  [ "$output" = "1" ]
+}
+
+@test "upgrade reports how many steps it applied" {
+  nf_fake_legacy_install
+  run bash "${NF_SETUP}" --upgrade
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"1 step(s) applied"* ]]
+}
+
+@test "upgrade does not claim to have upgraded when nothing was pending" {
+  nf_fake_legacy_install
+  bash "${NF_SETUP}" --upgrade
+  run bash "${NF_SETUP}" --upgrade
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"No upgrade steps were needed"* ]]
+  [[ "$output" != *"step(s) applied"* ]]
+}
+
+@test "upgrade timestamps only the run that applied steps" {
+  nf_fake_legacy_install
+  bash "${NF_SETUP}" --upgrade
+  run grep '^upgraded_at=' "${NF_INSTALL_MARKER}"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ ^upgraded_at=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
+
+  local before
+  before="$(cat "${NF_INSTALL_MARKER}")"
+  bash "${NF_SETUP}" --upgrade
+  [ "$(cat "${NF_INSTALL_MARKER}")" = "$before" ]
+}
+
+@test "upgrade refuses to downgrade a newer installation" {
+  mkdir -p "${NF_CONFIG_DIR}"
+  printf 'framework_version=99.0.0\n' > "${NF_INSTALL_MARKER}"
+  run bash "${NF_SETUP}" --upgrade
+  [ "$status" -ne 0 ]
+  run grep '^framework_version=' "${NF_INSTALL_MARKER}"
+  [ "$output" = "framework_version=99.0.0" ]
+}
+
+@test "upgrade refuses an installation that is not there" {
+  run bash "${NF_SETUP}" --upgrade
+  [ "$status" -ne 0 ]
+  [ ! -e "${NF_INSTALL_MARKER}" ]
+}
+
+@test "a recorded novels directory is used when none is given" {
+  export NF_NOVELS_DIR="${HOME}/elsewhere"
+  nf_fake_legacy_install
+  bash "${NF_SETUP}" --novels-dir "${HOME}/elsewhere" --upgrade
+
+  unset NF_NOVELS_DIR
+  run bash "${NF_SETUP}" --status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Novels directory: ${HOME}/elsewhere"* ]]
+}
+
+@test "an explicit novels directory overrides the recorded one" {
+  mkdir -p "${NF_CONFIG_DIR}"
+  printf 'framework_version=0.2.0\nnovels_dir=%s/recorded\n' "${HOME}" > "${NF_INSTALL_MARKER}"
+  run bash "${NF_SETUP}" --novels-dir "${HOME}/explicit" --status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Novels directory: ${HOME}/explicit"* ]]
+}
+
+@test "help lists the actions and exits cleanly" {
+  run bash "${NF_SETUP}" --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"--status"* ]]
+  [[ "$output" == *"--upgrade"* ]]
+  [[ "$output" == *"--repair"* ]]
+}
+
+@test "an unknown option is rejected" {
+  run bash "${NF_SETUP}" --wat
+  [ "$status" -ne 0 ]
+}
+
+@test "the installer directory guard rejects the home directory" {
+  make_installer_dir "${HOME}"
+  guard "${HOME}"
+  [ "$status" -ne 0 ]
+}
+
+@test "the installer directory guard rejects an ancestor of home" {
+  local parent
+  parent="$(dirname "${HOME}")"
+  make_installer_dir "${parent}"
+  guard "${parent}"
+  [ "$status" -ne 0 ]
+}
+
+@test "the installer directory guard rejects the filesystem root" {
+  guard "/"
+  [ "$status" -ne 0 ]
+}
+
+@test "the installer directory guard rejects an empty path" {
+  guard ""
+  [ "$status" -ne 0 ]
+}
+
+@test "the installer directory guard rejects a directory that is not an installer" {
+  mkdir -p "${NF_TEST_TMP}/not-an-installer"
+  guard "${NF_TEST_TMP}/not-an-installer"
+  [ "$status" -ne 0 ]
+}
+
+@test "the installer directory guard accepts a genuine installer checkout" {
+  make_installer_dir "${NF_TEST_TMP}/checkout"
+  guard "${NF_TEST_TMP}/checkout"
+  [ "$status" -eq 0 ]
+}
+
+@test "the installer directory guard ignores a trailing slash" {
+  make_installer_dir "${NF_TEST_TMP}/checkout"
+  guard "${NF_TEST_TMP}/checkout/"
+  [ "$status" -eq 0 ]
+}

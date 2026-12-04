@@ -20,18 +20,43 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/platform.sh"
 source "${SCRIPT_DIR}/lib/notify.sh"
+source "${SCRIPT_DIR}/lib/version.sh"
+source "${SCRIPT_DIR}/lib/migrations.sh"
 
 # ─── Configuration ──────────────────────────────────────────────────────────
 
 NF_NOVELS_DIR="${NF_NOVELS_DIR:-${HOME}/novels}"
 NF_OPENCODE_PORT="${NF_OPENCODE_PORT:-4096}"
 NF_DROPZONE="${NF_DROPZONE:-${HOME}/DropZone}"
+NF_NOVELS_DIR_EXPLICIT=false
+NF_ACTION=auto
 
-# Parse command-line arguments
+usage() {
+  echo "Usage: bash setup.sh [OPTIONS]"
+  echo ""
+  echo "Without an action flag, setup detects what is already installed and"
+  echo "chooses between a fresh install, an upgrade, and a repair."
+  echo ""
+  echo "Actions:"
+  echo "  --status           Report the detected install state and exit. Changes nothing."
+  echo "  --upgrade          Migrate an existing installation to this version."
+  echo "  --repair           Re-run install steps for a damaged or incomplete installation."
+  echo ""
+  echo "Options:"
+  echo "  --novels-dir DIR   Where to create/use your novels repo (default: ~/novels)"
+  echo "  --port PORT        OpenCode web server port (default: 4096)"
+  echo "  --dropzone DIR     Where to drop zip files (default: ~/DropZone)"
+  echo "  --help, -h         Show this help message"
+  echo ""
+  echo "Installations made before version markers existed are found at the default"
+  echo "novels directory. Pass --novels-dir if yours lives somewhere else."
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --novels-dir)
       NF_NOVELS_DIR="$2"
+      NF_NOVELS_DIR_EXPLICIT=true
       shift 2
       ;;
     --port)
@@ -42,14 +67,20 @@ while [[ $# -gt 0 ]]; do
       NF_DROPZONE="$2"
       shift 2
       ;;
+    --status)
+      NF_ACTION=status
+      shift
+      ;;
+    --upgrade)
+      NF_ACTION=upgrade
+      shift
+      ;;
+    --repair)
+      NF_ACTION=repair
+      shift
+      ;;
     --help|-h)
-      echo "Usage: bash setup.sh [OPTIONS]"
-      echo ""
-      echo "Options:"
-      echo "  --novels-dir DIR   Where to create/use your novels repo (default: ~/novels)"
-      echo "  --port PORT        OpenCode web server port (default: 4096)"
-      echo "  --dropzone DIR     Where to drop zip files (default: ~/DropZone)"
-      echo "  --help, -h         Show this help message"
+      usage
       exit 0
       ;;
     *)
@@ -294,9 +325,11 @@ configure_api_keys() {
     prompt_secret "Enter your OpenAI API key (sk-...)" openai_key
 
     if [[ -n "$openai_key" ]]; then
-      echo "" >> "${NF_SHELL_CONFIG}"
-      echo "# Novel Forge API keys" >> "${NF_SHELL_CONFIG}"
-      echo "export OPENAI_API_KEY=\"${openai_key}\"" >> "${NF_SHELL_CONFIG}"
+      {
+        echo ""
+        echo "# Novel Forge API keys"
+        echo "export OPENAI_API_KEY=\"${openai_key}\""
+      } >> "${NF_SHELL_CONFIG}"
       export OPENAI_API_KEY="$openai_key"
       need_reload=true
       log_ok "OpenAI API key saved"
@@ -674,6 +707,23 @@ install_launchd_services() {
 
 # ─── Completion ─────────────────────────────────────────────────────────────
 
+NF_SELF_DESTRUCT_DIR=""
+
+remove_installer_dir() {
+  [[ -n "${NF_SELF_DESTRUCT_DIR}" ]] || return 0
+  rm -rf -- "${NF_SELF_DESTRUCT_DIR}"
+}
+
+is_removable_installer_dir() {
+  local dir="${1%/}"
+
+  [[ -n "$dir" && "$dir" != "/" ]] || return 1
+  [[ "${HOME%/}/" != "${dir}/"* ]] || return 1
+  [[ -f "${dir}/setup.sh" ]] || return 1
+  [[ -f "${dir}/lib/platform.sh" ]] || return 1
+  [[ -d "${dir}/templates" ]] || return 1
+}
+
 finish() {
   echo ""
   echo "╔══════════════════════════════════════════════╗"
@@ -696,23 +746,76 @@ finish() {
   log_info "They start when you log in and restart if they crash."
   echo ""
 
-  # Offer to clean up the installer directory
   echo ""
+  if ! is_removable_installer_dir "${SCRIPT_DIR}"; then
+    log_info "Installer files are at ${SCRIPT_DIR}"
+    return 0
+  fi
+
   log_info "The installer files in ${SCRIPT_DIR} are no longer needed."
   log_info "You can safely delete them to save space."
   if prompt_yes_no "Delete the novel-forge installer directory now?"; then
-    # Can't delete ourselves while running, so create a self-destruct
+    NF_SELF_DESTRUCT_DIR="${SCRIPT_DIR}"
+    trap remove_installer_dir EXIT
     log_info "The installer directory will be removed when this script exits."
-    trap "rm -rf '${SCRIPT_DIR}'" EXIT
   else
     log_info "Keeping installer at ${SCRIPT_DIR}"
     log_info "Delete it anytime with: rm -rf ${SCRIPT_DIR}"
   fi
 }
 
-# ─── Main ───────────────────────────────────────────────────────────────────
+# ─── Install state dispatch ─────────────────────────────────────────────────
 
-main() {
+resolve_novels_dir() {
+  local recorded
+
+  [[ "${NF_NOVELS_DIR_EXPLICIT}" == true ]] && return 0
+  recorded="$(marker_get "novels_dir")" || return 0
+  [[ -n "$recorded" ]] || return 0
+
+  NF_NOVELS_DIR="$recorded"
+}
+
+describe_install_state() {
+  case "$1" in
+    absent)   echo "no existing installation" ;;
+    legacy)   echo "an installation from before version markers existed" ;;
+    partial)  echo "an incomplete installation" ;;
+    outdated) echo "an installation at version $(installed_version)" ;;
+    current)  echo "an installation already at version ${NF_FRAMEWORK_VERSION}" ;;
+    newer)    echo "an installation at version $(installed_version), newer than this installer" ;;
+    *)        echo "an installation this installer cannot classify" ;;
+  esac
+}
+
+report_install_state() {
+  local state="$1" path
+
+  log_info "Novels directory: ${NF_NOVELS_DIR}"
+  log_info "This installer provides version ${NF_FRAMEWORK_VERSION}"
+  log_info "Detected: $(describe_install_state "$state")"
+
+  if marker_exists; then
+    log_info "Evidence: install marker at ${NF_INSTALL_MARKER}"
+  else
+    log_info "Evidence: no install marker; classified by which components are present"
+    log_info "  $(installed_component_count "${NF_NOVELS_DIR}") of $(total_component_count "${NF_NOVELS_DIR}") components present"
+    while IFS= read -r path; do
+      [[ -n "$path" ]] || continue
+      log_info "  missing: ${path}"
+    done <<< "$(missing_components "${NF_NOVELS_DIR}")"
+  fi
+}
+
+record_install_metadata() {
+  marker_record_install "${NF_FRAMEWORK_VERSION}"
+  marker_set "novels_dir" "${NF_NOVELS_DIR}"
+  marker_set "dropzone" "${NF_DROPZONE}"
+  marker_set "opencode_port" "${NF_OPENCODE_PORT}"
+  marker_unset "failed_migration"
+}
+
+fresh_install() {
   preflight
   install_system_deps
   install_docker_falkordb
@@ -722,7 +825,110 @@ main() {
   setup_novels_repo
   install_watcher
   install_services
+  record_install_metadata
   finish
 }
 
-main "$@"
+run_upgrade() {
+  local state="$1"
+
+  if ! upgrade_install "$state"; then
+    log_error "Upgrade stopped. Your installation was left at version $(installed_version)."
+    log_error "Nothing after the failed step was applied."
+    return 1
+  fi
+
+  marker_set "novels_dir" "${NF_NOVELS_DIR}"
+
+  if [[ "${NF_MIGRATIONS_APPLIED}" -eq 0 ]]; then
+    log_ok "Already at version ${NF_FRAMEWORK_VERSION}. No upgrade steps were needed."
+    return 0
+  fi
+
+  marker_set "upgraded_at" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  log_ok "Upgraded to version ${NF_FRAMEWORK_VERSION} (${NF_MIGRATIONS_APPLIED} step(s) applied)"
+  log_info "Your manuscripts and canon files were not modified."
+}
+
+run_repair() {
+  log_info "Re-running install steps for the missing components."
+  fresh_install
+}
+
+cmd_auto() {
+  local state
+
+  state="$(detect_install_state "${NF_NOVELS_DIR}")" || {
+    report_install_state "$state"
+    log_error "Cannot determine what is installed. Nothing was changed."
+    log_error "Inspect ${NF_INSTALL_MARKER} and re-run with --status."
+    return 1
+  }
+
+  report_install_state "$state"
+  echo ""
+
+  case "$state" in
+    absent)
+      fresh_install
+      ;;
+    legacy | outdated)
+      log_info "Upgrading in place. Pass --repair instead to re-run every install step."
+      run_upgrade "$state"
+      ;;
+    current)
+      log_ok "Already at version ${NF_FRAMEWORK_VERSION}. Nothing to do."
+      log_info "Use --repair to re-run install steps, or --status to inspect."
+      ;;
+    partial)
+      log_warn "Some components are missing, listed above."
+      if prompt_yes_no "Complete the installation now?"; then
+        run_repair
+      else
+        log_info "Nothing was changed. Re-run with --repair when ready."
+      fi
+      ;;
+    newer)
+      log_error "Refusing to downgrade. Use a matching or newer installer."
+      return 1
+      ;;
+  esac
+}
+
+# ─── Main ───────────────────────────────────────────────────────────────────
+
+main() {
+  local state
+
+  resolve_novels_dir
+
+  case "${NF_ACTION}" in
+    status)
+      state="$(detect_install_state "${NF_NOVELS_DIR}")" || {
+        report_install_state "$state"
+        return 1
+      }
+      report_install_state "$state"
+      ;;
+    upgrade)
+      state="$(detect_install_state "${NF_NOVELS_DIR}")" || {
+        report_install_state "$state"
+        return 1
+      }
+      report_install_state "$state"
+      run_upgrade "$state"
+      ;;
+    repair)
+      state="$(detect_install_state "${NF_NOVELS_DIR}")" || state=indeterminate
+      report_install_state "$state"
+      run_repair
+      ;;
+    *)
+      cmd_auto
+      ;;
+  esac
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  main "$@"
+fi
