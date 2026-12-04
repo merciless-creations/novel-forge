@@ -478,3 +478,48 @@ EOF
   grep -q 'timed out' "${job}/notify.log"
   [ ! -e "${job}/.notify-output" ]
 }
+
+@test "killing intake mid-extraction leaves no directory in ready" {
+  nf_drop_fixture slow "big novel.zip"
+
+  local runner="${HOME}/run-intake.sh"
+  cat > "$runner" <<RUNNER
+#!/usr/bin/env bash
+set -uo pipefail
+export HOME="${HOME}"
+export NF_NOVELS_DIR="${NF_NOVELS_DIR}"
+export NF_DROPZONE="${NF_DROPZONE}"
+export NF_FILE_SETTLE_INTERVAL=0
+export NF_FILE_SETTLE_TIMEOUT=2
+source "${NF_REPO_ROOT}/lib/platform.sh"
+source "${NF_REPO_ROOT}/lib/notify.sh"
+source "${NF_REPO_ROOT}/lib/intake.sh"
+nf_resolve_paths
+nf_intake_ensure_dirs
+nf_process_drop "${NF_DROPZONE}/big novel.zip"
+RUNNER
+  chmod +x "$runner"
+
+  "$runner" > "${HOME}/runner.log" 2>&1 &
+  local pid=$!
+
+  local partial=""
+  local spins=0
+  while kill -0 "$pid" 2> /dev/null && [ "$spins" -lt 20000 ]; do
+    partial="$(find "$NF_INBOX_DIR" -mindepth 4 -type f -print -quit 2> /dev/null)"
+    [ -n "$partial" ] && break
+    spins=$((spins + 1))
+  done
+
+  kill -9 "$pid" 2> /dev/null || true
+  wait "$pid" 2> /dev/null || true
+  pkill -9 -f "$NF_INBOX_TMP_DIR" 2> /dev/null || true
+
+  if [ -z "$partial" ]; then
+    printf 'never observed partial extraction; runner log:\n%s\n' "$(cat "${HOME}/runner.log")" >&2
+    return 1
+  fi
+
+  [ "$(nf_ready_jobs | wc -l)" -eq 0 ]
+  [ -z "$(ls -A "$NF_INBOX_READY_DIR")" ]
+}

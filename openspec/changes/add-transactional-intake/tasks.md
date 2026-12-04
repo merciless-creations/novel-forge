@@ -45,7 +45,7 @@
 - [x] 5.8 Implement quarantine on failure by moving `tmp/<job-id>/` to `quarantine/<job-id>/`
 - [x] 5.9 Test: a file named exactly `.zip` is rejected as unnamed and the inbox tree is left intact
 - [x] 5.10 Test: the dropped file is still present in the archive after both a successful and a failed run
-- [ ] 5.11 Test: killing the process mid-extraction leaves no directory in `ready/` — deferred: atomicity is structural (single rename); no kill-mid-extraction test written
+- [x] 5.11 Test: killing the process mid-extraction leaves no directory in `ready/`
 - [x] 5.12 Test: processing a new drop leaves pre-existing `ready/` job directories unmodified
 
 ## 6. Input formats

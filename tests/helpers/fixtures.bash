@@ -56,6 +56,13 @@ elif kind == "symlink":
 elif kind == "bomb":
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("big.txt", "A" * 2_000_000)
+elif kind == "slow":
+    # Enough entries that extraction is still running when the test kills it.
+    # unzip writes the first entry almost immediately, so the test's wait for
+    # partial output wins the race long before the archive finishes.
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for i in range(4000):
+            z.writestr("chapters/chapter-%04d.md" % i, "paragraph\n" * 20)
 elif kind == "empty":
     with zipfile.ZipFile(out, "w"):
         pass
