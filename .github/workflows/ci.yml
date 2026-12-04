@@ -44,6 +44,9 @@ jobs:
       - name: Lint
         run: ./tests/run-tests.sh lint
 
+      - name: Repository checks
+        run: ./tests/run-tests.sh checks
+
   test:
     name: Tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
