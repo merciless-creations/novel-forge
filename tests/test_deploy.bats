@@ -1,0 +1,220 @@
+#!/usr/bin/env bats
+
+load 'helpers/common'
+
+setup() {
+  nf_sandbox_setup
+  nf_load_deploy_lib
+
+  NF_PAYLOAD="${NF_REPO_ROOT}/templates"
+  NF_TARGET="${HOME}/novels"
+  mkdir -p "$NF_TARGET"
+}
+
+teardown() {
+  nf_sandbox_teardown
+}
+
+repo_skill_count() {
+  find "${NF_REPO_ROOT}/templates/skills" -mindepth 1 -maxdepth 1 -type d | wc -l
+}
+
+deployed_skill_count() {
+  find "${NF_TARGET}/.opencode/skills" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l
+}
+
+@test "every skill in the payload is deployed" {
+  run nf_deploy_skills "$NF_PAYLOAD" "$NF_TARGET"
+  [ "$status" -eq 0 ]
+  [ "$(deployed_skill_count)" -eq "$(repo_skill_count)" ]
+}
+
+@test "the three skills the old installer skipped are deployed" {
+  nf_deploy_skills "$NF_PAYLOAD" "$NF_TARGET"
+
+  [ -f "${NF_TARGET}/.opencode/skills/story-memory/SKILL.md" ]
+  [ -f "${NF_TARGET}/.opencode/skills/narrative-workshop/SKILL.md" ]
+  [ -f "${NF_TARGET}/.opencode/skills/chapter-review/SKILL.md" ]
+}
+
+@test "a newly added skill deploys without changing deployment code" {
+  local extra="${HOME}/payload"
+  cp -r "$NF_PAYLOAD" "$extra"
+  mkdir -p "${extra}/skills/invented-skill"
+  printf -- '---\nname: invented-skill\ndescription: test\n---\n' > "${extra}/skills/invented-skill/SKILL.md"
+
+  run nf_deploy_skills "$extra" "$NF_TARGET"
+  [ "$status" -eq 0 ]
+  [ -f "${NF_TARGET}/.opencode/skills/invented-skill/SKILL.md" ]
+}
+
+@test "a skill directory without a SKILL.md fails deployment by name" {
+  local extra="${HOME}/payload"
+  cp -r "$NF_PAYLOAD" "$extra"
+  mkdir -p "${extra}/skills/empty-skill"
+
+  run nf_deploy_skills "$extra" "$NF_TARGET"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"empty-skill"* ]]
+}
+
+@test "contributor tooling is not part of the payload" {
+  nf_deploy_skills "$NF_PAYLOAD" "$NF_TARGET"
+  [ ! -e "${NF_TARGET}/.opencode/skills/openspec-propose" ]
+  [ ! -e "${NF_TARGET}/.opencode/skills/openspec-apply-change" ]
+}
+
+@test "deployment records a checksum for every file it writes" {
+  nf_deploy_file "${NF_PAYLOAD}/AGENTS.md" "$NF_TARGET" "AGENTS.md"
+
+  local manifest
+  manifest="$(nf_manifest_path "$NF_TARGET")"
+  [ -f "$manifest" ]
+  run grep -c ' AGENTS.md$' "$manifest"
+  [ "$output" = "1" ]
+  [ "$(nf_manifest_lookup "$NF_TARGET" AGENTS.md)" = "$(nf_sha256 "${NF_TARGET}/AGENTS.md")" ]
+}
+
+@test "redeploying the same file writes nothing and backs up nothing" {
+  nf_deploy_file "${NF_PAYLOAD}/AGENTS.md" "$NF_TARGET" "AGENTS.md"
+  nf_deploy_reset
+  nf_deploy_file "${NF_PAYLOAD}/AGENTS.md" "$NF_TARGET" "AGENTS.md"
+
+  [ "$NF_DEPLOY_WRITTEN" -eq 0 ]
+  [ "$NF_DEPLOY_UNCHANGED" -eq 1 ]
+  [ "${#NF_DEPLOY_BACKED_UP[@]}" -eq 0 ]
+  [ ! -d "${NF_TARGET}/.novel-forge/backups" ]
+}
+
+@test "an author-modified file is preserved before replacement" {
+  nf_deploy_file "${NF_PAYLOAD}/AGENTS.md" "$NF_TARGET" "AGENTS.md"
+  printf '\nMy own rule.\n' >> "${NF_TARGET}/AGENTS.md"
+
+  nf_deploy_reset
+  nf_deploy_file "${NF_PAYLOAD}/AGENTS.md" "$NF_TARGET" "AGENTS.md"
+
+  [ "${#NF_DEPLOY_BACKED_UP[@]}" -eq 1 ]
+  [[ "${NF_DEPLOY_BACKED_UP[0]}" == AGENTS.md\ -\>\ * ]]
+
+  local backup
+  backup="$(find "${NF_TARGET}/.novel-forge/backups" -name 'AGENTS.md.*.bak' | head -1)"
+  grep -q 'My own rule.' "$backup"
+  ! grep -q 'My own rule.' "${NF_TARGET}/AGENTS.md"
+}
+
+@test "two upgrades over a modified file produce two distinct backups" {
+  nf_deploy_file "${NF_PAYLOAD}/AGENTS.md" "$NF_TARGET" "AGENTS.md"
+
+  printf '\nFirst edit.\n' >> "${NF_TARGET}/AGENTS.md"
+  nf_deploy_file "${NF_PAYLOAD}/AGENTS.md" "$NF_TARGET" "AGENTS.md"
+
+  printf '\nSecond edit.\n' >> "${NF_TARGET}/AGENTS.md"
+  nf_deploy_file "${NF_PAYLOAD}/AGENTS.md" "$NF_TARGET" "AGENTS.md"
+
+  [ "$(find "${NF_TARGET}/.novel-forge/backups" -name 'AGENTS.md.*.bak' | wc -l)" -eq 2 ]
+  run grep -rl 'First edit.' "${NF_TARGET}/.novel-forge/backups"
+  [ -n "$output" ]
+  run grep -rl 'Second edit.' "${NF_TARGET}/.novel-forge/backups"
+  [ -n "$output" ]
+}
+
+@test "a file predating the manifest is treated as modified" {
+  mkdir -p "$NF_TARGET"
+  printf 'hand written\n' > "${NF_TARGET}/AGENTS.md"
+
+  nf_deploy_reset
+  nf_deploy_file "${NF_PAYLOAD}/AGENTS.md" "$NF_TARGET" "AGENTS.md"
+
+  [ "${#NF_DEPLOY_BACKED_UP[@]}" -eq 1 ]
+  run grep -rl 'hand written' "${NF_TARGET}/.novel-forge/backups"
+  [ -n "$output" ]
+}
+
+@test "deployment fails loudly when a payload file is missing" {
+  run nf_deploy_file "${NF_PAYLOAD}/does-not-exist.md" "$NF_TARGET" "x.md"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"does-not-exist.md"* ]]
+}
+
+@test "an author entry in the project configuration survives deployment" {
+  cat > "${NF_TARGET}/opencode.json" <<'JSON'
+{
+  "$schema": "https://opencode.ai/config.json",
+  "theme": "my-theme",
+  "mcp": {
+    "graphiti-memory": { "type": "local", "command": ["old"], "enabled": true },
+    "my-own-server": { "type": "local", "command": ["mine"], "enabled": true }
+  }
+}
+JSON
+
+  cat > "${HOME}/generated.json" <<'JSON'
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "graphiti-memory": { "type": "local", "command": ["new"], "enabled": true }
+  }
+}
+JSON
+
+  run nf_deploy_config "${HOME}/generated.json" "$NF_TARGET" "opencode.json"
+  [ "$status" -eq 0 ]
+
+  [ "$(jq -r '.theme' "${NF_TARGET}/opencode.json")" = "my-theme" ]
+  [ "$(jq -r '.mcp["my-own-server"].command[0]' "${NF_TARGET}/opencode.json")" = "mine" ]
+  [ "$(jq -r '.mcp["graphiti-memory"].command[0]' "${NF_TARGET}/opencode.json")" = "new" ]
+}
+
+@test "a withdrawn framework server is removed from the configuration" {
+  cat > "${NF_TARGET}/opencode.json" <<'JSON'
+{
+  "mcp": {
+    "mem0": { "type": "local", "command": ["mem0"], "enabled": true },
+    "my-own-server": { "type": "local", "command": ["mine"], "enabled": true }
+  }
+}
+JSON
+  printf '{ "mcp": {} }\n' > "${HOME}/generated.json"
+
+  nf_deploy_config "${HOME}/generated.json" "$NF_TARGET" "opencode.json"
+
+  [ "$(jq -r '.mcp | has("mem0")' "${NF_TARGET}/opencode.json")" = "false" ]
+  [ "$(jq -r '.mcp | has("my-own-server")' "${NF_TARGET}/opencode.json")" = "true" ]
+}
+
+@test "an unparseable configuration is backed up and replaced" {
+  printf 'this is not json\n' > "${NF_TARGET}/opencode.json"
+  printf '{ "mcp": {} }\n' > "${HOME}/generated.json"
+
+  nf_deploy_reset
+  nf_deploy_config "${HOME}/generated.json" "$NF_TARGET" "opencode.json"
+
+  [ "${#NF_DEPLOY_BACKED_UP[@]}" -eq 1 ]
+  [[ "${NF_DEPLOY_BACKED_UP[0]}" == *"could not be merged"* ]]
+  run grep -rl 'this is not json' "${NF_TARGET}/.novel-forge/backups"
+  [ -n "$output" ]
+  jq -e . "${NF_TARGET}/opencode.json" > /dev/null
+}
+
+@test "a configuration already matching the merge result is left alone" {
+  printf '{ "mcp": {} }\n' > "${HOME}/generated.json"
+  nf_deploy_config "${HOME}/generated.json" "$NF_TARGET" "opencode.json"
+
+  nf_deploy_reset
+  nf_deploy_config "${HOME}/generated.json" "$NF_TARGET" "opencode.json"
+
+  [ "$NF_DEPLOY_WRITTEN" -eq 0 ]
+  [ "$NF_DEPLOY_UNCHANGED" -eq 1 ]
+  [ "${#NF_DEPLOY_BACKED_UP[@]}" -eq 0 ]
+}
+
+@test "the summary names every preserved file and says changes were dropped" {
+  nf_deploy_file "${NF_PAYLOAD}/AGENTS.md" "$NF_TARGET" "AGENTS.md"
+  printf '\nmine\n' >> "${NF_TARGET}/AGENTS.md"
+  nf_deploy_reset
+  nf_deploy_file "${NF_PAYLOAD}/AGENTS.md" "$NF_TARGET" "AGENTS.md"
+
+  run nf_deploy_summary
+  [[ "$output" == *"AGENTS.md"* ]]
+  [[ "$output" == *"NOT carried forward"* ]]
+}
