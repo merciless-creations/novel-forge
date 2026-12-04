@@ -20,6 +20,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/platform.sh"
 source "${SCRIPT_DIR}/lib/notify.sh"
+source "${SCRIPT_DIR}/lib/intake.sh"
 source "${SCRIPT_DIR}/lib/version.sh"
 source "${SCRIPT_DIR}/lib/migrations.sh"
 
@@ -90,6 +91,23 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# Paths derived from the novels directory are recomputed here because the
+# flags above can change it after platform.sh set its defaults.
+nf_resolve_paths
+
+# Intake reads archive contents with "unzip -Z1" and "unzip -Zt" before
+# extracting anything. Minimal unzip builds (busybox, some p7zip wrappers)
+# accept the name but omit the zipinfo subsystem those flags depend on, so the
+# presence of the binary is not enough to trust the safety checks.
+verify_unzip_listing() {
+  if ! unzip -Z 2>&1 | grep -qi 'zipinfo'; then
+    log_error "This unzip build does not provide zipinfo (unzip -Z)."
+    log_error "Novel Forge inspects archives before extracting them and cannot"
+    log_error "do that safely without it. Install Info-ZIP unzip and re-run setup."
+    exit 1
+  fi
+}
+
 # ─── Pre-flight Checks ─────────────────────────────────────────────────────
 
 preflight() {
@@ -150,6 +168,11 @@ install_system_deps() {
     log_info "Installing unzip..."
     pkg_install unzip
   fi
+  if ! command -v unzip &>/dev/null; then
+    log_error "unzip is still missing after installation."
+    exit 1
+  fi
+  verify_unzip_listing
   log_ok "unzip installed"
 
   # git
@@ -609,12 +632,30 @@ WATCHEREOF
   cp "${SCRIPT_DIR}/lib/watcher.sh" "${NF_NOVELS_DIR}/.novel-forge/watcher.sh"
   cp "${SCRIPT_DIR}/lib/platform.sh" "${NF_NOVELS_DIR}/.novel-forge/platform.sh"
   cp "${SCRIPT_DIR}/lib/notify.sh" "${NF_NOVELS_DIR}/.novel-forge/notify.sh"
+  cp "${SCRIPT_DIR}/lib/intake.sh" "${NF_NOVELS_DIR}/.novel-forge/intake.sh"
 
   # Fix the source paths in the copied watcher to point to the .novel-forge copies
-  sed_i "s|source \"\${SCRIPT_DIR}/platform.sh\"|source \"${NF_NOVELS_DIR}/.novel-forge/platform.sh\"|" \
-    "${NF_NOVELS_DIR}/.novel-forge/watcher.sh"
-  sed_i "s|source \"\${SCRIPT_DIR}/notify.sh\"|source \"${NF_NOVELS_DIR}/.novel-forge/notify.sh\"|" \
-    "${NF_NOVELS_DIR}/.novel-forge/watcher.sh"
+  local dep
+  for dep in platform notify intake; do
+    sed_i "s|source \"\${SCRIPT_DIR}/${dep}.sh\"|source \"${NF_NOVELS_DIR}/.novel-forge/${dep}.sh\"|" \
+      "${NF_NOVELS_DIR}/.novel-forge/watcher.sh"
+  done
+
+  if grep -q 'SCRIPT_DIR}/' "${NF_NOVELS_DIR}/.novel-forge/watcher.sh"; then
+    log_error "The installed watcher still refers to its source directory."
+    log_error "Every dependency must be rewritten to an absolute path."
+    exit 1
+  fi
+
+  # The intake transaction stages work in tmp/, publishes into ready/, and
+  # moves failures to quarantine/. Each drop is also archived before it is
+  # opened, so the author's original file survives any failure.
+  mkdir -p \
+    "${NF_INBOX_TMP_DIR}" \
+    "${NF_INBOX_READY_DIR}" \
+    "${NF_INBOX_QUARANTINE_DIR}" \
+    "${NF_ARCHIVE_DIR}" \
+    "$(dirname "${NF_LOCK_PATH}")"
 
   log_ok "Watcher installed at ${watcher_bin}"
   echo ""
