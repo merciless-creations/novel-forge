@@ -4,6 +4,10 @@
 #
 # NOTE: This file does NOT set -euo pipefail because it is sourced.
 # Callers must set their own error handling.
+#
+# Every NF_* variable defined here is part of this module's public interface and
+# is consumed by sourcing scripts, which shellcheck cannot see across.
+# shellcheck disable=SC2034
 
 # ─── OS Detection ───────────────────────────────────────────────────────────
 

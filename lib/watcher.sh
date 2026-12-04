@@ -14,7 +14,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/platform.sh
 source "${SCRIPT_DIR}/platform.sh"
+# shellcheck source=lib/notify.sh
 source "${SCRIPT_DIR}/notify.sh"
 
 # ─── Configuration ──────────────────────────────────────────────────────────
