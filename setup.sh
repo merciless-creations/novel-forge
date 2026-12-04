@@ -18,9 +18,11 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+NF_PAYLOAD_DIR="${SCRIPT_DIR}/templates"
 source "${SCRIPT_DIR}/lib/platform.sh"
 source "${SCRIPT_DIR}/lib/notify.sh"
 source "${SCRIPT_DIR}/lib/intake.sh"
+source "${SCRIPT_DIR}/lib/deploy.sh"
 source "${SCRIPT_DIR}/lib/version.sh"
 source "${SCRIPT_DIR}/lib/migrations.sh"
 
@@ -174,6 +176,19 @@ install_system_deps() {
   fi
   verify_unzip_listing
   log_ok "unzip installed"
+
+  # jq
+  if ! command -v jq &>/dev/null; then
+    log_info "Installing jq..."
+    pkg_install jq
+  fi
+  if ! command -v jq &>/dev/null; then
+    log_error "jq is still missing after installation."
+    log_error "Novel Forge needs it to update your opencode.json without"
+    log_error "discarding entries you added yourself."
+    exit 1
+  fi
+  log_ok "jq installed"
 
   # git
   if ! command -v git &>/dev/null; then
@@ -452,13 +467,15 @@ setup_novels_repo() {
   # Copy framework files into the novels repo
   log_info "Installing Novel Forge framework files..."
 
-  # AGENTS.md
-  cp "${SCRIPT_DIR}/AGENTS.md" "${NF_NOVELS_DIR}/AGENTS.md"
-  log_ok "  AGENTS.md"
+  local payload="${NF_PAYLOAD_DIR}"
+  local skill_count
 
-  # AI Prompt.md
-  cp "${SCRIPT_DIR}/AI Prompt.md" "${NF_NOVELS_DIR}/AI Prompt.md"
-  log_ok "  AI Prompt.md"
+  nf_deploy_reset
+  nf_deploy_file "${payload}/AGENTS.md" "${NF_NOVELS_DIR}" "AGENTS.md"
+  nf_deploy_file "${payload}/AI Prompt.md" "${NF_NOVELS_DIR}" "AI Prompt.md"
+
+  skill_count="$(nf_deploy_skills "$payload" "${NF_NOVELS_DIR}")"
+  log_ok "  ${skill_count} skills"
 
   # opencode.json (generated with user-specific paths)
   install_opencode_json
@@ -470,24 +487,15 @@ setup_novels_repo() {
     log_ok "  .gitignore"
   fi
 
-  # Skills
-  local skills_dir="${NF_NOVELS_DIR}/.opencode/skills"
-  mkdir -p "${skills_dir}"
-
-  for skill in continuity-checker prose-auditor world-bible manuscript-processor; do
-    local src="${SCRIPT_DIR}/.opencode/skills/${skill}/SKILL.md"
-    local dst="${skills_dir}/${skill}/SKILL.md"
-    if [[ -f "$src" ]]; then
-      mkdir -p "${skills_dir}/${skill}"
-      cp "$src" "$dst"
-      log_ok "  skill: ${skill}"
-    fi
-  done
-
-  # Templates (copy to repo for reference)
+  local tmpl
   mkdir -p "${NF_NOVELS_DIR}/.novel-forge/templates"
-  cp "${SCRIPT_DIR}/templates/"* "${NF_NOVELS_DIR}/.novel-forge/templates/" 2>/dev/null || true
+  for tmpl in "${payload}"/*.tmpl; do
+    [[ -f "$tmpl" ]] || continue
+    cp "$tmpl" "${NF_NOVELS_DIR}/.novel-forge/templates/"
+  done
   log_ok "  templates"
+
+  nf_deploy_summary
 
   # Initial commit
   if ! git -C "${NF_NOVELS_DIR}" log --oneline -1 &>/dev/null; then
@@ -544,8 +552,12 @@ configure_git_identity() {
 # ─── Helper: Generate opencode.json ────────────────────────────────────────
 
 install_opencode_json() {
-  # Generate opencode.json with correct paths for this user
-  cat > "${NF_NOVELS_DIR}/opencode.json" << JSONEOF
+  # Generated to a staging path first so the installed file can be produced by
+  # merging it with whatever the author already has.
+  local generated="${NF_NOVELS_DIR}/.novel-forge/opencode.json.generated"
+  mkdir -p "$(dirname "$generated")"
+
+  cat > "$generated" << JSONEOF
 {
   "\$schema": "https://opencode.ai/config.json",
   "mcp": {
@@ -595,6 +607,9 @@ install_opencode_json() {
   }
 }
 JSONEOF
+
+  nf_deploy_config "$generated" "${NF_NOVELS_DIR}" "opencode.json" || return 1
+  rm -f "$generated"
 }
 
 # ─── Step 7: Install Watcher Script ────────────────────────────────────────
@@ -850,6 +865,7 @@ report_install_state() {
 
 record_install_metadata() {
   marker_record_install "${NF_FRAMEWORK_VERSION}"
+  nf_deploy_summary
   marker_set "novels_dir" "${NF_NOVELS_DIR}"
   marker_set "dropzone" "${NF_DROPZONE}"
   marker_set "opencode_port" "${NF_OPENCODE_PORT}"
@@ -889,6 +905,7 @@ run_upgrade() {
   marker_set "upgraded_at" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
   log_ok "Upgraded to version ${NF_FRAMEWORK_VERSION} (${NF_MIGRATIONS_APPLIED} step(s) applied)"
   log_info "Your manuscripts and canon files were not modified."
+  nf_deploy_summary
 }
 
 run_repair() {

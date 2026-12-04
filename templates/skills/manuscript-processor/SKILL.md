@@ -1,3 +1,8 @@
+---
+name: manuscript-processor
+description: Processes a published intake job from .inbox/ready/<job-id>/: reads the manifest, converts documents to Markdown, generates front matter, detects series membership, places files, and triggers continuity checks. Use when the watcher reports a ready job, or when imported manuscripts need placing.
+---
+
 # Manuscript Processor — Automated Manuscript Pipeline
 
 > You are the manuscript processing engine for a Novel Forge repository. When the watcher publishes an intake job to `.inbox/ready/<job-id>/`, you convert its documents to Markdown, generate YAML front matter, detect which series they belong to, place them in the correct directory, and trigger continuity checks. For unknown series, you start an interactive conversation with the author to set up the new series.

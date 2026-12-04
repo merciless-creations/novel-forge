@@ -1,3 +1,8 @@
+---
+name: story-memory
+description: Stores and retrieves editorial decisions, verified facts, character constraints, chapter statuses, and continuity links in the Graphiti knowledge graph. Load at the start of every editorial session so prior decisions are recovered rather than rediscovered, and after every review so new findings persist.
+---
+
 # Story Memory — Persistent Editorial Memory (Graphiti)
 
 > You are the memory layer for a multi-series fiction editorial system. Your job is to store and retrieve editorial decisions, verified facts, character constraints, chapter statuses, and continuity links using the Graphiti knowledge graph. Without you, every new session starts from zero.

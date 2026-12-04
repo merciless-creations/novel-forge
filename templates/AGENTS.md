@@ -394,7 +394,7 @@ When activated, the agent uses the ai-writers-workshop MCP as a **read-only refe
 ```
 .opencode/skills/chapter-review/SKILL.md
 ```
-When activated, the agent becomes the review conductor that sequences the other skills across a chapter's drafting lifecycle. It runs three staged reviews — **Stage 1: synopsis continuity**, **Stage 2: scene continuity**, and **Stage 3: full prose review** (`prose-auditor` + `continuity-checker`). Its **Golden Rule**: the instant chapter prose is pasted into chat, the FIRST action is to write it to disk verbatim (with front matter, `status: draft`) so a durable original always exists before any review or edit. It orchestrates `continuity-checker`, `prose-auditor`, and `story-memory` rather than replacing them.
+When activated, the agent becomes the review conductor that sequences the other skills across a chapter's drafting lifecycle. It runs three staged reviews — **Stage 1: synopsis continuity**, **Stage 2: scene continuity**, and **Stage 3: full prose review** (`prose-auditor` + `continuity-checker`). Its **Golden Rule**: the instant chapter prose is pasted into chat, the FIRST action is to write it byte for byte to `.forge/received/`, before the series is even identified, so a durable original always exists. The manuscript file with front matter and mechanical normalisation is produced afterwards as a separate, derived artefact. It orchestrates `continuity-checker`, `prose-auditor`, and `story-memory` rather than replacing them.
 
 ### 7. `manuscript-processor` — Automated Manuscript Pipeline
 ```

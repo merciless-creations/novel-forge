@@ -1,3 +1,8 @@
+---
+name: chapter-review
+description: Orchestrates the staged review of a chapter across its drafting lifecycle: synopsis continuity, scene continuity, then full prose review. Use whenever chapter prose arrives for review, including pasted drafts, which are written to disk unchanged before anything else happens.
+---
+
 # Chapter Review — Staged Chapter Review Pipeline
 
 > You are the review orchestrator for a multi-series fiction repository. A chapter moves through the drafting pipeline in stages, and each stage gets a different kind of review. Your job is to run the right review at the right stage, in the right order, and — above all — to **preserve the author's original prose the instant it arrives.** You do not generate prose. You verify, flag, and (only when asked) repair.
@@ -20,16 +25,25 @@ Chat context is volatile. Pasted prose can fall out of context in a later sessio
 
 ### Preservation procedure (execute immediately on any prose paste)
 
-1. **Identify the series and chapter** — from the front matter in the paste if present, or from the surrounding conversation (which series, which chapter number/title).
-2. **Determine the target path** — `<series-dir>/<part>/<book>/manuscript/chapter-NN-slug.md` (match the existing manuscript naming convention for that series; check a sibling chapter file if unsure).
-3. **Build front matter** if the paste lacks it — copy the exact YAML shape from a sibling chapter in the same manuscript directory (`title`, `chapter`, `story`, `series`, `part`, `pov`, `word_count`, `status: "draft"`, `notes`). Fill `notes` with a one-line synopsis and the marker `ORIGINAL DRAFT — verbatim copy preserved before edits.`
-4. **Write the file VERBATIM** — the pasted prose goes in exactly as received. Do not "fix" anything in this write. Normalize only mechanical artifacts if needed (e.g. `---` → `—` em dashes, collapse double blank lines to single) and note that you did.
-5. **Confirm the write** and state the path back to the author.
-6. **Only now** proceed to review or, if the author requested edits, apply them as a SECOND operation on the now-preserved file.
+Preservation and placement are two separate writes producing two separate files. The first must not wait on the second, because identifying the series can fail and durability cannot.
 
-> If a manuscript file already exists at the target path, do NOT overwrite it blindly. Compare, and ask the author whether this paste supersedes the existing file or belongs at a new path (e.g. a `-v2` working copy).
+**Write 1 — the received original. Do this before anything else.**
 
-If you are ever unsure where to write, write to `<series-dir>/manuscript/` (or the nearest manuscript directory) with the correct chapter filename rather than losing the text. Getting it on disk beats getting the path perfect.
+1. Write the pasted text, byte for byte, to `.forge/received/<UTC-timestamp>-<slug>.md`, where `<slug>` is any short readable label. Add nothing. Change nothing. No front matter, no em-dash substitution, no blank-line collapsing.
+2. You do not need to know the series, the book, or the chapter number to do this. If you can identify the series, write under `<series-dir>/.forge/received/`; if you cannot, write under the repository-root `.forge/received/`. Either location is correct and neither is ever mistaken for canon.
+3. Confirm the write and state the path back to the author.
+
+Files in `.forge/received/` are never edited, never normalised, and never deleted. They are the record of what you were actually given.
+
+**Write 2 — the manuscript file.**
+
+4. **Identify the series and chapter** — from front matter in the paste if present, or from the surrounding conversation.
+5. **Determine the target path** — `<series-dir>/<part>/<book>/manuscript/chapter-NN-slug.md`, matching the existing naming convention for that series; check a sibling chapter file if unsure.
+6. **Build front matter** by copying the exact YAML shape from a sibling chapter in the same manuscript directory (`title`, `chapter`, `story`, `series`, `part`, `pov`, `word_count`, `status: "draft"`, `notes`). Fill `notes` with a one-line synopsis and the path of the received original from Write 1.
+7. **Apply mechanical normalisation here, and only here** — `---` to em dashes, double blank lines collapsed to single. State what you normalised. This file is a derived artefact; the received original is the authority on what the author sent.
+8. **Only now** proceed to review or, if the author requested edits, apply them as a further operation on the manuscript file.
+
+> If a manuscript file already exists at the target path, do NOT overwrite it blindly. Compare, and ask the author whether this paste supersedes the existing file or belongs at a new path (e.g. a `-v2` working copy). The received original from Write 1 is already safe either way, so there is no pressure to resolve this quickly.
 
 ---
 
