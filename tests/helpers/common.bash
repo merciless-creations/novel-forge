@@ -26,6 +26,70 @@ nf_load_version_lib() {
   source "${NF_REPO_ROOT}/lib/version.sh"
 }
 
+# Mirrors the libraries setup.sh loads, in the same order, so migration tests
+# exercise the environment migrations actually run in.
+nf_load_upgrade_libs() {
+  export NF_DROPZONE="${HOME}/DropZone"
+
+  # shellcheck source=lib/platform.sh
+  source "${NF_REPO_ROOT}/lib/platform.sh"
+  # shellcheck source=lib/notify.sh
+  source "${NF_REPO_ROOT}/lib/notify.sh"
+  # shellcheck source=lib/intake.sh
+  source "${NF_REPO_ROOT}/lib/intake.sh"
+  # shellcheck source=lib/version.sh
+  source "${NF_REPO_ROOT}/lib/version.sh"
+  # shellcheck source=lib/migrations.sh
+  source "${NF_REPO_ROOT}/lib/migrations.sh"
+
+  nf_resolve_paths
+}
+
+nf_load_intake_lib() {
+  export NF_DROPZONE="${HOME}/DropZone"
+
+  # shellcheck source=lib/platform.sh
+  source "${NF_REPO_ROOT}/lib/platform.sh"
+  # shellcheck source=lib/notify.sh
+  source "${NF_REPO_ROOT}/lib/notify.sh"
+  # shellcheck source=lib/intake.sh
+  source "${NF_REPO_ROOT}/lib/intake.sh"
+
+  nf_resolve_paths
+  nf_stub_notifications
+  nf_intake_ensure_dirs
+
+  NF_FILE_SETTLE_INTERVAL=0
+  NF_FILE_SETTLE_TIMEOUT=2
+}
+
+# Desktop notifications are replaced with an appendable log so that tests can
+# assert on what the author was told without touching the desktop session.
+nf_stub_notifications() {
+  export NF_NOTIFY_LOG="${NF_TEST_TMP}/notifications.log"
+  : > "${NF_NOTIFY_LOG}"
+
+  nf_notify() {
+    printf '%s|%s|%s\n' "${1:-}" "${2:-}" "${3:-}" >> "${NF_NOTIFY_LOG}"
+  }
+}
+
+nf_notifications() {
+  cat "${NF_NOTIFY_LOG}" 2>/dev/null || true
+}
+
+nf_ready_jobs() {
+  find "${NF_INBOX_READY_DIR}" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort
+}
+
+nf_quarantined_jobs() {
+  find "${NF_INBOX_QUARANTINE_DIR}" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort
+}
+
+nf_manifest_field() {
+  python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2]))' "$1" "$2"
+}
+
 # GNU and BSD stat disagree on both the flag and the format specifier.
 nf_file_mode() {
   stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"

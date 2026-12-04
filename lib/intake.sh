@@ -1,0 +1,506 @@
+#!/usr/bin/env bash
+# intake.sh — transactional manuscript intake for novel-forge
+# Sourced by lib/watcher.sh and by tests. Do not execute directly.
+#
+# Requires: lib/platform.sh and lib/notify.sh sourced first.
+#
+# A drop is a transaction. It either reaches ready/ complete, or it is
+# preserved in quarantine/ with a reason. The author's dropped file is moved
+# into the archive before anything else happens and is never deleted.
+#
+# This file contains no recursive removal. Every failure path moves data
+# rather than deleting it; tests assert that `rm -rf` never appears here.
+#
+# Failure reason codes recorded in the manifest and reported to the author:
+#   unnamed_file          filename is a bare extension with no base name
+#   unsupported_extension dropped file is not .zip, .docx, or .md
+#   file_not_ready        file never stopped growing within the wait window
+#   unreadable_archive    unzip could not read the container
+#   empty_archive         container declares zero entries
+#   absolute_entry        an entry path begins with /
+#   traversal_entry       an entry path contains a .. segment
+#   backslash_entry       an entry path contains a backslash separator
+#   symlink_entry         an entry is stored as a symbolic link
+#   too_many_entries      entry count above NF_MAX_ENTRIES
+#   too_large             uncompressed size above NF_MAX_UNCOMPRESSED_BYTES
+#   ratio_exceeded        compression ratio above NF_MAX_COMPRESSION_RATIO
+#   extraction_failed     unzip exited non-zero during extraction
+#   archive_failed        the dropped file could not be moved into the archive
+#
+# shellcheck disable=SC2034
+
+# ─── Limits ─────────────────────────────────────────────────────────────────
+
+NF_MAX_ENTRIES="${NF_MAX_ENTRIES:-5000}"
+NF_MAX_UNCOMPRESSED_BYTES="${NF_MAX_UNCOMPRESSED_BYTES:-524288000}"
+NF_MAX_COMPRESSION_RATIO="${NF_MAX_COMPRESSION_RATIO:-100}"
+NF_FILE_SETTLE_TIMEOUT="${NF_FILE_SETTLE_TIMEOUT:-60}"
+NF_FILE_SETTLE_INTERVAL="${NF_FILE_SETTLE_INTERVAL:-2}"
+NF_LOCK_TIMEOUT="${NF_LOCK_TIMEOUT:-120}"
+
+NF_SUPPORTED_EXTENSIONS="zip docx md"
+
+# ─── Results ────────────────────────────────────────────────────────────────
+# Set by the functions below instead of written to stdout, so that log output
+# can never be mistaken for a return value.
+
+NF_JOB_ID=""
+NF_FAIL_REASON=""
+NF_ARCHIVED_PATH=""
+NF_SOURCE_SHA256=""
+NF_SOURCE_FILENAME=""
+NF_ACCEPTED_AT=""
+NF_DUPLICATE_OF=""
+NF_DROP_EXTENSION=""
+NF_LOCK_HELD=0
+
+nf_intake_ensure_dirs() {
+  mkdir -p \
+    "$NF_DROPZONE" \
+    "$NF_INBOX_TMP_DIR" \
+    "$NF_INBOX_READY_DIR" \
+    "$NF_INBOX_QUARANTINE_DIR" \
+    "$NF_ARCHIVE_DIR" \
+    "$(dirname "$NF_LOCK_PATH")"
+}
+
+# ─── Locking ────────────────────────────────────────────────────────────────
+
+nf_acquire_lock() {
+  local timeout="${1:-$NF_LOCK_TIMEOUT}"
+  local waited=0
+  local blank_polls=0
+  local owner
+
+  mkdir -p "$(dirname "$NF_LOCK_PATH")"
+
+  while true; do
+    if mkdir "$NF_LOCK_PATH" 2>/dev/null; then
+      printf '%s\n' "$$" > "${NF_LOCK_PATH}/pid"
+      NF_LOCK_HELD=1
+      return 0
+    fi
+
+    owner=""
+    [[ -r "${NF_LOCK_PATH}/pid" ]] && owner="$(cat "${NF_LOCK_PATH}/pid" 2>/dev/null)"
+
+    if [[ "$owner" =~ ^[0-9]+$ ]]; then
+      blank_polls=0
+      if ! kill -0 "$owner" 2>/dev/null; then
+        log_warn "Reclaiming intake lock left by process ${owner}, which is no longer running"
+        nf_force_release_lock
+        continue
+      fi
+    else
+      # A lock directory created microseconds ago has no pid file yet. Only
+      # treat a persistently empty one as abandoned.
+      blank_polls=$((blank_polls + 1))
+      if [[ $blank_polls -ge 5 ]]; then
+        log_warn "Reclaiming intake lock with no recorded owner"
+        nf_force_release_lock
+        blank_polls=0
+        continue
+      fi
+    fi
+
+    if [[ $waited -ge $timeout ]]; then
+      log_error "Timed out after ${timeout}s waiting for the intake lock"
+      return 1
+    fi
+
+    sleep 1
+    waited=$((waited + 1))
+  done
+}
+
+nf_force_release_lock() {
+  rm -f "${NF_LOCK_PATH}/pid"
+  rmdir "$NF_LOCK_PATH" 2>/dev/null || true
+}
+
+nf_release_lock() {
+  [[ "$NF_LOCK_HELD" == "1" ]] || return 0
+  NF_LOCK_HELD=0
+  nf_force_release_lock
+}
+
+nf_install_lock_traps() {
+  trap nf_release_lock EXIT
+  trap 'nf_release_lock; exit 130' INT
+  trap 'nf_release_lock; exit 143' TERM
+}
+
+# ─── Drop Classification ────────────────────────────────────────────────────
+
+nf_drop_extension() {
+  local filename="$1"
+  local ext="${filename##*.}"
+
+  [[ "$ext" != "$filename" ]] || return 1
+  printf '%s\n' "$ext" | tr '[:upper:]' '[:lower:]'
+}
+
+nf_extension_supported() {
+  local candidate="$1"
+  local ext
+
+  for ext in $NF_SUPPORTED_EXTENSIONS; do
+    [[ "$ext" == "$candidate" ]] && return 0
+  done
+  return 1
+}
+
+# Operating-system metadata and partially written downloads are not failed
+# imports. Reporting them to the author would be a false alarm on every drop.
+nf_should_ignore_drop() {
+  case "$1" in
+    .DS_Store|Thumbs.db|.localized|desktop.ini) return 0 ;;
+    *.part|*.crdownload|*.download|*.tmp)       return 0 ;;
+  esac
+  return 1
+}
+
+nf_classify_drop() {
+  local filename="$1"
+  local ext
+
+  NF_FAIL_REASON=""
+  NF_DROP_EXTENSION=""
+
+  if ! ext="$(nf_drop_extension "$filename")" || ! nf_extension_supported "$ext"; then
+    NF_FAIL_REASON="unsupported_extension"
+    return 1
+  fi
+
+  # "${filename%.*}" is empty only when the name is a bare extension such as
+  # ".zip". Deriving a path from that is the defect this intake replaces.
+  if [[ -z "${filename%.*}" ]]; then
+    NF_FAIL_REASON="unnamed_file"
+    return 1
+  fi
+
+  NF_DROP_EXTENSION="$ext"
+  return 0
+}
+
+# ─── Settling ───────────────────────────────────────────────────────────────
+
+nf_wait_for_file_complete() {
+  local filepath="$1"
+  local elapsed=0
+  local size1 size2
+
+  while [[ $elapsed -lt $NF_FILE_SETTLE_TIMEOUT ]]; do
+    [[ -f "$filepath" ]] || return 1
+
+    size1="$(nf_file_size "$filepath")" || return 1
+    sleep "$NF_FILE_SETTLE_INTERVAL"
+    size2="$(nf_file_size "$filepath")" || return 1
+
+    if [[ "$size1" == "$size2" && "$size1" -gt 0 ]]; then
+      return 0
+    fi
+
+    elapsed=$((elapsed + NF_FILE_SETTLE_INTERVAL))
+  done
+
+  return 1
+}
+
+# ─── Archive Safety Validation ──────────────────────────────────────────────
+
+nf_entry_is_unsafe() {
+  local entry="$1"
+
+  case "$entry" in
+    /*)                      NF_FAIL_REASON="absolute_entry";  return 0 ;;
+    ..|../*|*/..|*/../*)     NF_FAIL_REASON="traversal_entry"; return 0 ;;
+    *\\*)                    NF_FAIL_REASON="backslash_entry"; return 0 ;;
+  esac
+
+  return 1
+}
+
+nf_validate_archive() {
+  local path="$1"
+  local entries totals count uncompressed compressed entry
+
+  NF_FAIL_REASON=""
+
+  if ! entries="$(unzip -Z1 "$path" 2>/dev/null)"; then
+    # An archive with no entries also exits non-zero. It is distinguishable
+    # because its central directory parsed; a corrupt file never gets that far.
+    if unzip -Z "$path" 2>&1 | grep -q 'number of entries: 0'; then
+      NF_FAIL_REASON="empty_archive"
+    else
+      NF_FAIL_REASON="unreadable_archive"
+    fi
+    return 1
+  fi
+
+  while IFS= read -r entry; do
+    [[ -n "$entry" ]] || continue
+    if nf_entry_is_unsafe "$entry"; then
+      return 1
+    fi
+  done <<< "$entries"
+
+  # The permission column of the long listing starts with 'l' for entries
+  # stored as symbolic links. Header and totals lines never match this shape.
+  if unzip -Z "$path" 2>/dev/null | grep -qE '^l[rwxsStT-]{9}[[:space:]]'; then
+    NF_FAIL_REASON="symlink_entry"
+    return 1
+  fi
+
+  if ! totals="$(unzip -Zt "$path" 2>/dev/null)"; then
+    NF_FAIL_REASON="unreadable_archive"
+    return 1
+  fi
+
+  count="$(printf '%s\n' "$totals" | awk '{print $1}')"
+  uncompressed="$(printf '%s\n' "$totals" | awk '{print $3}')"
+  compressed="$(printf '%s\n' "$totals" | awk '{print $6}')"
+
+  if ! [[ "$count" =~ ^[0-9]+$ && "$uncompressed" =~ ^[0-9]+$ && "$compressed" =~ ^[0-9]+$ ]]; then
+    NF_FAIL_REASON="unreadable_archive"
+    return 1
+  fi
+
+  if [[ $((10#$count)) -eq 0 ]]; then
+    NF_FAIL_REASON="empty_archive"
+    return 1
+  fi
+
+  if [[ $((10#$count)) -gt $((10#$NF_MAX_ENTRIES)) ]]; then
+    NF_FAIL_REASON="too_many_entries"
+    return 1
+  fi
+
+  if [[ $((10#$uncompressed)) -gt $((10#$NF_MAX_UNCOMPRESSED_BYTES)) ]]; then
+    NF_FAIL_REASON="too_large"
+    return 1
+  fi
+
+  if [[ $((10#$compressed)) -gt 0 ]]; then
+    if [[ $((10#$uncompressed / 10#$compressed)) -gt $((10#$NF_MAX_COMPRESSION_RATIO)) ]]; then
+      NF_FAIL_REASON="ratio_exceeded"
+      return 1
+    fi
+  elif [[ $((10#$uncompressed)) -gt 0 ]]; then
+    NF_FAIL_REASON="ratio_exceeded"
+    return 1
+  fi
+
+  return 0
+}
+
+# ─── Source Archival ────────────────────────────────────────────────────────
+
+nf_lookup_duplicate() {
+  local checksum="$1"
+
+  [[ -r "$NF_ARCHIVE_INDEX" ]] || return 1
+  awk -v sum="$checksum" '$1 == sum {print $2; found = 1; exit} END {exit !found}' "$NF_ARCHIVE_INDEX"
+}
+
+nf_archive_source() {
+  local source_path="$1"
+  local job_id="$2"
+  local filename target existing_sum suffix
+
+  NF_ARCHIVED_PATH=""
+  NF_SOURCE_SHA256=""
+  NF_DUPLICATE_OF=""
+  NF_FAIL_REASON=""
+
+  filename="$(basename "$source_path")"
+  mkdir -p "$NF_ARCHIVE_DIR"
+
+  if ! NF_SOURCE_SHA256="$(nf_sha256 "$source_path")"; then
+    NF_FAIL_REASON="archive_failed"
+    return 1
+  fi
+
+  NF_DUPLICATE_OF="$(nf_lookup_duplicate "$NF_SOURCE_SHA256" || true)"
+
+  target="${NF_ARCHIVE_DIR}/${filename}"
+  suffix=1
+  while [[ -e "$target" ]]; do
+    existing_sum="$(nf_sha256 "$target" || true)"
+    # Identical content: overwriting a byte-identical file loses nothing and
+    # keeps one copy. Differing content gets a suffixed name.
+    [[ "$existing_sum" == "$NF_SOURCE_SHA256" ]] && break
+    target="${NF_ARCHIVE_DIR}/${filename}.${suffix}"
+    suffix=$((suffix + 1))
+  done
+
+  if ! mv -f "$source_path" "$target"; then
+    NF_FAIL_REASON="archive_failed"
+    return 1
+  fi
+
+  printf '%s %s\n' "$NF_SOURCE_SHA256" "$job_id" >> "$NF_ARCHIVE_INDEX"
+  NF_ARCHIVED_PATH="$target"
+  return 0
+}
+
+# ─── Manifest ───────────────────────────────────────────────────────────────
+
+nf_json_escape() {
+  local s="$1"
+
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  s="${s//$'\n'/\\n}"
+  s="${s//$'\r'/\\r}"
+  s="${s//$'\t'/\\t}"
+  printf '%s' "$s"
+}
+
+nf_json_string_or_null() {
+  if [[ -z "$1" ]]; then
+    printf 'null'
+  else
+    printf '"%s"' "$(nf_json_escape "$1")"
+  fi
+}
+
+nf_write_manifest() {
+  local job_dir="$1"
+  local outcome="$2"
+  local reason="$3"
+  local entries="$4"
+  local entry first=1
+
+  {
+    printf '{\n'
+    printf '  "schema": 1,\n'
+    printf '  "job_id": "%s",\n' "$(nf_json_escape "$NF_JOB_ID")"
+    printf '  "source_filename": %s,\n' "$(nf_json_string_or_null "$NF_SOURCE_FILENAME")"
+    printf '  "source_sha256": %s,\n' "$(nf_json_string_or_null "$NF_SOURCE_SHA256")"
+    printf '  "archived_path": %s,\n' "$(nf_json_string_or_null "$NF_ARCHIVED_PATH")"
+    printf '  "duplicate_of": %s,\n' "$(nf_json_string_or_null "$NF_DUPLICATE_OF")"
+    printf '  "accepted_at": %s,\n' "$(nf_json_string_or_null "$NF_ACCEPTED_AT")"
+    printf '  "completed_at": %s,\n' "$(nf_json_string_or_null "$(date -u '+%Y-%m-%dT%H:%M:%SZ')")"
+    printf '  "outcome": "%s",\n' "$(nf_json_escape "$outcome")"
+    printf '  "reason": %s,\n' "$(nf_json_string_or_null "$reason")"
+    printf '  "entries": ['
+
+    while IFS= read -r entry; do
+      [[ -n "$entry" ]] || continue
+      [[ $first -eq 1 ]] || printf ','
+      printf '\n    "%s"' "$(nf_json_escape "$entry")"
+      first=0
+    done <<< "$entries"
+
+    [[ $first -eq 1 ]] || printf '\n  '
+    printf ']\n'
+    printf '}\n'
+  } > "${job_dir}/manifest.json"
+}
+
+# ─── Quarantine ─────────────────────────────────────────────────────────────
+
+nf_quarantine_job() {
+  local job_tmp="$1"
+  local reason="$2"
+  local destination="${NF_INBOX_QUARANTINE_DIR}/${NF_JOB_ID}"
+
+  mkdir -p "$NF_INBOX_QUARANTINE_DIR"
+  nf_write_manifest "$job_tmp" "failed" "$reason" ""
+  mv "$job_tmp" "$destination"
+
+  log_error "Intake failed (${reason}); job preserved at ${destination}"
+  nf_notify_error "Could not import ${NF_SOURCE_FILENAME} (${reason}). Your file is safe at ${NF_ARCHIVED_PATH:-the DropZone}; the failed job is at ${destination}."
+}
+
+# ─── The Transaction ────────────────────────────────────────────────────────
+
+nf_process_drop() {
+  local source_path="$1"
+  local job_tmp entries
+
+  NF_JOB_ID=""
+  NF_FAIL_REASON=""
+  NF_ARCHIVED_PATH=""
+  NF_SOURCE_SHA256=""
+  NF_DUPLICATE_OF=""
+  NF_SOURCE_FILENAME="$(basename "$source_path")"
+  NF_ACCEPTED_AT="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+
+  if ! nf_classify_drop "$NF_SOURCE_FILENAME"; then
+    nf_report_rejected_drop
+    return 1
+  fi
+
+  log_info "Accepted: ${NF_SOURCE_FILENAME}"
+
+  if ! nf_wait_for_file_complete "$source_path"; then
+    NF_FAIL_REASON="file_not_ready"
+    nf_report_rejected_drop
+    return 1
+  fi
+
+  NF_JOB_ID="$(nf_new_job_id)"
+  job_tmp="${NF_INBOX_TMP_DIR}/${NF_JOB_ID}"
+
+  mkdir -p "$NF_INBOX_TMP_DIR" "$NF_INBOX_READY_DIR"
+  if ! mkdir "$job_tmp"; then
+    log_error "Could not create job directory ${job_tmp}"
+    return 1
+  fi
+  mkdir "${job_tmp}/content"
+
+  if ! nf_archive_source "$source_path" "$NF_JOB_ID"; then
+    nf_quarantine_job "$job_tmp" "$NF_FAIL_REASON"
+    return 1
+  fi
+
+  if [[ -n "$NF_DUPLICATE_OF" ]]; then
+    log_warn "Content matches a file imported earlier as job ${NF_DUPLICATE_OF}"
+    nf_notify "Novel Forge" "${NF_SOURCE_FILENAME} has the same contents as an earlier import (job ${NF_DUPLICATE_OF})." "normal"
+  fi
+
+  if [[ "$NF_DROP_EXTENSION" == "zip" ]]; then
+    if ! nf_validate_archive "$NF_ARCHIVED_PATH"; then
+      nf_quarantine_job "$job_tmp" "$NF_FAIL_REASON"
+      return 1
+    fi
+    # stdin from /dev/null so an encrypted or malformed archive fails instead
+    # of blocking the daemon on an interactive password prompt.
+    if ! unzip -q -o "$NF_ARCHIVED_PATH" -d "${job_tmp}/content" < /dev/null; then
+      nf_quarantine_job "$job_tmp" "extraction_failed"
+      return 1
+    fi
+    entries="$(unzip -Z1 "$NF_ARCHIVED_PATH" 2>/dev/null)"
+  else
+    cp "$NF_ARCHIVED_PATH" "${job_tmp}/content/${NF_SOURCE_FILENAME}"
+    entries="$NF_SOURCE_FILENAME"
+  fi
+
+  nf_write_manifest "$job_tmp" "ready" "" "$entries"
+  mv "$job_tmp" "${NF_INBOX_READY_DIR}/${NF_JOB_ID}"
+
+  log_ok "Imported ${NF_SOURCE_FILENAME} → ready/${NF_JOB_ID}/"
+  return 0
+}
+
+nf_report_rejected_drop() {
+  case "$NF_FAIL_REASON" in
+    unnamed_file)
+      log_error "Ignoring '${NF_SOURCE_FILENAME}': the name is an extension with nothing before it"
+      nf_notify_error "Could not import '${NF_SOURCE_FILENAME}' — the file has no name, only an extension. Rename it and drop it again."
+      ;;
+    unsupported_extension)
+      log_warn "Ignoring '${NF_SOURCE_FILENAME}': unsupported format"
+      nf_notify_error "Novel Forge did not process '${NF_SOURCE_FILENAME}'. Supported formats are .zip, .docx, and .md. The file was left in your DropZone."
+      ;;
+    file_not_ready)
+      log_error "Gave up waiting for '${NF_SOURCE_FILENAME}' to finish copying"
+      nf_notify_error "'${NF_SOURCE_FILENAME}' never finished copying and was left in your DropZone."
+      ;;
+    *)
+      log_error "Ignoring '${NF_SOURCE_FILENAME}': ${NF_FAIL_REASON}"
+      ;;
+  esac
+}

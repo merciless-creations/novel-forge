@@ -47,8 +47,10 @@ shell_sources() {
     "${REPO_ROOT}/lib/notify.sh" \
     "${REPO_ROOT}/lib/version.sh" \
     "${REPO_ROOT}/lib/migrations.sh" \
+    "${REPO_ROOT}/lib/intake.sh" \
     "${REPO_ROOT}/lib/watcher.sh" \
     "${REPO_ROOT}/tests/helpers/common.bash" \
+    "${REPO_ROOT}/tests/helpers/fixtures.bash" \
     "${REPO_ROOT}/tests/run-tests.sh"
 }
 
