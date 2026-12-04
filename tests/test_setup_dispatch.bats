@@ -5,6 +5,7 @@ load 'helpers/common'
 setup() {
   nf_sandbox_setup
   NF_SETUP="${NF_REPO_ROOT}/setup.sh"
+  nf_load_version_lib
 }
 
 teardown() {
@@ -83,7 +84,7 @@ make_installer_dir() {
   nf_fake_legacy_install
   run bash "${NF_SETUP}" --upgrade
   [ "$status" -eq 0 ]
-  run grep -c '^framework_version=0.2.0$' "${NF_INSTALL_MARKER}"
+  run grep -c "^framework_version=${NF_FRAMEWORK_VERSION}\$" "${NF_INSTALL_MARKER}"
   [ "$output" = "1" ]
 }
 
@@ -108,7 +109,8 @@ make_installer_dir() {
   nf_fake_legacy_install
   run bash "${NF_SETUP}" --upgrade
   [ "$status" -eq 0 ]
-  [[ "$output" == *"1 step(s) applied"* ]]
+  [[ "$output" == *"step(s) applied"* ]]
+  [[ "$output" != *"0 step(s) applied"* ]]
 }
 
 @test "upgrade does not claim to have upgraded when nothing was pending" {

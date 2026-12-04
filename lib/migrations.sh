@@ -11,6 +11,7 @@
 # resumes by re-running the step that did not record completion.
 NF_MIGRATIONS=(
   "0.2.0:migrate_0_2_0_adopt_install_marker"
+  "0.3.0:migrate_0_3_0_transactional_inbox"
 )
 
 migrate_0_2_0_adopt_install_marker() {
@@ -18,6 +19,86 @@ migrate_0_2_0_adopt_install_marker() {
 
   marker_set "novels_dir" "$novels" || return 1
   marker_set "adopted_from" "${NF_PRE_MARKER_VERSION}" || return 1
+}
+
+# Before transactional intake, the watcher extracted every archive straight
+# into .inbox/<name>/, where <name> came from the dropped filename. The new
+# layout reserves .inbox/tmp, .inbox/ready and .inbox/quarantine, so any other
+# directory at that level is unprocessed work the old watcher left behind.
+migrate_0_3_0_transactional_inbox() {
+  local novels="${NF_NOVELS_DIR:-${HOME}/novels}"
+  local inbox="${novels}/.inbox"
+  local had_dotglob=0
+  local candidates=()
+  local entry name
+
+  command -v nf_new_job_id > /dev/null 2>&1 || {
+    echo "migrate_0_3_0: platform.sh is not loaded" >&2
+    return 1
+  }
+  command -v nf_write_manifest > /dev/null 2>&1 || {
+    echo "migrate_0_3_0: intake.sh is not loaded" >&2
+    return 1
+  }
+
+  [[ -d "$inbox" ]] || return 0
+
+  mkdir -p "${inbox}/tmp" "${inbox}/ready" "${inbox}/quarantine" \
+    "${NF_ARCHIVE_DIR:-${HOME}/.local/share/novel-forge/archive}" || return 1
+
+  # The old watcher derived directory names from filenames, so a drop named
+  # ".notes.zip" left a hidden directory behind. Collect the list before
+  # touching anything so the glob setting is restored on every exit path.
+  shopt -q dotglob && had_dotglob=1
+  shopt -s dotglob
+  for entry in "${inbox}"/*/; do
+    [[ -d "$entry" ]] || continue
+    name="$(basename "$entry")"
+    case "$name" in
+      tmp | ready | quarantine) continue ;;
+    esac
+    candidates+=("$name")
+  done
+  [[ $had_dotglob -eq 1 ]] || shopt -u dotglob
+
+  for name in ${candidates[@]+"${candidates[@]}"}; do
+    migrate_inbox_dir_to_job "$inbox" "$name" || return 1
+  done
+}
+
+# nf_write_manifest reads its fields from the NF_* globals set below. That data
+# flow crosses into intake.sh, where the linter cannot follow it.
+# shellcheck disable=SC2034
+migrate_inbox_dir_to_job() {
+  local inbox="$1"
+  local name="$2"
+  local job tmp_job entries
+
+  job="$(nf_new_job_id)" || return 1
+  tmp_job="${inbox}/tmp/${job}"
+
+  mkdir -p "$tmp_job" || return 1
+
+  # A single rename puts the old directory where content belongs. Nothing is
+  # copied and nothing is removed, so an interruption leaves either the
+  # original directory or a complete job, never a half-migrated one.
+  mv "${inbox}/${name}" "${tmp_job}/content" || return 1
+
+  entries="$(cd "${tmp_job}/content" && find . -type f | sed 's|^\./||')"
+
+  NF_JOB_ID="$job"
+  # The old layout kept no copy of the dropped file, so there is no checksum
+  # and no archived source to record. Its directory name was the filename with
+  # the extension stripped, which is the only provenance that survived.
+  NF_SOURCE_FILENAME="$name"
+  NF_SOURCE_SHA256=""
+  NF_ARCHIVED_PATH=""
+  NF_DUPLICATE_OF=""
+  NF_ACCEPTED_AT="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+
+  nf_write_manifest "$tmp_job" "migrated" "pre_transactional_inbox" "$entries" || return 1
+
+  mv "$tmp_job" "${inbox}/ready/${job}" || return 1
 }
 
 # ─── Dispatcher ─────────────────────────────────────────────────────────────

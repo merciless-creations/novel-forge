@@ -4,9 +4,7 @@ load 'helpers/common'
 
 setup() {
   nf_sandbox_setup
-  nf_load_version_lib
-  # shellcheck source=lib/migrations.sh
-  source "${NF_REPO_ROOT}/lib/migrations.sh"
+  nf_load_upgrade_libs
 }
 
 teardown() {
@@ -157,4 +155,73 @@ teardown() {
   [ "$status" -ne 0 ]
   [[ "$output" == *"applied: none"* ]]
   [[ "$output" == *"not applied: migrate_broken"* ]]
+}
+
+@test "the inbox migration refuses to run without its dependencies" {
+  nf_fake_legacy_install
+
+  run bash -c '
+    set -euo pipefail
+    source "'"${NF_REPO_ROOT}"'/lib/version.sh"
+    source "'"${NF_REPO_ROOT}"'/lib/migrations.sh"
+    migrate_0_3_0_transactional_inbox
+  '
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not loaded"* ]]
+}
+
+@test "an old inbox directory becomes a ready job" {
+  nf_fake_legacy_install
+  mkdir -p "${NF_NOVELS_DIR}/.inbox/book one/nested"
+  echo "chapter" > "${NF_NOVELS_DIR}/.inbox/book one/chapter-01.docx"
+  echo "notes" > "${NF_NOVELS_DIR}/.inbox/book one/nested/notes.md"
+
+  upgrade_install legacy
+
+  [ ! -e "${NF_NOVELS_DIR}/.inbox/book one" ]
+  [ "$(nf_ready_jobs | wc -l)" -eq 1 ]
+
+  local job
+  job="$(nf_ready_jobs)"
+  [ -f "${job}/content/chapter-01.docx" ]
+  [ -f "${job}/content/nested/notes.md" ]
+  [ "$(nf_manifest_field "${job}/manifest.json" outcome)" = "migrated" ]
+  [ "$(nf_manifest_field "${job}/manifest.json" reason)" = "pre_transactional_inbox" ]
+  [ "$(nf_manifest_field "${job}/manifest.json" source_filename)" = "book one" ]
+}
+
+@test "the inbox migration leaves the new layout alone" {
+  nf_fake_legacy_install
+  mkdir -p "${NF_NOVELS_DIR}/.inbox/ready/existing-job/content"
+  echo "kept" > "${NF_NOVELS_DIR}/.inbox/ready/existing-job/content/kept.md"
+
+  upgrade_install legacy
+
+  [ -f "${NF_NOVELS_DIR}/.inbox/ready/existing-job/content/kept.md" ]
+  [ "$(nf_ready_jobs | wc -l)" -eq 1 ]
+  [ -d "${NF_NOVELS_DIR}/.inbox/tmp" ]
+  [ -d "${NF_NOVELS_DIR}/.inbox/quarantine" ]
+}
+
+@test "the inbox migration carries hidden leftover directories" {
+  nf_fake_legacy_install
+  mkdir -p "${NF_NOVELS_DIR}/.inbox/.notes"
+  echo "hidden" > "${NF_NOVELS_DIR}/.inbox/.notes/draft.md"
+
+  upgrade_install legacy
+
+  local job
+  job="$(nf_ready_jobs)"
+  [ -f "${job}/content/draft.md" ]
+}
+
+@test "re-running the inbox migration creates no second job" {
+  nf_fake_legacy_install
+  mkdir -p "${NF_NOVELS_DIR}/.inbox/book one"
+  echo "chapter" > "${NF_NOVELS_DIR}/.inbox/book one/chapter-01.docx"
+
+  upgrade_install legacy
+  migrate_0_3_0_transactional_inbox
+
+  [ "$(nf_ready_jobs | wc -l)" -eq 1 ]
 }
