@@ -48,6 +48,7 @@ shell_sources() {
     "${REPO_ROOT}/lib/version.sh" \
     "${REPO_ROOT}/lib/migrations.sh" \
     "${REPO_ROOT}/lib/intake.sh" \
+    "${REPO_ROOT}/lib/deploy.sh" \
     "${REPO_ROOT}/lib/watcher.sh" \
     "${REPO_ROOT}/tests/helpers/common.bash" \
     "${REPO_ROOT}/tests/helpers/fixtures.bash" \
@@ -91,6 +92,55 @@ run_lint() {
   return $status
 }
 
+# Structural rules that are not expressible as a unit test because they are
+# about the shape of the repository rather than the behaviour of a function.
+run_checks() {
+  heading "Repository checks"
+
+  local status=0
+  local dir name declared readme_listed
+
+  if [[ -e "${REPO_ROOT}/AI Prompt.md" ]] || grep -qiE '^> *You are (a|the) ' "${REPO_ROOT}/AGENTS.md" 2>/dev/null; then
+    fail "editorial instructions are at the repository root; payload belongs in templates/"
+    status=1
+  else
+    pass "root instructions describe the installer, not the editorial agent"
+  fi
+
+  for dir in "${REPO_ROOT}"/templates/skills/*/; do
+    [[ -d "$dir" ]] || continue
+    name="$(basename "$dir")"
+    if [[ ! -f "${dir}SKILL.md" ]]; then
+      fail "skill ${name} has no SKILL.md"
+      status=1
+      continue
+    fi
+    declared="$(awk 'NR==1 && $0 != "---" { exit } NR>1 && $0 == "---" { exit } /^name: / { sub(/^name: /, ""); print; exit }' "${dir}SKILL.md")"
+    if [[ "$declared" != "$name" ]]; then
+      fail "skill ${name} declares name '${declared:-<none>}' in its frontmatter"
+      status=1
+    fi
+    if ! awk 'NR==1 && $0 != "---" { exit } NR>1 && $0 == "---" { exit } /^description: .+/ { found = 1; exit } END { exit found ? 0 : 1 }' "${dir}SKILL.md"; then
+      fail "skill ${name} has no description in its frontmatter"
+      status=1
+    fi
+  done
+  [[ $status -eq 0 ]] && pass "skill frontmatter"
+
+  for dir in "${REPO_ROOT}"/templates/skills/*/; do
+    [[ -d "$dir" ]] || continue
+    name="$(basename "$dir")"
+    readme_listed=$(grep -c "${name}/" "${REPO_ROOT}/README.md" || true)
+    if [[ "$readme_listed" -eq 0 ]]; then
+      fail "skill ${name} is deployed but absent from README.md"
+      status=1
+    fi
+  done
+  [[ $status -eq 0 ]] && pass "documentation lists every deployed skill"
+
+  return $status
+}
+
 run_unit() {
   heading "Unit tests"
 
@@ -129,18 +179,20 @@ main() {
 
   case "$target" in
     lint) run_lint || status=1 ;;
+    checks) run_checks || status=1 ;;
     unit) run_unit || status=1 ;;
     all)
       run_lint || status=1
+      run_checks || status=1
       run_unit || status=1
       ;;
     -h | --help)
-      say "Usage: ${BASH_SOURCE[0]##*/} [all|lint|unit]"
+      say "Usage: ${BASH_SOURCE[0]##*/} [all|lint|checks|unit]"
       return 0
       ;;
     *)
       fail "unknown target: ${target}"
-      say "       valid targets: all, lint, unit"
+      say "       valid targets: all, lint, checks, unit"
       return 1
       ;;
   esac
