@@ -24,3 +24,6 @@ Thumbs.db
 
 # Node modules (if any tools use them)
 node_modules/
+
+# Agent session state (transient)
+.omo/
