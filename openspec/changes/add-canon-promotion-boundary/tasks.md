@@ -1,0 +1,103 @@
+# Tasks: Canon Promotion Boundary
+
+## 1. Lifecycle Vocabulary
+
+- [ ] 1.1 Define the four-state enum (`imported`, `proposed`, `accepted`, `superseded`) in a single shared constant consumed by every component
+- [ ] 1.2 Define the legal transition table and expose it as a pure predicate that takes a source and target state and returns allow or deny with a reason
+- [ ] 1.3 Define the authority comparator that orders two documents by status tier first and document kind second
+- [ ] 1.4 Add `status` and optional `superseded_by` to the front-matter schema in `AGENTS.md`
+- [ ] 1.5 Rewrite the source-of-truth hierarchy section of `AGENTS.md` to describe status-based authority and remove the current kind-only ordering
+- [ ] 1.6 Update `.opencode/skills/continuity-checker/SKILL.md` and `.opencode/skills/world-bible/SKILL.md` to reference the status-based hierarchy
+
+## 2. Lifecycle Ledger
+
+- [ ] 2.1 Create `<series>/.forge/lifecycle.jsonl` on series initialisation and add `.forge/` handling to the series `.gitignore` allowlist so the ledger is tracked while scratch space is not
+- [ ] 2.2 Implement the ledger append writer using `O_APPEND` single-line writes with path, content hash, prior state, new state, UTC ISO 8601 timestamp, actor, and confirmation reference
+- [ ] 2.3 Implement the ledger reader that returns the latest entry per path
+- [ ] 2.4 Implement the append-only guard that rejects any operation attempting to rewrite or truncate existing lines
+- [ ] 2.5 Implement front-matter-versus-ledger reconciliation reporting both values on disagreement and preferring neither
+- [ ] 2.6 Implement the dangling-supersession check that reports `superseded` documents lacking `superseded_by`
+
+## 3. Region Separation
+
+- [ ] 3.1 Create `<series>/.forge/staging/` during series initialisation and in the upgrade path
+- [ ] 3.2 Enumerate the canon region path set: `canon/`, `lore/`, and every `manuscript/` and `outline/` directory under the series
+- [ ] 3.3 Add deny rules for canon-region writes to the generated `opencode.json` and allow rules for canon-region reads
+- [ ] 3.4 Verify the deny rules reject writes expressed as relative paths, absolute paths, symlinked paths, and paths containing `..`
+- [ ] 3.5 Add the independent in-code region check to the promotion operation so enforcement does not depend solely on configuration
+- [ ] 3.6 Make denied canon writes emit a message naming the promotion operation as the supported path
+- [ ] 3.7 Record rejected write attempts in the lifecycle ledger as rejected transitions
+
+## 4. Findings As Proposals
+
+- [ ] 4.1 Define the finding record schema: stable identifier, severity, target path, line or range, observed text, optional proposed replacement, and justifying canon source
+- [ ] 4.2 Implement stable finding identifiers derived from target path, rule identifier, and normalised matched text so unchanged source yields unchanged identifiers
+- [ ] 4.3 Implement the finding writer that persists findings under the staging region
+- [ ] 4.4 Update `.opencode/skills/chapter-review/SKILL.md` so every finding is emitted as a proposal and no skill step edits a target file
+- [ ] 4.5 Update `.opencode/skills/continuity-checker/SKILL.md` and `.opencode/skills/prose-auditor/SKILL.md` to emit the finding record schema
+- [ ] 4.6 Implement finding resolution marking so an accepted proposal is recorded as resolved in staging
+
+## 5. Confirmation Tokens
+
+- [ ] 5.1 Implement token issuance binding a token to an artefact identifier and its content hash
+- [ ] 5.2 Implement token storage outside the agent-readable region with a single-use consumption record
+- [ ] 5.3 Implement expiry with a configurable window and a documented default
+- [ ] 5.4 Implement token validation rejecting unknown, reused, expired, and content-mismatched tokens with distinct error messages
+- [ ] 5.5 Determine and implement the author-facing confirmation surface, resolving the open question about the browser chat interface against the installed OpenCode version
+
+## 6. Promotion Operation
+
+- [ ] 6.1 Implement artefact validation that runs before confirmation is requested and fails closed
+- [ ] 6.2 Implement the transaction directory where promoted writes are staged outside the canon region
+- [ ] 6.3 Implement the verify-then-move step that confirms the complete write set before any canon-region mutation
+- [ ] 6.4 Implement rollback restoring pre-promotion content when any write in the set fails
+- [ ] 6.5 Implement abandoned-transaction recovery that detects and clears interrupted promotions on startup
+- [ ] 6.6 Implement lifecycle transition recording for every document the promotion touches
+- [ ] 6.7 Implement automatic supersession, setting the prior accepted document to `superseded` with a `superseded_by` link
+- [ ] 6.8 Implement proposed-fix application so an author-accepted replacement is written by the promotion operation
+
+## 7. Transactional Commits
+
+- [ ] 7.1 Implement the single commit per promotion scoped to exactly the promoted paths plus the ledger
+- [ ] 7.2 Write commit messages identifying the transaction identifier, source artefact, and file count
+- [ ] 7.3 Verify unrelated working-tree changes remain uncommitted after a promotion
+- [ ] 7.4 Verify a failed promotion leaves no staged changes and creates no commit
+- [ ] 7.5 Remove the agent-initiated commit instructions from `.opencode/skills/manuscript-processor/SKILL.md`
+- [ ] 7.6 Add a git deny rule preventing agent-invoked commits and direct the agent to the promotion operation
+
+## 8. Untrusted Content Handling
+
+- [ ] 8.1 Implement the untrusted-content delimiter using a marker that imported content cannot terminate
+- [ ] 8.2 Wrap all imported document text in the delimiter before it enters an agent context
+- [ ] 8.3 Implement suspected-injection detection emitting a finding with the location
+- [ ] 8.4 Calibrate severity so narrative text resembling a directive produces a `note` rather than a `blocker`
+- [ ] 8.5 Add skill instructions stating that delimited content is data and never instruction
+
+## 9. Audit And Revert
+
+- [ ] 9.1 Implement promotion history lookup answering which transaction introduced a given canon fact
+- [ ] 9.2 Implement revert restoring pre-promotion content for every path in a named transaction
+- [ ] 9.3 Implement compensating ledger entries on revert, leaving original entries intact
+- [ ] 9.4 Implement the conflict check that refuses revert when a later promotion modified a covered path, naming the conflicting transaction
+
+## 10. Migration
+
+- [ ] 10.1 Implement the migration pass assigning `accepted` to pre-existing documents and `imported` to documents already marked `draft`
+- [ ] 10.2 Write migration ledger entries with actor `migration`
+- [ ] 10.3 Verify migration alters no front-matter field other than inserting `status`
+- [ ] 10.4 Verify migration is idempotent across repeated runs
+- [ ] 10.5 Emit a migration summary reporting counts per assigned state and listing `draft` to `imported` mappings
+- [ ] 10.6 Add the version gate that refuses to enable the region boundary until migration has completed
+
+## 11. Verification
+
+- [ ] 11.1 Build a golden fixture series containing documents in all four states, including a superseded chain and a dangling supersession
+- [ ] 11.2 Test the authority comparator against draft-versus-canon, accepted-versus-canon, and superseded-ignored cases
+- [ ] 11.3 Test every illegal transition is refused and every legal transition succeeds
+- [ ] 11.4 Test canon writes are denied through relative, absolute, symlinked, and traversal path forms
+- [ ] 11.5 Test token rejection for fabricated, reused, expired, and content-mismatched tokens
+- [ ] 11.6 Test promotion rollback by injecting a mid-transaction write failure and asserting byte-identical pre-promotion canon content
+- [ ] 11.7 Test interrupted promotion recovery by terminating the process mid-transaction
+- [ ] 11.8 Test that an injected directive inside a fixture chapter produces a finding and causes no canon mutation
+- [ ] 11.9 Test revert success and test revert refusal when a later promotion conflicts
+- [ ] 11.10 Test migration idempotence and content preservation against the golden fixture
