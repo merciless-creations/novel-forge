@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Static analysis
+    runs-on: ubuntu-latest
+    env:
+      # ShellCheck is pinned because a runner image bump that ships a new
+      # release adds new checks, which turns an unrelated PR red. Its analysis
+      # reads the script text and does not vary by platform, so one OS is
+      # enough. Bats is left unpinned: it runs our assertions rather than
+      # generating them, so a newer build cannot invent a failure.
+      SHELLCHECK_VERSION: "0.11.0"
+      SHELLCHECK_SHA256: "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned ShellCheck
+        run: |
+          set -euo pipefail
+          archive="shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          url="https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/${archive}"
+
+          curl --fail --location --silent --show-error --output "$archive" "$url"
+          echo "${SHELLCHECK_SHA256}  ${archive}" | sha256sum --check --strict
+
+          tar -xJf "$archive"
+          sudo install -m 0755 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck" /usr/local/bin/shellcheck
+          shellcheck --version
+
+      - name: Lint
+        run: ./tests/run-tests.sh lint
+
+  test:
+    name: Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install bats (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends bats
+
+      - name: Install bats (macOS)
+        if: runner.os == 'macOS'
+        run: brew install bats-core
+
+      - name: Report shell versions
+        run: |
+          bash --version | head -1
+          /bin/bash --version | head -1
+          bats --version
+
+      # The framework must run under the bash 3.2 that macOS still ships, so
+      # the libraries avoid bash 4 syntax. Parsing them with that exact
+      # interpreter is what keeps the claim honest.
+      - name: Parse with system bash
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          for script in setup.sh lib/*.sh tests/helpers/common.bash tests/run-tests.sh; do
+            /bin/bash -n "$script"
+            echo "parsed: $script"
+          done
+
+      - name: Unit tests
+        run: ./tests/run-tests.sh unit
