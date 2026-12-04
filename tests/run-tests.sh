@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+#
+# Novel Forge test runner.
+#
+# Runs the static analysis and unit test suites. Every test sandboxes HOME and
+# the install marker, so running this never touches a real installation.
+#
+# Usage:
+#   ./tests/run-tests.sh            # lint + unit tests
+#   ./tests/run-tests.sh lint       # static analysis only
+#   ./tests/run-tests.sh unit       # bats suites only
+
+set -euo pipefail
+
+TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${TESTS_DIR}/.." && pwd)"
+
+RED=$'\033[0;31m'
+GREEN=$'\033[0;32m'
+YELLOW=$'\033[1;33m'
+BOLD=$'\033[1m'
+RESET=$'\033[0m'
+
+say() { printf '%s\n' "$*"; }
+heading() { printf '\n%s%s%s\n' "${BOLD}" "$*" "${RESET}"; }
+pass() { printf '%s  ok%s  %s\n' "${GREEN}" "${RESET}" "$*"; }
+fail() { printf '%s fail%s  %s\n' "${RED}" "${RESET}" "$*"; }
+note() { printf '%s note%s  %s\n' "${YELLOW}" "${RESET}" "$*"; }
+
+require_tool() {
+  local tool="$1" install_hint="$2"
+
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    fail "${tool} is not installed"
+    say "       install it with: ${install_hint}"
+    return 1
+  fi
+}
+
+# Shell sources that are plain bash and can be parsed directly. Bats suites use
+# @test syntax, which shellcheck cannot parse, so they are excluded here and
+# covered by running them instead.
+shell_sources() {
+  printf '%s\n' \
+    "${REPO_ROOT}/setup.sh" \
+    "${REPO_ROOT}/lib/platform.sh" \
+    "${REPO_ROOT}/lib/notify.sh" \
+    "${REPO_ROOT}/lib/version.sh" \
+    "${REPO_ROOT}/lib/migrations.sh" \
+    "${REPO_ROOT}/lib/watcher.sh" \
+    "${REPO_ROOT}/tests/helpers/common.bash" \
+    "${REPO_ROOT}/tests/run-tests.sh"
+}
+
+run_lint() {
+  heading "Static analysis"
+
+  require_tool shellcheck "apt-get install shellcheck  |  brew install shellcheck" || return 1
+
+  local -a sources=()
+  local source
+  while IFS= read -r source; do
+    [[ -n "$source" ]] || continue
+    if [[ ! -f "$source" ]]; then
+      fail "missing source file: ${source}"
+      return 1
+    fi
+    sources+=("$source")
+  done < <(shell_sources)
+
+  local status=0
+
+  if (cd "${REPO_ROOT}" && shellcheck -x "${sources[@]}"); then
+    pass "shellcheck (${#sources[@]} files)"
+  else
+    fail "shellcheck"
+    status=1
+  fi
+
+  local script
+  for script in "${sources[@]}"; do
+    if ! bash -n "$script"; then
+      fail "syntax error in ${script#"${REPO_ROOT}/"}"
+      status=1
+    fi
+  done
+  [[ $status -eq 0 ]] && pass "bash -n (${#sources[@]} files)"
+
+  return $status
+}
+
+run_unit() {
+  heading "Unit tests"
+
+  require_tool bats "apt-get install bats  |  brew install bats-core" || return 1
+
+  local -a suites=()
+  local suite
+  while IFS= read -r suite; do
+    [[ -n "$suite" ]] || continue
+    suites+=("$suite")
+  done < <(find "${TESTS_DIR}" -maxdepth 1 -name '*.bats' -print | sort)
+
+  if [[ ${#suites[@]} -eq 0 ]]; then
+    fail "no .bats suites found in ${TESTS_DIR}"
+    return 1
+  fi
+
+  # A stray HOME or marker override from the caller's environment would make
+  # results depend on the machine running them. Sandboxing happens per test,
+  # but the marker path is read at library load time, so clear it here too.
+  local status=0
+  if env -u NF_INSTALL_MARKER -u NF_CONFIG_DIR -u NF_NOVELS_DIR \
+    bats "${suites[@]}"; then
+    pass "bats (${#suites[@]} suites)"
+  else
+    fail "bats"
+    status=1
+  fi
+
+  return $status
+}
+
+main() {
+  local target="${1:-all}"
+  local status=0
+
+  case "$target" in
+    lint) run_lint || status=1 ;;
+    unit) run_unit || status=1 ;;
+    all)
+      run_lint || status=1
+      run_unit || status=1
+      ;;
+    -h | --help)
+      say "Usage: ${BASH_SOURCE[0]##*/} [all|lint|unit]"
+      return 0
+      ;;
+    *)
+      fail "unknown target: ${target}"
+      say "       valid targets: all, lint, unit"
+      return 1
+      ;;
+  esac
+
+  if [[ $status -eq 0 ]]; then
+    heading "All checks passed"
+  else
+    heading "Checks failed"
+    note "no installation was modified; every suite runs in a sandboxed HOME"
+  fi
+
+  return $status
+}
+
+main "$@"
