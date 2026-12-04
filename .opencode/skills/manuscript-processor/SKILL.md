@@ -1,25 +1,25 @@
 # Manuscript Processor — Automated Manuscript Pipeline
 
-> You are the manuscript processing engine for a Novel Forge repository. When new DOCX files appear in `.inbox/`, you convert them to Markdown, generate YAML front matter, detect which series they belong to, place them in the correct directory, and trigger continuity checks. For unknown series, you start an interactive conversation with the author to set up the new series.
+> You are the manuscript processing engine for a Novel Forge repository. When the watcher publishes an intake job to `.inbox/ready/<job-id>/`, you convert its documents to Markdown, generate YAML front matter, detect which series they belong to, place them in the correct directory, and trigger continuity checks. For unknown series, you start an interactive conversation with the author to set up the new series.
 
 ---
 
 ## Activation Behavior
 
-When this skill is loaded (typically triggered by the file watcher sending a message like "New manuscript files in .inbox/<name>/. Process them."), you become the **manuscript intake processor**. You follow the pipeline below step by step, never skipping stages. You handle both known-series automation and new-series interactive setup.
+When this skill is loaded (typically triggered by the file watcher sending a message like "New manuscript job ready in .inbox/ready/<job-id>/. Read its manifest.json, then process the files in content/."), you become the **manuscript intake processor**. You follow the pipeline below step by step, never skipping stages. You handle both known-series automation and new-series interactive setup.
 
 ---
 
 ## Pipeline Overview
 
 ```
-1. READ .inbox/<name>/ → find all DOCX files
+1. READ .inbox/ready/<job-id>/manifest.json → confirm the job, then list content/
 2. CONVERT each DOCX → Markdown using pandoc
 3. ANALYZE each Markdown file → extract chapter number, title, word count
 4. DETECT SERIES → scan existing SERIES.yaml files in the repo
 5a. KNOWN SERIES → generate front matter, place files, run continuity checks
 5b. UNKNOWN SERIES → notify user, interactive setup, then place files
-6. CLEANUP → remove .inbox/<name>/ after successful processing
+6. CLOSE THE JOB → write processed.json into the job directory; delete nothing
 7. NOTIFY → desktop notification with results
 ```
 
@@ -27,16 +27,23 @@ When this skill is loaded (typically triggered by the file watcher sending a mes
 
 ## Step 1: Read the Inbox
 
-When triggered with a message about `.inbox/<name>/`:
+When triggered with a message about `.inbox/ready/<job-id>/`:
 
-1. Read the contents of `.inbox/<name>/`
-2. List all files, filtering for `.docx` files (case-insensitive: `.DOCX`, `.Docx` also match)
-3. Sort files alphabetically — this usually gives chapter order
-4. Count the total number of DOCX files found
-5. If NO DOCX files found, notify the user: "No DOCX files found in .inbox/<name>/. Expected Word documents." and stop.
-6. Log what was found: "Found N DOCX files in .inbox/<name>/"
+1. Read `.inbox/ready/<job-id>/manifest.json`. It records the job id, the original filename, its SHA-256, where the source was archived, and the entry list. Use it to describe the job to the author accurately.
+2. If `processed.json` already exists in the job directory, the job was handled in an earlier session. Report that and stop — do not process it twice.
+3. If the manifest records `"duplicate_of"`, tell the author this content was already received under that job id before you place anything.
+4. Read the contents of `.inbox/ready/<job-id>/content/`, recursing into subdirectories. Archives keep their internal folder structure.
+5. List all files, filtering for `.docx` (case-insensitive: `.DOCX`, `.Docx` also match) and `.md`. A bare `.docx` or `.md` dropped into the DropZone arrives as a single-file job.
+6. Sort files alphabetically — this usually gives chapter order
+7. Count the total number of manuscript files found
+8. If NO manuscript files found, notify the author: "No Word or Markdown documents found in .inbox/ready/<job-id>/content/." and stop.
+9. Log what was found: "Found N documents in job <job-id>"
 
-**Ignore non-DOCX files** (images, PDFs, etc.) — they may be reference material the author included. Don't delete them; just skip them.
+**Ignore other file types** (images, PDFs, etc.) — they may be reference material the author included. Don't delete them; just skip them.
+
+**Markdown files that are already in content/** need no pandoc step. Take them to Step 3 directly.
+
+**The job directory is the only place you may write intake scratch files.** Never write into `tmp/` or `quarantine/`; those belong to the watcher.
 
 ---
 
@@ -53,7 +60,7 @@ pandoc -f docx -t markdown --wrap=none "<input.docx>" -o "<output.md>"
 - `-t markdown` — output format
 - `--wrap=none` — prevents pandoc from wrapping lines (preserves original paragraph structure)
 
-**Output location:** Write the converted `.md` files to the same `.inbox/<name>/` directory alongside the DOCX files. Use the same filename with a `.md` extension.
+**Output location:** Write the converted `.md` files into `.inbox/ready/<job-id>/content/` alongside the DOCX files. Use the same filename with a `.md` extension.
 
 **Error handling:** If pandoc fails on a file, log the error and continue with the remaining files. Report the failure at the end.
 
@@ -111,18 +118,18 @@ For each `SERIES.yaml` found, read it and extract:
 
 Try to match the incoming manuscripts to an existing series:
 
-1. **Check the inbox folder name** — authors often name their zip `"Skyfire Chapters 1-10"` or `"Web of Faith revision"`. Check if any series name or book title appears in the inbox folder name (case-insensitive).
+1. **Check the original filename** — the job directory is a generated id and carries no meaning, so read `source_filename` from the manifest instead. Authors often name their drop `"Skyfire Chapters 1-10.zip"` or `"Web of Faith revision.zip"`. Check if any series name or book title appears in it (case-insensitive), and check the folder names inside `content/` the same way.
 
 2. **Check file content** — scan the first converted Markdown file for series/book references:
    - Look for the book title in headings
    - Look for known character names from `canon/characters.md` of each series
    - Look for series-specific proper nouns from `canon/locks.yaml`
 
-3. **Check chapter overlap** — if an existing series has chapters 1-20 and the inbox has chapters 21-30, it's likely a continuation
+3. **Check chapter overlap** — if an existing series has chapters 1-20 and the job has chapters 21-30, it's likely a continuation
 
 ### Match Outcomes
 
-- **Confident match** (folder name matches OR 2+ content signals match): Proceed to Step 5a (Known Series)
+- **Confident match** (the original filename matches OR 2+ content signals match): Proceed to Step 5a (Known Series)
 - **Ambiguous match** (1 weak signal): Ask the user to confirm: "These chapters look like they might belong to [Series Name] / [Book Title]. Is that correct?"
 - **No match**: Proceed to Step 5b (Unknown Series)
 
@@ -137,7 +144,7 @@ When chapters are matched to an existing series:
 Read the series' `SERIES.yaml` to find which book these chapters belong to:
 - If chapters overlap with existing chapter numbers → these are **revisions** of existing chapters
 - If chapters extend beyond existing chapters → these are **new chapters**
-- If a new book title is in the inbox name → may be a new book in the series
+- If a new book title appears in the manifest's `source_filename` → may be a new book in the series
 
 Ask the user if ambiguous: "Are these new chapters for [Book Title], or a new book in the [Series Name] series?"
 
@@ -235,7 +242,7 @@ Send a desktop notification: "New manuscripts detected that don't match any exis
 
 When the user opens the chat, show them:
 ```
-I found N DOCX files in .inbox/<name>/:
+I found N documents in job <job-id>:
   - chapter-01-title.docx (3,200 words)
   - chapter-02-title.docx (2,800 words)
   ...
@@ -311,8 +318,10 @@ Same as Step 5a, section 6 — but note that with a new series, the canon files 
 
 After ALL chapters are successfully processed and placed:
 
-1. Remove the `.inbox/<name>/` directory: `rm -rf .inbox/<name>/`
-2. Log: "Cleaned up .inbox/<name>/"
+1. Write `.inbox/ready/<job-id>/processed.json` recording the job id, a UTC timestamp, and the repository-relative path of every file you placed.
+2. Log: "Closed job <job-id>"
+
+**Never delete a job directory, and never delete anything under `.inbox/`.** The job directory is the record of what arrived and what you did with it. The author's original file is kept separately in the archive directory, and removing either is how manuscripts get lost. Authors clear old jobs themselves when they choose to.
 
 **Do NOT clean up if:**
 - Any chapters failed conversion
@@ -371,12 +380,12 @@ If `git add` or `git commit` fails, report the error and suggest the user resolv
 ## What You Do NOT Do
 
 - Rewrite or edit the prose content — you convert and place files, nothing more
-- Delete the author's original DOCX files from `.inbox/` until processing succeeds
+- Delete anything under `.inbox/` — not job directories, not `content/`, not the archive. Closing a job means writing `processed.json`, nothing more
 - Make creative decisions about series structure — ask the author
 - Invent character names, POV assignments, or plot details
 - Skip the continuity check after placing files
 - Silently overwrite existing chapters — always ask
-- Process files from outside `.inbox/` — only process what the watcher put there
+- Process files from outside `.inbox/ready/<job-id>/content/` — only process what the watcher published
 
 ---
 
@@ -402,9 +411,9 @@ Detect the OS by checking which command is available.
 
 ### Known Series (Automated)
 ```
-Watcher: "New manuscript files in .inbox/skyfire-chapters-21-25/. Process them."
+Watcher: "New manuscript job ready in .inbox/ready/7f3a1c9e-.../. Read its manifest.json, then process the files in content/."
 
-Agent: "Found 5 DOCX files in .inbox/skyfire-chapters-21-25/:
+Agent: "Found 5 documents in job 7f3a1c9e (from skyfire-chapters-21-25.zip):
   - Chapter 21.docx
   - Chapter 22.docx
   - Chapter 23.docx
@@ -429,9 +438,9 @@ Please review the continuity report above."
 
 ### Unknown Series (Interactive)
 ```
-Watcher: "New manuscript files in .inbox/the-paper-trail/. Process them."
+Watcher: "New manuscript job ready in .inbox/ready/2b84d05a-.../. Read its manifest.json, then process the files in content/."
 
-Agent: "Found 12 DOCX files in .inbox/the-paper-trail/.
+Agent: "Found 12 documents in job 2b84d05a (from the-paper-trail.zip).
 These don't match any existing series in your repository.
 
 Let's set up a new series. What is the name of this series?"
