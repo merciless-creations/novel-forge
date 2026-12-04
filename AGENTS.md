@@ -45,7 +45,7 @@ novels/
 │   ├── platform.sh                    # OS detection utilities
 │   ├── notify.sh                      # Desktop notification helpers
 │   └── templates/                     # Templates for new series scaffolding
-├── .inbox/                            # Incoming manuscripts (auto-processed)
+├── .inbox/                            # Intake jobs (tmp/, ready/, quarantine/)
 ├── <series-directory>/
 │   ├── SERIES.yaml                    # Series manifest (name, genre, paths to canon)
 │   ├── canon/
@@ -86,8 +86,8 @@ This repository uses **Novel Forge** — an automated pipeline that watches for 
 
 ### How It Works
 
-1. **Drop a .zip file** of DOCX chapters into `~/DropZone/`
-2. The file watcher extracts the zip to `.inbox/<zip-name>/`
+1. **Drop a file** into `~/DropZone/` — a `.zip` of DOCX chapters, or a bare `.docx` or `.md`
+2. The file watcher archives the original, then extracts it into a new intake job at `.inbox/ready/<job-id>/content/`
 3. The **manuscript-processor** skill activates and:
    - Converts DOCX files to Markdown using pandoc
    - Generates YAML front matter (chapter number, title, series, POV, word count)
@@ -98,9 +98,15 @@ This repository uses **Novel Forge** — an automated pipeline that watches for 
 
 ### The .inbox/ Directory
 
-- `.inbox/<name>/` contains extracted DOCX files awaiting processing
-- After successful processing, the `.inbox/<name>/` directory is cleaned up
-- If processing fails, files remain in `.inbox/` for manual review
+Intake is a transaction. Each drop becomes a job with a generated id, and the job's location is its state:
+
+- `.inbox/tmp/<job-id>/` — extraction in progress. The agent never reads or writes here.
+- `.inbox/ready/<job-id>/` — a complete job. `manifest.json` records the original filename, its SHA-256, the archived source path, and the entry list; `content/` holds the extracted documents.
+- `.inbox/quarantine/<job-id>/` — intake failed. The manifest's `reason` field names why. Nothing is retried automatically.
+
+A job only appears in `ready/` once extraction finished, so a partially written job is never visible to the agent.
+
+**Nothing under `.inbox/` is ever deleted automatically.** A processed job is closed by writing `processed.json` into its directory. The author's original file is kept separately in `~/.local/share/novel-forge/archive/` and is never removed either.
 
 ---
 
@@ -394,7 +400,7 @@ When activated, the agent becomes the review conductor that sequences the other 
 ```
 .opencode/skills/manuscript-processor/SKILL.md
 ```
-When activated, the agent processes incoming manuscripts from `.inbox/`: converts DOCX to Markdown, generates front matter, detects series membership, places files in the correct directory, and triggers continuity checks. Handles both known series (automated) and new series (interactive setup).
+When activated, the agent processes a published intake job from `.inbox/ready/<job-id>/`: reads the manifest, converts DOCX to Markdown, generates front matter, detects series membership, places files in the correct directory, and triggers continuity checks. Handles both known series (automated) and new series (interactive setup).
 
 ---
 

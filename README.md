@@ -145,8 +145,8 @@ bash setup.sh --dropzone ~/Desktop/Manuscripts      # Different drop folder
                                    ▼
                     ┌─────────────────────────────┐
                     │      File Watcher            │
-                    │  ∙ Validates the zip         │
-                    │  ∙ Extracts to .inbox/       │
+                    │  ∙ Archives the original     │
+                    │  ∙ Extracts to .inbox/ready/ │
                     │  ∙ Wakes the AI agent        │
                     └──────────────┬──────────────┘
                                    │
@@ -179,6 +179,20 @@ bash setup.sh --dropzone ~/Desktop/Manuscripts      # Different drop folder
                   │  http://localhost:4096     │
                   └───────────────────────────┘
 ```
+
+### What Happens to Your File
+
+Dropping a file starts a transaction, and your original is the first thing it protects.
+
+1. **The original is archived before anything opens it.** It moves to `~/.local/share/novel-forge/archive/` and is never deleted. If every later step fails, that copy still exists.
+2. **The archive is inspected before extraction.** Entries that would escape the job directory, symlinks, and archives that expand far beyond their compressed size are refused rather than unpacked.
+3. **Extraction happens out of sight,** in `~/novels/.inbox/tmp/<job-id>/`. The agent never sees a half-extracted job.
+4. **The finished job is published by a single rename** into `~/novels/.inbox/ready/<job-id>/`, containing a `manifest.json` and a `content/` directory.
+5. **Only then is the agent told.** If that message fails to arrive, the job stays in `ready/` and you are told the content was saved but review did not start.
+
+Accepted drops are a `.zip` of chapters, a bare `.docx`, or a bare `.md`. Anything else is reported to you and left in the DropZone untouched.
+
+**If intake fails,** the job moves to `~/novels/.inbox/quarantine/<job-id>/` and you get a notification naming the reason and the path. Nothing is retried on its own and nothing is thrown away, so you can look at what arrived and decide. Your original is still in the archive either way.
 
 ### Starting a New Novel
 
@@ -252,8 +266,9 @@ After setup, your novels repo:
 │   ├── watcher.sh               #   ↳ File watcher
 │   ├── platform.sh              #   ↳ OS detection
 │   ├── notify.sh                #   ↳ Notifications
+│   ├── intake.sh                #   ↳ Transactional intake
 │   └── templates/               #   ↳ New series templates
-├── .inbox/                      # Temp processing area
+├── .inbox/                      # Intake jobs: tmp/, ready/, quarantine/
 │
 └── your-series/                 # ── Your Novel Series ──
     ├── SERIES.yaml              # Series identity
@@ -403,7 +418,7 @@ tail -f ~/Library/Logs/novel-forge-opencode.log
 <details>
 <summary><strong>I want to reprocess files</strong></summary>
 
-Re-drop the same zip in `~/DropZone/`. The old `.inbox/` folder is replaced automatically.
+Re-drop the same file in `~/DropZone/`. Every drop becomes a new job, so nothing is overwritten. The manifest of the new job records `duplicate_of` with the earlier job's id, and the agent will tell you before placing anything.
 </details>
 
 ---
