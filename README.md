@@ -105,6 +105,25 @@ bash setup.sh
 
 The wizard handles everything else: Docker, pandoc, file watcher, knowledge graph, background services.
 
+### Updating an Existing Install
+
+Pull the latest framework and run the same script. It detects what you already have and upgrades in place rather than reinstalling:
+
+```bash
+cd novel-forge && git pull
+bash setup.sh
+```
+
+Installs made before version markers existed are recognised by the files they left behind and routed to the upgrade path automatically.
+
+```bash
+bash setup.sh --status    # Report what is installed; change nothing
+bash setup.sh --upgrade   # Upgrade only; skip the install steps
+bash setup.sh --repair    # Re-run every install step over an existing install
+```
+
+Your manuscripts, canon files, and git history are never touched by an upgrade. If a migration fails, setup stops at that step, names what was applied and what was not, and leaves the recorded version at the last step that completed — so re-running resumes from there.
+
 ### Custom Options
 
 ```bash
@@ -259,7 +278,7 @@ Two background services run automatically after setup:
 | Service | Purpose | URL |
 |---------|---------|-----|
 | **File Watcher** | Monitors `~/DropZone/` for new zips | — |
-| **OpenCode Web** | AI chat interface | `http://localhost:4096` |
+| **OpenCode Web** | AI chat interface | `http://localhost:4096` (or the port given to `--port`) |
 
 <details>
 <summary><strong>Linux (systemd)</strong></summary>
@@ -469,7 +488,7 @@ Tell the user:
 1. **Installation is complete**
 2. **Their novels repo is at**: `~/novels/` (or the custom path if `--novels-dir` was used)
 3. **To submit manuscripts**: Drop a `.zip` of `.docx` files into `~/DropZone/`
-4. **To chat with the AI editor**: Open `http://localhost:4096` in their browser
+4. **To chat with the AI editor**: Open `http://localhost:4096` in their browser (or the port given to `--port`)
 5. **Services start automatically** when they log in — no manual steps needed
 
 #### Common Setup Options
@@ -502,6 +521,23 @@ bash /tmp/novel-forge-installer/setup.sh --dropzone ~/Desktop/Manuscripts
 Novel Forge is open source. Issues and pull requests welcome:
 
 [github.com/merciless-creations/novel-forge](https://github.com/merciless-creations/novel-forge)
+
+### Running the Tests
+
+Development prerequisites: [ShellCheck](https://www.shellcheck.net/) and [Bats](https://github.com/bats-core/bats-core).
+
+```bash
+sudo apt install shellcheck bats     # Debian/Ubuntu
+brew install shellcheck bats-core    # macOS
+```
+
+```bash
+./tests/run-tests.sh         # Static analysis and unit tests
+./tests/run-tests.sh lint    # ShellCheck and bash -n only
+./tests/run-tests.sh unit    # Bats suites only
+```
+
+Every suite runs against a sandboxed `HOME`, so no test can reach a real installation. The same targets run in CI on Linux and macOS.
 
 ## License
 
