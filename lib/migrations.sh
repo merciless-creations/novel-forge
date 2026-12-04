@@ -12,6 +12,7 @@
 NF_MIGRATIONS=(
   "0.2.0:migrate_0_2_0_adopt_install_marker"
   "0.3.0:migrate_0_3_0_transactional_inbox"
+  "0.4.0:migrate_0_4_0_deploy_every_skill"
 )
 
 migrate_0_2_0_adopt_install_marker() {
@@ -195,4 +196,30 @@ upgrade_install() {
 
   from="$(effective_installed_version "$state")" || return 1
   run_migrations "$from"
+}
+
+# Installs made before this version received four of the seven skills, because
+# deployment used a hardcoded list. Re-running deployment is the fix: it is
+# idempotent, it backs up anything the author edited, and it now enumerates the
+# payload rather than naming files.
+migrate_0_4_0_deploy_every_skill() {
+  local novels="${NF_NOVELS_DIR:-${HOME}/novels}"
+  local payload="${NF_PAYLOAD_DIR:-}"
+
+  command -v nf_deploy_skills > /dev/null 2>&1 || {
+    echo "migrate_0_4_0: deploy.sh is not loaded" >&2
+    return 1
+  }
+
+  if [[ -z "$payload" || ! -d "${payload}/skills" ]]; then
+    echo "migrate_0_4_0: no payload directory at '${payload}/skills'" >&2
+    return 1
+  fi
+
+  [[ -d "$novels" ]] || return 0
+
+  nf_deploy_reset
+  nf_deploy_file "${payload}/AGENTS.md" "$novels" "AGENTS.md" || return 1
+  nf_deploy_file "${payload}/AI Prompt.md" "$novels" "AI Prompt.md" || return 1
+  nf_deploy_skills "$payload" "$novels" > /dev/null || return 1
 }

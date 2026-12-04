@@ -225,3 +225,37 @@ teardown() {
 
   [ "$(nf_ready_jobs | wc -l)" -eq 1 ]
 }
+
+@test "upgrading a four-skill install adds the three that were missing" {
+  nf_fake_legacy_install
+  [ "$(find "${NF_NOVELS_DIR}/.opencode/skills" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 4 ]
+
+  upgrade_install legacy
+
+  local expected
+  expected="$(find "${NF_REPO_ROOT}/templates/skills" -mindepth 1 -maxdepth 1 -type d | wc -l)"
+  [ "$(find "${NF_NOVELS_DIR}/.opencode/skills" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq "$expected" ]
+  [ -f "${NF_NOVELS_DIR}/.opencode/skills/story-memory/SKILL.md" ]
+  [ -f "${NF_NOVELS_DIR}/.opencode/skills/narrative-workshop/SKILL.md" ]
+  [ -f "${NF_NOVELS_DIR}/.opencode/skills/chapter-review/SKILL.md" ]
+}
+
+@test "upgrading preserves an instruction file the author edited" {
+  nf_fake_legacy_install
+  printf 'My own editorial rules.\n' > "${NF_NOVELS_DIR}/AGENTS.md"
+
+  upgrade_install legacy
+
+  run grep -rl 'My own editorial rules.' "${NF_NOVELS_DIR}/.novel-forge/backups"
+  [ -n "$output" ]
+  ! grep -q 'My own editorial rules.' "${NF_NOVELS_DIR}/AGENTS.md"
+}
+
+@test "the skill migration refuses to run without a payload directory" {
+  nf_fake_legacy_install
+  NF_PAYLOAD_DIR="${HOME}/nowhere"
+
+  run migrate_0_4_0_deploy_every_skill
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no payload directory"* ]]
+}

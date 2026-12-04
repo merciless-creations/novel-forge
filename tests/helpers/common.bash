@@ -39,10 +39,26 @@ nf_load_upgrade_libs() {
   source "${NF_REPO_ROOT}/lib/intake.sh"
   # shellcheck source=lib/version.sh
   source "${NF_REPO_ROOT}/lib/version.sh"
+  # shellcheck source=lib/deploy.sh
+  source "${NF_REPO_ROOT}/lib/deploy.sh"
   # shellcheck source=lib/migrations.sh
   source "${NF_REPO_ROOT}/lib/migrations.sh"
 
+  export NF_PAYLOAD_DIR="${NF_REPO_ROOT}/templates"
   nf_resolve_paths
+}
+
+nf_load_deploy_lib() {
+  # shellcheck source=lib/platform.sh
+  source "${NF_REPO_ROOT}/lib/platform.sh"
+  # shellcheck source=lib/notify.sh
+  source "${NF_REPO_ROOT}/lib/notify.sh"
+  # shellcheck source=lib/version.sh
+  source "${NF_REPO_ROOT}/lib/version.sh"
+  # shellcheck source=lib/deploy.sh
+  source "${NF_REPO_ROOT}/lib/deploy.sh"
+
+  nf_deploy_reset
 }
 
 nf_load_intake_lib() {
