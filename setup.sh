@@ -1529,7 +1529,7 @@ run_upgrade() {
     nf_load_service_environment || return 1
   fi
   nf_cleanup_shell_secrets || return 1
-  log_ok "Migrated services and shell credentials to the protected Novel Forge secret store"
+  log_ok "Services and credentials read only from the protected Novel Forge secret store"
 
   if ! upgrade_install "$state"; then
     log_error "Upgrade stopped. Your installation was left at version $(installed_version)."
@@ -1546,7 +1546,7 @@ run_upgrade() {
 
   marker_set "upgraded_at" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
   log_ok "Upgraded to version ${NF_FRAMEWORK_VERSION} (${NF_MIGRATIONS_APPLIED} step(s) applied)"
-  log_info "Your manuscripts and canon files were not modified."
+  log_info "No prose was rewritten. Any front matter a migration changed is reported above."
   nf_deploy_summary
 }
 
