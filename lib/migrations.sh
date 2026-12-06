@@ -16,6 +16,7 @@ NF_MIGRATIONS=(
   "0.5.0:migrate_0_5_0_trim_mcp_provisioning"
   "0.6.0:migrate_0_6_0_document_lifecycle"
   "0.7.0:migrate_0_7_0_region_boundary"
+  "0.8.0:migrate_0_8_0_installer_boundary_hardening"
 )
 
 migrate_0_2_0_adopt_install_marker() {
@@ -376,6 +377,18 @@ migrate_0_7_0_region_boundary() {
     install_opencode_json || return 1
   fi
   marker_set "region_boundary" "0.7.0"
+}
+
+migrate_0_8_0_installer_boundary_hardening() {
+  nf_region_boundary_enable_allowed || return 1
+  if command -v nf_deploy_repository_scaffolding > /dev/null 2>&1; then
+    nf_deploy_reset || return 1
+    nf_deploy_repository_scaffolding || return 1
+  fi
+  if command -v install_opencode_json > /dev/null 2>&1; then
+    install_opencode_json || return 1
+  fi
+  marker_set "installer_boundary_hardening" "0.8.0"
 }
 
 # ─── Dispatcher ─────────────────────────────────────────────────────────────

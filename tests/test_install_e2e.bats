@@ -115,9 +115,11 @@ snapshot_install_state() {
   run_setup_flow linux success --with-ai-writers-workshop
   [ "$status" -eq 0 ]
   snapshot_install_state "${NF_TEST_TMP}/first.sha256"
+  rm -f "${NF_NOVELS_DIR}/.novel-forge/templates/SERIES.yaml.tmpl"
 
   run_setup_flow linux success --with-ai-writers-workshop
   [ "$status" -eq 0 ]
+  [ -f "${NF_NOVELS_DIR}/.novel-forge/templates/SERIES.yaml.tmpl" ]
   snapshot_install_state "${NF_TEST_TMP}/second.sha256"
 
   cmp -s "${NF_TEST_TMP}/first.sha256" "${NF_TEST_TMP}/second.sha256"
@@ -155,7 +157,7 @@ snapshot_install_state() {
     grep -q "unload .*${service}.plist" "${HOME}/.e2e-launchd.log"
     grep -q "load .*${service}.plist" "${HOME}/.e2e-launchd.log"
   done
-  [ "$(awk -F= '$1 == "framework_version" { print $2 }' "$NF_INSTALL_MARKER")" = '0.7.0' ]
+  [ "$(awk -F= '$1 == "framework_version" { print $2 }' "$NF_INSTALL_MARKER")" = '0.8.0' ]
 }
 
 @test "uninstall removes every external framework artefact while preserving manuscripts canon and git history" {
@@ -165,6 +167,9 @@ snapshot_install_state() {
     "${NF_NOVELS_DIR}/ember/1-book/manuscript" \
     "${HOME}/.local/share/mcp-servers/graphiti" \
     "${HOME}/.local/share/mcp-servers/ai_writers_workshop"
+  printf 'owned_graphiti_dir=%s\nowned_writers_workshop_dir=%s\n' \
+    "${HOME}/.local/share/mcp-servers/graphiti" \
+    "${HOME}/.local/share/mcp-servers/ai_writers_workshop" >> "$NF_INSTALL_MARKER"
   printf '%s\n' 'canon survives' > "${NF_NOVELS_DIR}/ember/canon/characters.md"
   printf '%s\n' 'manuscript survives' \
     > "${NF_NOVELS_DIR}/ember/1-book/manuscript/chapter.md"
