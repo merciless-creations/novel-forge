@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://novel-forge.local/schema/validator-report-v1.json",
+  "title": "Novel Forge Validator Report",
+  "type": "object",
+  "required": ["schema_version", "findings", "metrics", "summary", "excluded_rules", "reduced_coverage", "suppressions"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["identifier", "rule", "kind", "severity", "path", "location", "matched_text", "source"],
+        "properties": {
+          "identifier": {"type": "string", "minLength": 1},
+          "rule": {"type": "string", "minLength": 1},
+          "kind": {"enum": ["invariant", "candidate"]},
+          "severity": {"enum": ["blocker", "warning", "note", "advisory"]},
+          "path": {"type": "string", "minLength": 1},
+          "location": {
+            "type": "object",
+            "required": ["start", "end"],
+            "properties": {
+              "start": {"$ref": "#/$defs/position"},
+              "end": {"$ref": "#/$defs/position"}
+            }
+          },
+          "matched_text": {"type": "string", "minLength": 1},
+          "source": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "metrics": {"type": "array"},
+    "summary": {"type": "object"},
+    "excluded_rules": {"type": "array"},
+    "reduced_coverage": {"type": "array", "items": {"type": "string"}},
+    "suppressions": {"type": "object"}
+  },
+  "$defs": {
+    "position": {
+      "type": "object",
+      "required": ["line", "column"],
+      "properties": {
+        "line": {"type": "integer", "minimum": 1},
+        "column": {"type": "integer", "minimum": 1}
+      }
+    }
+  }
+}
