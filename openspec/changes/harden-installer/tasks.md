@@ -40,60 +40,60 @@
 
 ## 5. Service Health Checks
 
-- [ ] 5.1 Implement a health check that starts an MCP server, completes a protocol handshake, and enumerates its tools
-- [ ] 5.2 Apply the health check to each provisioned MCP server after installation
-- [ ] 5.3 Run health checks using the same environment loading mechanism the installed services use
-- [ ] 5.4 Report a server that fails to start or respond within its timeout as failed, including captured error output
-- [ ] 5.5 Ensure a server failing its health check is not marked enabled in the generated configuration
-- [ ] 5.6 Skip health checks for components the user declined, without reporting their absence as a failure
+- [x] 5.1 Implement a health check that starts an MCP server, completes a protocol handshake, and enumerates its tools
+- [x] 5.2 Apply the health check to each provisioned MCP server after installation
+- [x] 5.3 Run health checks using the same environment loading mechanism the installed services use
+- [x] 5.4 Report a server that fails to start or respond within its timeout as failed, including captured error output
+- [x] 5.5 Ensure a server failing its health check is not marked enabled in the generated configuration
+- [x] 5.6 Skip health checks for components the user declined, without reporting their absence as a failure
 
 ## 6. Review Capability Verification
 
-- [ ] 6.1 Create a bundled fixture chapter containing unambiguous violations across front matter, dialogue tags, and sentence openers
-- [ ] 6.2 Implement a verification step that runs a minimal review against the fixture through the configured provider
-- [ ] 6.3 Assert the review returns at least one finding, and treat zero findings as a verification failure
-- [ ] 6.4 Report the provider and model that served the verification request
-- [ ] 6.5 Fail with a named error when OpenCode has no usable model provider configured, directing the user to provider setup
-- [ ] 6.6 Fail reporting the provider's error when the provider returns an authentication or quota error
-- [ ] 6.7 Record the result as unverified rather than failed when the provider is unreachable
-- [ ] 6.8 Expose the same verification as a standalone diagnostic entry point
+- [x] 6.1 Create a bundled fixture chapter containing unambiguous violations across front matter, dialogue tags, and sentence openers
+- [x] 6.2 Implement a verification step that runs a minimal review against the fixture through the configured provider
+- [x] 6.3 Assert the review returns at least one finding, and treat zero findings as a verification failure
+- [x] 6.4 Report the provider and model that served the verification request
+- [x] 6.5 Fail with a named error when OpenCode has no usable model provider configured, directing the user to provider setup
+- [x] 6.6 Fail reporting the provider's error when the provider returns an authentication or quota error
+- [x] 6.7 Record the result as unverified rather than failed when the provider is unreachable
+- [x] 6.8 Expose the same verification as a standalone diagnostic entry point
 
 ## 7. Secret Store Consolidation
 
-- [ ] 7.1 Create `~/.config/novel-forge/env` and its parent directory with permissions restricted to the owning user
-- [ ] 7.2 Restrict permissions on an existing secret file found readable by group or other, and report the correction
-- [ ] 7.3 Implement an idempotent write that replaces an existing entry for a key in place rather than appending
-- [ ] 7.4 Implement removal of an entry, disabling dependent components in the generated configuration
-- [ ] 7.5 Skip prompting for any secret already stored, offering reuse by default
-- [ ] 7.6 Suppress terminal echo when prompting for a secret and keep values out of shell history
-- [ ] 7.7 Ensure error messages identify secrets by key name only and never include values
-- [ ] 7.8 Display presence or a masked fragment when confirming a stored secret, never the full value
-- [ ] 7.9 Add a test asserting no configured secret value appears anywhere inside the novels repository after install
+- [x] 7.1 Create `~/.config/novel-forge/env` and its parent directory with permissions restricted to the owning user
+- [x] 7.2 Restrict permissions on an existing secret file found readable by group or other, and report the correction
+- [x] 7.3 Implement an idempotent write that replaces an existing entry for a key in place rather than appending
+- [x] 7.4 Implement removal of an entry, disabling dependent components in the generated configuration
+- [x] 7.5 Skip prompting for any secret already stored, offering reuse by default
+- [x] 7.6 Suppress terminal echo when prompting for a secret and keep values out of shell history
+- [x] 7.7 Ensure error messages identify secrets by key name only and never include values
+- [x] 7.8 Display presence or a masked fragment when confirming a stored secret, never the full value
+- [x] 7.9 Add a test asserting no configured secret value appears anywhere inside the novels repository after install
 
 ## 8. Service Manager Secret Loading (ordered before task group 9)
 
-- [ ] 8.1 Rewrite `services/com.novel-forge.opencode.plist` to source `~/.config/novel-forge/env` before executing the service binary
-- [ ] 8.2 Rewrite `services/com.novel-forge.watcher.plist` to source the secret store the same way
-- [ ] 8.3 Remove the dependency on sourcing the user's interactive shell configuration for secrets from both plists
-- [ ] 8.4 Confirm both systemd units reference the secret file and tolerate its absence
-- [ ] 8.5 Ensure every service starts successfully when the secret file is absent, with dependent components reporting unavailability rather than crashing
-- [ ] 8.6 Add a migration that rewrites the launchd agents on existing macOS installations and verifies the agent starts with secrets available
+- [x] 8.1 Rewrite `services/com.novel-forge.opencode.plist` to source `~/.config/novel-forge/env` before executing the service binary
+- [x] 8.2 Rewrite `services/com.novel-forge.watcher.plist` to source the secret store the same way
+- [x] 8.3 Remove the dependency on sourcing the user's interactive shell configuration for secrets from both plists
+- [x] 8.4 Confirm both systemd units reference the secret file and tolerate its absence
+- [x] 8.5 Ensure every service starts successfully when the secret file is absent, with dependent components reporting unavailability rather than crashing
+- [x] 8.6 Add a migration that rewrites the launchd agents on existing macOS installations and verifies the agent starts with secrets available
 
 ## 9. Shell Configuration Withdrawal (ordered after task group 8)
 
-- [ ] 9.1 Remove the shell configuration `export` writes from `configure_api_keys()`
-- [ ] 9.2 Add a migration that copies values found only in shell configuration into the secret store
-- [ ] 9.3 Remove only framework-written `export` lines from the user's shell configuration, leaving all other lines unchanged
-- [ ] 9.4 Leave the shell configuration unmodified and report suspected obsolete lines when framework authorship cannot be determined with certainty
-- [ ] 9.5 Add a test asserting no secret value is present in any shell configuration file after install
+- [x] 9.1 Remove the shell configuration `export` writes from `configure_api_keys()`
+- [x] 9.2 Add a migration that copies values found only in shell configuration into the secret store
+- [x] 9.3 Remove only framework-written `export` lines from the user's shell configuration, leaving all other lines unchanged
+- [x] 9.4 Leave the shell configuration unmodified and report suspected obsolete lines when framework authorship cannot be determined with certainty
+- [x] 9.5 Add a test asserting no secret value is present in any shell configuration file after install
 
 ## 10. Secret Validation
 
-- [ ] 10.1 Implement validation for each secret whose validity can be checked by a minimal authenticated request
-- [ ] 10.2 Report a validated key as verified
-- [ ] 10.3 Report a rejected key with the provider's reason and offer re-entry or skipping the dependent component
-- [ ] 10.4 Record a key as stored but unverified when the provider is unreachable, and surface that in the summary
-- [ ] 10.5 Disable the dependent component in the generated configuration when the user declines an optional secret
+- [x] 10.1 Implement validation for each secret whose validity can be checked by a minimal authenticated request
+- [x] 10.2 Report a validated key as verified
+- [x] 10.3 Report a rejected key with the provider's reason and offer re-entry or skipping the dependent component
+- [x] 10.4 Record a key as stored but unverified when the provider is unreachable, and surface that in the summary
+- [x] 10.5 Disable the dependent component in the generated configuration when the user declines an optional secret
 
 ## 11. Version Marker, Re-run, Upgrade, Uninstall
 
