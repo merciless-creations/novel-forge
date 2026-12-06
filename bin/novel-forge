@@ -53,6 +53,12 @@ resolve_series() {
       "Use the series folder name shown in your novels directory."
     return 1
   fi
+
+  if ! nf_promotion_initialize "$NF_CLI_SERIES_DIR"; then
+    fail "the series could not be recovered: ${NF_PROMOTION_FAIL_DETAIL:-promotion recovery failed}." \
+      "Do not edit affected canon paths; correct the named filesystem problem and run this command again."
+    return 1
+  fi
 }
 
 finding_value() {

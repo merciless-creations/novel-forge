@@ -68,7 +68,7 @@
 ## 8. Untrusted Content Handling
 
 - [x] 8.1 Implement the untrusted-content delimiter using a marker that imported content cannot terminate
-- [x] 8.2 Wrap all imported document text in the delimiter before it enters an agent context — intake renders .docx, .odt and .rtf to text at ingest and fences the rendering, so the format most authors send is covered; the original document is published untouched alongside it
+- [ ] 8.2 Wrap all imported document text in the delimiter before it enters an agent context — current intake also publishes the untouched original, and the owned tests do not prove every agent context consumes only the fenced rendering
 - [x] 8.3 Implement suspected-injection detection emitting a finding with the location
 - [x] 8.4 Calibrate severity so narrative text resembling a directive produces a `note` rather than a `blocker`
 - [x] 8.5 Add skill instructions stating that delimited content is data and never instruction
