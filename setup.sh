@@ -19,6 +19,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NF_PAYLOAD_DIR="${SCRIPT_DIR}/templates"
+# shellcheck source=pins.env
+source "${SCRIPT_DIR}/pins.env"
 source "${SCRIPT_DIR}/lib/platform.sh"
 source "${SCRIPT_DIR}/lib/notify.sh"
 source "${SCRIPT_DIR}/lib/intake.sh"
@@ -110,6 +112,87 @@ verify_unzip_listing() {
   fi
 }
 
+preflight_version() {
+  local component="$1" found="$2" required="$3" next_step="$4"
+
+  if [[ -z "$found" ]]; then
+    log_error "Could not determine the ${component} version."
+    log_error "$next_step"
+    return 1
+  fi
+  if ! nf_version_at_least "$found" "$required"; then
+    log_error "${component} ${found} is below the required version ${required}."
+    log_error "$next_step"
+    return 1
+  fi
+  log_ok "${component} ${found} (minimum ${required})"
+}
+
+preflight_installable_tool() {
+  local component="$1" command="$2" package="$3"
+
+  if command -v "$command" > /dev/null 2>&1; then
+    log_ok "${component} found at $(command -v "$command")"
+    return 0
+  fi
+
+  case "${NF_PKG_MANAGER}" in
+    apt | dnf | pacman | brew)
+      log_info "${component} is missing; ${NF_PKG_MANAGER} will install package ${package}."
+      ;;
+    *)
+      log_error "${component} is required but is not installed."
+      log_error "Install ${package} with apt, dnf, pacman, or Homebrew, then re-run setup."
+      return 1
+      ;;
+  esac
+}
+
+run_preflight_checks() {
+  local bash_version opencode_version git_version curl_version
+
+  bash_version="$(nf_bash_version)"
+  preflight_version "Bash" "$bash_version" "${NF_MIN_BASH_VERSION}" \
+    "Install Bash ${NF_MIN_BASH_VERSION} or newer and re-run setup." || return 1
+
+  if [[ "${NF_PKG_MANAGER}" == "unknown" || "${NF_PKG_MANAGER}" == "missing" ]]; then
+    log_error "No supported package manager found."
+    if [[ "${NF_OS}" == "macos" ]]; then
+      log_error "Install Homebrew first: https://brew.sh"
+    else
+      log_error "Install apt, dnf, or pacman, then re-run setup."
+    fi
+    return 1
+  fi
+  log_ok "Package manager: ${NF_PKG_MANAGER}"
+
+  if [[ "${NF_OPENCODE}" == "opencode" ]] && ! command -v opencode > /dev/null 2>&1; then
+    log_error "OpenCode is required but was not found."
+    log_error "Install OpenCode from https://opencode.ai and re-run setup."
+    return 1
+  fi
+  opencode_version="$(nf_opencode_version)" || {
+    log_error "OpenCode at ${NF_OPENCODE} could not be executed."
+    log_error "Reinstall OpenCode from https://opencode.ai and re-run setup."
+    return 1
+  }
+  preflight_version "OpenCode" "$opencode_version" "${NF_MIN_OPENCODE_VERSION}" \
+    "Upgrade OpenCode from https://opencode.ai and re-run setup." || return 1
+
+  preflight_installable_tool "curl" curl curl || return 1
+  if command -v curl > /dev/null 2>&1; then
+    curl_version="$(curl --version | nf_extract_version)"
+    log_info "Detected curl ${curl_version:-unknown}"
+  fi
+
+  preflight_installable_tool "git" git git || return 1
+  if command -v git > /dev/null 2>&1; then
+    git_version="$(nf_git_version)"
+    preflight_version "git" "$git_version" "${NF_MIN_GIT_VERSION}" \
+      "Upgrade git with ${NF_PKG_MANAGER} and re-run setup." || return 1
+  fi
+}
+
 # ─── Pre-flight Checks ─────────────────────────────────────────────────────
 
 preflight() {
@@ -125,25 +208,7 @@ preflight() {
   log_info "OpenCode port:    ${NF_OPENCODE_PORT}"
   echo ""
 
-  # Check OpenCode is installed
-  if [[ "$NF_OPENCODE" == "opencode" ]] && ! command -v opencode &>/dev/null; then
-    log_error "OpenCode not found."
-    log_error "Please install OpenCode first: https://opencode.ai"
-    exit 1
-  fi
-  log_ok "OpenCode found at ${NF_OPENCODE}"
-
-  # Check package manager
-  if [[ "$NF_PKG_MANAGER" == "unknown" || "$NF_PKG_MANAGER" == "missing" ]]; then
-    log_error "No supported package manager found."
-    if [[ "$NF_OS" == "macos" ]]; then
-      log_error "Install Homebrew first: https://brew.sh"
-    else
-      log_error "Install apt, dnf, or pacman."
-    fi
-    exit 1
-  fi
-  log_ok "Package manager: ${NF_PKG_MANAGER}"
+  run_preflight_checks || return 1
 
   echo ""
   if ! prompt_yes_no "Ready to install Novel Forge?"; then
@@ -155,77 +220,191 @@ preflight() {
 
 # ─── Step 1: System Dependencies ───────────────────────────────────────────
 
+install_package_action() {
+  local command="$1" package="$2"
+  command -v "$command" > /dev/null 2>&1 || pkg_install "$package"
+}
+
+check_command_component() {
+  local component="$1" command="$2" next_step="$3"
+
+  if ! command -v "$command" > /dev/null 2>&1; then
+    log_error "${component} is still missing after installation."
+    log_error "$next_step"
+    return 1
+  fi
+}
+
+install_system_dependency() {
+  local component="$1" command="$2" package="$3"
+
+  if ! install_package_action "$command" "$package"; then
+    log_error "Failed to install ${component}."
+    log_error "Install package ${package} with ${NF_PKG_MANAGER}, then re-run setup."
+    return 1
+  fi
+  check_command_component "$component" "$command" \
+    "Install package ${package} with ${NF_PKG_MANAGER}, then re-run setup." || return 1
+  log_ok "${component} installed"
+}
+
+install_file_watcher_action() {
+  if [[ "${NF_OS}" == "linux" ]]; then
+    pkg_install inotify-tools
+  else
+    pkg_install fswatch
+  fi
+}
+
+check_file_watcher() {
+  if [[ "$(detect_file_watcher)" == "missing" ]]; then
+    log_error "The file watcher is still missing after installation."
+    log_error "Install inotify-tools on Linux or fswatch on macOS, then re-run setup."
+    return 1
+  fi
+}
+
+install_notifier_action() {
+  NF_INSTALL_STRATEGY=""
+  if [[ "${NF_OS}" != "linux" ]]; then
+    NF_INSTALL_STRATEGY="built-in osascript"
+    return 0
+  fi
+  if pkg_install libnotify-bin; then
+    NF_INSTALL_STRATEGY="libnotify-bin"
+    return 0
+  fi
+  log_warn "libnotify-bin installation failed; trying libnotify."
+  if pkg_install libnotify; then
+    NF_INSTALL_STRATEGY="libnotify"
+    return 0
+  fi
+  log_error "Desktop notification support failed with both package names."
+  log_error "Install libnotify-bin (Debian/Ubuntu) or libnotify, then re-run setup."
+  return 1
+}
+
+check_notifier() {
+  if [[ "$(detect_notifier)" == "missing" ]]; then
+    log_error "Desktop notifications are unavailable after installation."
+    log_error "Install notify-send through libnotify, then re-run setup."
+    return 1
+  fi
+}
+
 install_system_deps() {
   log_info "Step 1/8: Installing system dependencies..."
 
-  # pandoc
-  if ! command -v pandoc &>/dev/null; then
-    log_info "Installing pandoc..."
-    pkg_install pandoc
-  fi
-  log_ok "pandoc installed"
+  install_system_dependency "curl" curl curl || return 1
+  install_system_dependency "pandoc" pandoc pandoc || return 1
 
-  # unzip
-  if ! command -v unzip &>/dev/null; then
-    log_info "Installing unzip..."
-    pkg_install unzip
-  fi
-  if ! command -v unzip &>/dev/null; then
-    log_error "unzip is still missing after installation."
-    exit 1
-  fi
-  verify_unzip_listing
+  install_package_action unzip unzip || {
+    log_error "Failed to install unzip."
+    log_error "Install Info-ZIP unzip with ${NF_PKG_MANAGER}, then re-run setup."
+    return 1
+  }
+  check_command_component "unzip" unzip \
+    "Install Info-ZIP unzip with ${NF_PKG_MANAGER}, then re-run setup." || return 1
+  verify_unzip_listing || return 1
   log_ok "unzip installed"
 
-  # jq
-  if ! command -v jq &>/dev/null; then
-    log_info "Installing jq..."
-    pkg_install jq
-  fi
-  if ! command -v jq &>/dev/null; then
-    log_error "jq is still missing after installation."
-    log_error "Novel Forge needs it to update your opencode.json without"
-    log_error "discarding entries you added yourself."
-    exit 1
-  fi
-  log_ok "jq installed"
+  install_system_dependency "jq" jq jq || return 1
+  install_system_dependency "git" git git || return 1
 
-  # git
-  if ! command -v git &>/dev/null; then
-    log_info "Installing git..."
-    pkg_install git
-  fi
-  log_ok "git installed"
-
-  # File watcher
-  local watcher
-  watcher="$(detect_file_watcher)"
-  if [[ "$watcher" == "missing" ]]; then
+  if [[ "$(detect_file_watcher)" == "missing" ]]; then
     log_info "Installing file watcher..."
-    if [[ "$NF_OS" == "linux" ]]; then
-      pkg_install inotify-tools
-    elif [[ "$NF_OS" == "macos" ]]; then
-      pkg_install fswatch
-    fi
+    install_file_watcher_action || {
+      log_error "Failed to install the file watcher."
+      log_error "Install inotify-tools on Linux or fswatch on macOS, then re-run setup."
+      return 1
+    }
   fi
+  check_file_watcher || return 1
   log_ok "File watcher installed"
 
-  # Desktop notifications
-  local notifier
-  notifier="$(detect_notifier)"
-  if [[ "$notifier" == "missing" ]]; then
+  if [[ "$(detect_notifier)" == "missing" ]]; then
     log_info "Installing desktop notification support..."
-    if [[ "$NF_OS" == "linux" ]]; then
-      pkg_install libnotify-bin 2>/dev/null || pkg_install libnotify 2>/dev/null || true
-    fi
-    # macOS has osascript built in
+    install_notifier_action || return 1
+    log_info "Desktop notification strategy: ${NF_INSTALL_STRATEGY}"
   fi
+  check_notifier || return 1
   log_ok "Desktop notifications available"
 
   echo ""
 }
 
 # ─── Step 2: Docker & FalkorDB ─────────────────────────────────────────────
+
+install_docker_action() {
+  local installer_url
+
+  installer_url="https://raw.githubusercontent.com/docker/docker-install/${NF_DOCKER_INSTALL_REF}/install.sh"
+  curl -fsSL "$installer_url" | sudo sh
+  sudo usermod -aG docker "$USER"
+}
+
+check_docker_installed() {
+  check_command_component "Docker" docker \
+    "Install Docker from https://docs.docker.com/engine/install/ and re-run setup."
+}
+
+start_docker_action() {
+  if [[ "${NF_OS}" == "linux" ]]; then
+    sudo systemctl start docker
+    sudo systemctl enable docker
+  fi
+}
+
+check_docker_running() {
+  if ! docker info > /dev/null 2>&1; then
+    log_error "Docker is installed but is not running."
+    if [[ "${NF_OS}" == "macos" ]]; then
+      log_error "Start Docker Desktop, wait for it to finish starting, then re-run setup."
+    else
+      log_error "Start the Docker service with 'sudo systemctl start docker', then re-run setup."
+    fi
+    return 1
+  fi
+}
+
+resolve_falkordb_image() {
+  if ! docker pull "${NF_FALKORDB_IMAGE}"; then
+    log_error "The pinned FalkorDB image ${NF_FALKORDB_IMAGE} could not be resolved."
+    log_error "Check Docker Hub access and the pin in pins.env, then re-run setup."
+    return 1
+  fi
+}
+
+create_falkordb_action() {
+  docker run -d \
+    --name falkordb \
+    --restart unless-stopped \
+    -p 6379:6379 \
+    "${NF_FALKORDB_IMAGE}"
+}
+
+check_falkordb_running() {
+  if ! docker ps --format '{{.Names}}' | grep -q '^falkordb$'; then
+    log_error "FalkorDB is not running after installation."
+    log_error "Run 'docker logs falkordb', correct the reported error, then re-run setup."
+    return 1
+  fi
+}
+
+set_falkordb_restart_policy_action() {
+  docker update --restart unless-stopped falkordb
+}
+
+check_falkordb_restart_policy() {
+  local policy
+
+  policy="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' falkordb)" || return 1
+  if [[ "$policy" != "unless-stopped" ]]; then
+    log_error "FalkorDB restart policy is '${policy:-unset}', not 'unless-stopped'."
+    log_error "Run 'docker update --restart unless-stopped falkordb', then re-run setup."
+    return 1
+  fi
+}
 
 install_docker_falkordb() {
   log_info "Step 2/8: Setting up Docker & FalkorDB..."
@@ -234,46 +413,59 @@ install_docker_falkordb() {
   if ! command -v docker &>/dev/null; then
     log_info "Installing Docker..."
     if [[ "$NF_OS" == "linux" ]]; then
-      # Install Docker using the convenience script
-      curl -fsSL https://get.docker.com | sudo sh
-      sudo usermod -aG docker "$USER"
+      install_docker_action || {
+        log_error "Docker installation failed."
+        log_error "Follow https://docs.docker.com/engine/install/ and re-run setup."
+        return 1
+      }
       log_warn "You were added to the docker group. You may need to log out and back in."
     elif [[ "$NF_OS" == "macos" ]]; then
       log_error "Please install Docker Desktop for Mac: https://www.docker.com/products/docker-desktop/"
       log_error "Then re-run this setup."
-      exit 1
+      return 1
     fi
   fi
+  check_docker_installed || return 1
   log_ok "Docker installed"
 
-  # Start Docker if not running
-  if ! docker info &>/dev/null 2>&1; then
-    if [[ "$NF_OS" == "linux" ]]; then
-      sudo systemctl start docker 2>/dev/null || true
-      sudo systemctl enable docker 2>/dev/null || true
-    fi
-    # On macOS, Docker Desktop needs to be started manually
-    if ! docker info &>/dev/null 2>&1; then
-      log_warn "Docker doesn't seem to be running. Please start Docker and re-run setup."
-    fi
+  if ! docker info > /dev/null 2>&1; then
+    start_docker_action || {
+      log_error "Docker could not be started or enabled."
+      log_error "Start Docker manually, then re-run setup."
+      return 1
+    }
   fi
+  check_docker_running || return 1
+  log_ok "Docker running"
 
-  # FalkorDB
   if ! docker ps -a --format '{{.Names}}' | grep -q '^falkordb$'; then
     log_info "Creating FalkorDB container..."
-    docker run -d \
-      --name falkordb \
-      --restart unless-stopped \
-      -p 6379:6379 \
-      falkordb/falkordb:latest
+    resolve_falkordb_image || return 1
+    create_falkordb_action || {
+      log_error "FalkorDB container creation failed."
+      log_error "Review the Docker error above, correct it, then re-run setup."
+      return 1
+    }
+    check_falkordb_running || return 1
+    check_falkordb_restart_policy || return 1
     log_ok "FalkorDB container created and running"
   elif ! docker ps --format '{{.Names}}' | grep -q '^falkordb$'; then
     log_info "Starting existing FalkorDB container..."
-    docker start falkordb
-    # Set restart policy in case it wasn't set
-    docker update --restart unless-stopped falkordb 2>/dev/null || true
+    docker start falkordb || {
+      log_error "FalkorDB could not be started."
+      log_error "Run 'docker logs falkordb', correct the reported error, then re-run setup."
+      return 1
+    }
+    set_falkordb_restart_policy_action || {
+      log_error "FalkorDB restart policy could not be set."
+      log_error "Run 'docker update --restart unless-stopped falkordb', then re-run setup."
+      return 1
+    }
+    check_falkordb_running || return 1
+    check_falkordb_restart_policy || return 1
     log_ok "FalkorDB started"
   else
+    check_falkordb_running || return 1
     log_ok "FalkorDB already running"
   fi
 
@@ -282,61 +474,207 @@ install_docker_falkordb() {
 
 # ─── Step 3: uv (Python package manager) ───────────────────────────────────
 
+install_uv_action() {
+  curl -LsSf "https://astral.sh/uv/${NF_UV_VERSION}/install.sh" | sh
+}
+
+check_uv_installed() {
+  local found
+
+  if [[ "${NF_UV}" == "uv" ]] && ! command -v uv > /dev/null 2>&1; then
+    log_error "uv is still missing after installation."
+    log_error "Install uv ${NF_UV_VERSION} from https://docs.astral.sh/uv/ and re-run setup."
+    return 1
+  fi
+  found="$(nf_uv_version)" || {
+    log_error "uv at ${NF_UV} could not be executed."
+    log_error "Reinstall uv ${NF_UV_VERSION} and re-run setup."
+    return 1
+  }
+  if ! nf_version_at_least "$found" "${NF_UV_VERSION}"; then
+    log_error "uv ${found} is below the required version ${NF_UV_VERSION}."
+    log_error "Upgrade uv and re-run setup."
+    return 1
+  fi
+}
+
 install_uv() {
   log_info "Step 3/8: Installing uv (Python package manager)..."
 
   if [[ "$NF_UV" == "uv" ]] && ! command -v uv &>/dev/null; then
-    curl -LsSf https://astral.sh/uv/install.sh | sh
-    # Re-detect after install
+    install_uv_action || {
+      log_error "uv ${NF_UV_VERSION} installation failed."
+      log_error "Install that version from https://docs.astral.sh/uv/ and re-run setup."
+      return 1
+    }
     if command -v uv &>/dev/null; then
       NF_UV="$(command -v uv)"
     elif [[ -x "${HOME}/.local/bin/uv" ]]; then
       NF_UV="${HOME}/.local/bin/uv"
     fi
   fi
-  log_ok "uv installed"
+  check_uv_installed || return 1
+  log_ok "uv ${NF_UV_VERSION} or newer installed"
 
   echo ""
 }
 
 # ─── Step 4: MCP Servers ───────────────────────────────────────────────────
 
+clone_pinned_repo_action() {
+  local component="$1" repository="$2" ref="$3" destination="$4"
+
+  mkdir -p "$(dirname "$destination")"
+  if ! git init "$destination" ||
+     ! git -C "$destination" remote add origin "$repository" ||
+     ! git -C "$destination" fetch --depth 1 origin "$ref" ||
+     ! git -C "$destination" checkout --detach FETCH_HEAD; then
+    rm -rf -- "$destination"
+    log_error "${component} ref ${ref} could not be resolved from ${repository}."
+    log_error "Check network access and the ref in pins.env, then re-run setup."
+    return 1
+  fi
+}
+
+check_pinned_repo() {
+  local component="$1" destination="$2" ref="$3"
+  local actual expected
+
+  if [[ ! -d "${destination}/.git" ]]; then
+    log_error "${component} repository is missing after installation."
+    log_error "Remove ${destination} if it is incomplete, then re-run setup."
+    return 1
+  fi
+  actual="$(git -C "$destination" rev-parse HEAD)" || return 1
+  expected="$(git -C "$destination" rev-parse "${ref}^{commit}")" || return 1
+  if [[ "$actual" != "$expected" ]]; then
+    log_error "${component} resolved to ${actual}, not pinned ref ${ref}."
+    log_error "Remove ${destination} and re-run setup to restore the pinned ref."
+    return 1
+  fi
+}
+
+install_graphiti_dependencies_action() {
+  local graphiti_mcp="${NF_GRAPHITI_DIR}/mcp_server"
+  local locked_requirements="${graphiti_mcp}/.novel-forge-requirements.txt"
+
+  NF_INSTALL_STRATEGY=""
+  "${NF_UV}" venv "${graphiti_mcp}/.venv" || return 1
+  if "${NF_UV}" sync --frozen --directory "$graphiti_mcp"; then
+    NF_INSTALL_STRATEGY="uv sync with upstream lockfile"
+    return 0
+  fi
+
+  log_warn "Graphiti uv sync failed; trying locked uv pip installation."
+  if "${NF_UV}" export --frozen --directory "$graphiti_mcp" \
+       --format requirements-txt --output-file "$locked_requirements" &&
+     "${NF_UV}" pip install --python "${graphiti_mcp}/.venv/bin/python" \
+       --require-hashes -r "$locked_requirements"; then
+    rm -f "$locked_requirements"
+    NF_INSTALL_STRATEGY="uv pip with exported lockfile"
+    return 0
+  fi
+  rm -f "$locked_requirements"
+  log_error "Graphiti dependencies failed with both locked installation strategies."
+  log_error "Review the uv errors above, correct Python or network access, then re-run setup."
+  return 1
+}
+
+check_graphiti_install() {
+  local graphiti_mcp="${NF_GRAPHITI_DIR}/mcp_server"
+
+  check_pinned_repo "Graphiti Memory MCP" "${NF_GRAPHITI_DIR}" "${NF_GRAPHITI_REF}" || return 1
+  if [[ ! -x "${graphiti_mcp}/.venv/bin/python" || ! -f "${graphiti_mcp}/main.py" ]]; then
+    log_error "Graphiti Memory MCP installation is incomplete."
+    log_error "Remove ${NF_GRAPHITI_DIR} and re-run setup."
+    return 1
+  fi
+}
+
+install_graphiti_component() {
+  log_info "Installing Graphiti Memory MCP server..."
+  clone_pinned_repo_action "Graphiti Memory MCP" "${NF_GRAPHITI_REPO}" \
+    "${NF_GRAPHITI_REF}" "${NF_GRAPHITI_DIR}" || return 1
+  install_graphiti_dependencies_action || return 1
+  check_graphiti_install || return 1
+  log_info "Graphiti installation strategy: ${NF_INSTALL_STRATEGY}"
+  log_ok "Graphiti Memory MCP installed"
+}
+
+install_mem0_action() {
+  NF_INSTALL_STRATEGY=""
+  if "${NF_UV}" tool install "${NF_MEM0_PACKAGE}@${NF_MEM0_VERSION}"; then
+    NF_INSTALL_STRATEGY="uv tool install"
+    return 0
+  fi
+
+  log_warn "Mem0 uv tool installation failed; trying user pip installation."
+  if python3 -m pip install --user "${NF_MEM0_PACKAGE}==${NF_MEM0_VERSION}"; then
+    NF_INSTALL_STRATEGY="python3 -m pip --user"
+    return 0
+  fi
+  log_error "Mem0 MCP failed with both package installation strategies."
+  log_error "Review the package errors above, correct Python or network access, then re-run setup."
+  return 1
+}
+
+check_mem0_install() {
+  if [[ ! -x "${NF_MEM0_BIN}" ]] && ! command -v mem0-mcp-server > /dev/null 2>&1; then
+    log_error "Mem0 MCP executable was not found after installation."
+    log_error "Ensure ${HOME}/.local/bin is writable and on PATH, then re-run setup."
+    return 1
+  fi
+}
+
+install_mem0_component() {
+  log_info "Installing Mem0 MCP server..."
+  install_mem0_action || return 1
+  check_mem0_install || return 1
+  log_info "Mem0 installation strategy: ${NF_INSTALL_STRATEGY}"
+  log_ok "Mem0 MCP installed"
+}
+
+check_writers_workshop_install() {
+  check_pinned_repo "AI Writers Workshop MCP" "${NF_WRITERS_WORKSHOP_DIR}" \
+    "${NF_WRITERS_WORKSHOP_REF}" || return 1
+  if [[ ! -f "${NF_WRITERS_WORKSHOP_DIR}/mcp_server/server.py" ]]; then
+    log_error "AI Writers Workshop MCP server entry point is missing."
+    log_error "Remove ${NF_WRITERS_WORKSHOP_DIR} and re-run setup."
+    return 1
+  fi
+}
+
+install_writers_workshop_component() {
+  log_info "Installing AI Writers Workshop MCP server..."
+  clone_pinned_repo_action "AI Writers Workshop MCP" "${NF_WRITERS_WORKSHOP_REPO}" \
+    "${NF_WRITERS_WORKSHOP_REF}" "${NF_WRITERS_WORKSHOP_DIR}" || return 1
+  check_writers_workshop_install || return 1
+  log_ok "AI Writers Workshop MCP installed"
+}
+
 install_mcp_servers() {
   log_info "Step 4/8: Installing MCP servers..."
 
   mkdir -p "${NF_MCP_DIR}"
 
-  # --- Graphiti Memory MCP ---
   if [[ ! -d "${NF_GRAPHITI_DIR}" ]]; then
-    log_info "Installing Graphiti Memory MCP server..."
-    git clone https://github.com/getzep/graphiti.git "${NF_GRAPHITI_DIR}"
-
-    # Create Python venv and install deps
-    local graphiti_mcp="${NF_GRAPHITI_DIR}/mcp_server"
-    "${NF_UV}" venv "${graphiti_mcp}/.venv" 2>/dev/null || true
-    "${NF_UV}" pip install --directory "${graphiti_mcp}" -r "${graphiti_mcp}/requirements.txt" 2>/dev/null || \
-    "${NF_UV}" sync --directory "${graphiti_mcp}" 2>/dev/null || true
-    log_ok "Graphiti Memory MCP installed"
+    install_graphiti_component || return 1
   else
+    check_graphiti_install || return 1
     log_ok "Graphiti Memory MCP already installed"
   fi
 
-  # --- Mem0 MCP ---
   if [[ ! -f "${NF_MEM0_BIN}" ]] && ! command -v mem0-mcp-server &>/dev/null; then
-    log_info "Installing Mem0 MCP server..."
-    "${NF_UV}" tool install mem0-mcp 2>/dev/null || \
-    pip install --user mem0-mcp 2>/dev/null || true
-    log_ok "Mem0 MCP installed"
+    install_mem0_component || return 1
   else
+    check_mem0_install || return 1
     log_ok "Mem0 MCP already installed"
   fi
 
-  # --- AI Writers Workshop MCP ---
   if [[ ! -d "${NF_WRITERS_WORKSHOP_DIR}" ]]; then
-    log_info "Installing AI Writers Workshop MCP server..."
-    git clone https://github.com/merciless-creations/ai-writers-workshop.git "${NF_WRITERS_WORKSHOP_DIR}"
-    log_ok "AI Writers Workshop MCP installed"
+    install_writers_workshop_component || return 1
   else
+    check_writers_workshop_install || return 1
     log_ok "AI Writers Workshop MCP already installed"
   fi
 
@@ -519,9 +857,27 @@ configure_git_identity() {
   local novels_dir="${NF_NOVELS_DIR}"
 
   # Check if git identity is configured (local or global)
-  local has_name has_email
-  has_name="$(git -C "$novels_dir" config user.name 2>/dev/null)" || true
-  has_email="$(git -C "$novels_dir" config user.email 2>/dev/null)" || true
+  local has_name="" has_email="" status
+  if has_name="$(git -C "$novels_dir" config --get user.name)"; then
+    :
+  else
+    status=$?
+    if [[ $status -ne 1 ]]; then
+      log_error "Git could not read user.name for ${novels_dir}."
+      log_error "Correct the git error above, then re-run setup."
+      return "$status"
+    fi
+  fi
+  if has_email="$(git -C "$novels_dir" config --get user.email)"; then
+    :
+  else
+    status=$?
+    if [[ $status -ne 1 ]]; then
+      log_error "Git could not read user.email for ${novels_dir}."
+      log_error "Correct the git error above, then re-run setup."
+      return "$status"
+    fi
+  fi
 
   if [[ -z "$has_name" || -z "$has_email" ]]; then
     echo ""

@@ -10,33 +10,33 @@
 
 ## 2. Dependency Pinning
 
-- [ ] 2.1 Create a pins file recording the ref for each cloned repository, the exact container image version, and version constraints for every package install
-- [ ] 2.2 Replace the unpinned `git clone` of the Graphiti repository with a clone at the pinned ref
-- [ ] 2.3 Replace the unpinned `git clone` of the AI Writers Workshop repository with a clone at the pinned ref
-- [ ] 2.4 Replace the `:latest` container image reference with the pinned version
-- [ ] 2.5 Add version constraints to every `uv`, `pip`, and `uv tool install` invocation
-- [ ] 2.6 Fail with a named error when a pinned ref or image version cannot be resolved upstream
-- [ ] 2.7 Add a test asserting that no fetch in `setup.sh` resolves to a floating ref
+- [x] 2.1 Create a pins file recording the ref for each cloned repository, the exact container image version, and version constraints for every package install
+- [x] 2.2 Replace the unpinned `git clone` of the Graphiti repository with a clone at the pinned ref
+- [x] 2.3 Replace the unpinned `git clone` of the AI Writers Workshop repository with a clone at the pinned ref
+- [x] 2.4 Replace the `:latest` container image reference with the pinned version
+- [x] 2.5 Add version constraints to every `uv`, `pip`, and `uv tool install` invocation
+- [x] 2.6 Fail with a named error when a pinned ref or image version cannot be resolved upstream
+- [x] 2.7 Add a test asserting that no fetch in `setup.sh` resolves to a floating ref
 
 ## 3. Honest Failure Reporting
 
-- [ ] 3.1 Remove every `|| true` terminator from install commands in `setup.sh`
-- [ ] 3.2 Remove every `2>/dev/null` that discards error output from an install command
-- [ ] 3.3 Split each install step into an action function and a check function, with the check gating the success log
-- [ ] 3.4 Make multi-strategy steps report which strategy succeeded, and fail when all strategies are exhausted
-- [ ] 3.5 Ensure every failure path prints the underlying command's error output
-- [ ] 3.6 Ensure every failure message names the component and states a user-actionable next step
-- [ ] 3.7 Add tests asserting a simulated dependency failure produces a non-zero exit and no success indicator for that component
+- [x] 3.1 Remove every `|| true` terminator from install commands in `setup.sh`
+- [x] 3.2 Remove every `2>/dev/null` that discards error output from an install command
+- [x] 3.3 Split each install step into an action function and a check function, with the check gating the success log
+- [x] 3.4 Make multi-strategy steps report which strategy succeeded, and fail when all strategies are exhausted
+- [x] 3.5 Ensure every failure path prints the underlying command's error output
+- [x] 3.6 Ensure every failure message names the component and states a user-actionable next step
+- [x] 3.7 Add tests asserting a simulated dependency failure produces a non-zero exit and no success indicator for that component
 
 ## 4. Preflight
 
-- [ ] 4.1 Define the required tool list with minimum versions where version matters
-- [ ] 4.2 Add version detection helpers to `lib/platform.sh` for each versioned tool
-- [ ] 4.3 Fail preflight when a required tool is absent and cannot be installed by the detected package manager, naming supported installation methods
-- [ ] 4.4 Fail preflight when a tool is present below its minimum version, naming found and required versions
-- [ ] 4.5 Guarantee preflight performs no mutation: no directory creation, no file write, no service install, no container start
-- [ ] 4.6 Print detected versions on successful preflight
-- [ ] 4.7 Add a test asserting that a failed preflight leaves the filesystem unchanged
+- [x] 4.1 Define the required tool list with minimum versions where version matters
+- [x] 4.2 Add version detection helpers to `lib/platform.sh` for each versioned tool
+- [x] 4.3 Fail preflight when a required tool is absent and cannot be installed by the detected package manager, naming supported installation methods
+- [x] 4.4 Fail preflight when a tool is present below its minimum version, naming found and required versions
+- [x] 4.5 Guarantee preflight performs no mutation: no directory creation, no file write, no service install, no container start
+- [x] 4.6 Print detected versions on successful preflight
+- [x] 4.7 Add a test asserting that a failed preflight leaves the filesystem unchanged
 
 ## 5. Service Health Checks
 

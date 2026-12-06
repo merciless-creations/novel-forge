@@ -76,8 +76,48 @@ fi
 if command -v docker &>/dev/null; then
   NF_DOCKER="$(command -v docker)"
 else
-  NF_DOCKER="docker"
+NF_DOCKER="docker"
 fi
+
+# ─── Tool Versions ──────────────────────────────────────────────────────────
+
+nf_extract_version() {
+  awk 'match($0, /[0-9]+([.][0-9]+)+/) { print substr($0, RSTART, RLENGTH); exit }'
+}
+
+nf_version_at_least() {
+  local found="$1" required="$2"
+  local -a found_parts required_parts
+  local i found_part required_part
+
+  IFS='.' read -r -a found_parts <<< "${found%%-*}"
+  IFS='.' read -r -a required_parts <<< "${required%%-*}"
+
+  for ((i = 0; i < 3; i++)); do
+    found_part="${found_parts[i]:-0}"
+    required_part="${required_parts[i]:-0}"
+    found_part="${found_part//[!0-9]/}"
+    required_part="${required_part//[!0-9]/}"
+    if ((10#${found_part:-0} > 10#${required_part:-0})); then return 0; fi
+    if ((10#${found_part:-0} < 10#${required_part:-0})); then return 1; fi
+  done
+}
+
+nf_bash_version() {
+  printf '%s\n' "${BASH_VERSION}" | nf_extract_version
+}
+
+nf_git_version() {
+  git --version | nf_extract_version
+}
+
+nf_opencode_version() {
+  "${NF_OPENCODE}" --version | nf_extract_version
+}
+
+nf_uv_version() {
+  "${NF_UV}" --version | nf_extract_version
+}
 
 # ─── File Watcher Tool ──────────────────────────────────────────────────────
 
