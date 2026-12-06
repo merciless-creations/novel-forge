@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# novel-forge — trusted author commands for findings and canon promotion
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/platform.sh
+source "${SCRIPT_DIR}/platform.sh"
+# shellcheck source=lib/lifecycle.sh
+source "${SCRIPT_DIR}/lifecycle.sh"
+# shellcheck source=lib/findings.sh
+source "${SCRIPT_DIR}/findings.sh"
+# shellcheck source=lib/ledger.sh
+source "${SCRIPT_DIR}/ledger.sh"
+# shellcheck source=lib/confirm.sh
+source "${SCRIPT_DIR}/confirm.sh"
+# shellcheck source=lib/promotion.sh
+source "${SCRIPT_DIR}/promotion.sh"
+
+nf_resolve_paths
+
+usage() {
+  cat <<'EOF'
+Usage: novel-forge <command> [arguments]
+
+Author commands:
+  findings <series>                 List open findings
+  finding <series> <finding-id>     Show one finding in detail
+  promote <series> <artefact-id>    Review and promote a staged artefact
+  revert <series> <promotion-id>    Revert a promotion transaction
+  help                              Show this help
+
+<series> may be a series name under your novels directory or its full path.
+EOF
+}
+
+fail() {
+  printf 'Novel Forge could not continue: %s\n' "$1" >&2
+  [[ -z "${2:-}" ]] || printf 'What to do: %s\n' "$2" >&2
+  return 1
+}
+
+resolve_series() {
+  local requested="$1"
+
+  case "$requested" in
+    /*) NF_CLI_SERIES_DIR="${requested%/}" ;;
+    *) NF_CLI_SERIES_DIR="${NF_NOVELS_DIR}/${requested%/}" ;;
+  esac
+
+  if [[ ! -d "$NF_CLI_SERIES_DIR" || ! -f "${NF_CLI_SERIES_DIR}/SERIES.yaml" ]]; then
+    fail "'${requested}' is not a Novel Forge series." \
+      "Use the series folder name shown in your novels directory."
+    return 1
+  fi
+}
+
+finding_value() {
+  local path="$1"
+  local key="$2"
+  local document
+
+  document="$(tr '\n' ' ' < "$path")" || return 1
+  nf_ledger_json_value "$document" "$key"
+}
+
+list_findings() {
+  local series="$1"
+  local directory path identifier severity target location count=0
+
+  resolve_series "$series" || return 1
+  directory="${NF_CLI_SERIES_DIR}/.forge/staging/findings"
+  if [[ ! -d "$directory" ]]; then
+    printf 'No open findings for %s.\n' "$(basename "$NF_CLI_SERIES_DIR")"
+    return 0
+  fi
+
+  while IFS= read -r path; do
+    [[ "$path" != *.resolved.json ]] || continue
+    identifier="$(finding_value "$path" identifier)" || continue
+    [[ ! -f "${directory}/${identifier}.resolved.json" ]] || continue
+    severity="$(finding_value "$path" severity)" || continue
+    target="$(finding_value "$path" target_path)" || continue
+    location="$(finding_value "$path" location)" || continue
+    printf '%s  [%s] %s (%s)\n' "$identifier" "$severity" "$target" "$location"
+    count=$((count + 1))
+  done < <(find "$directory" -maxdepth 1 -type f -name '*.json' -print | LC_ALL=C sort)
+
+  if [[ $count -eq 0 ]]; then
+    printf 'No open findings for %s.\n' "$(basename "$NF_CLI_SERIES_DIR")"
+  else
+    printf '\n%d open finding(s). Use "novel-forge finding %s <finding-id>" for details.\n' \
+      "$count" "$series"
+  fi
+}
+
+show_finding() {
+  local series="$1"
+  local identifier="$2"
+  local path proposed
+
+  resolve_series "$series" || return 1
+  path="${NF_CLI_SERIES_DIR}/.forge/staging/findings/${identifier}.json"
+  if [[ ! -f "$path" ]]; then
+    fail "finding '${identifier}' does not exist for this series." \
+      "Run 'novel-forge findings ${series}' to see open findings."
+    return 1
+  fi
+
+  printf 'Finding: %s\n' "$(finding_value "$path" identifier)"
+  printf 'Status: %s\n' "$(finding_value "$path" status)"
+  printf 'Severity: %s\n' "$(finding_value "$path" severity)"
+  printf 'Target: %s\n' "$(finding_value "$path" target_path)"
+  printf 'Location: %s\n' "$(finding_value "$path" location)"
+  printf 'Observed: %s\n' "$(finding_value "$path" observed_text)"
+  if ! proposed="$(finding_value "$path" proposed_replacement)"; then
+    proposed=""
+  fi
+  [[ -z "$proposed" ]] || printf 'Proposed replacement: %s\n' "$proposed"
+  printf 'Canon source: %s\n' "$(finding_value "$path" canon_source)"
+}
+
+preview_artefact() {
+  local series_dir="$1"
+  local identifier="$2"
+  local manifest="${series_dir}/.forge/staging/artefacts/${identifier}/manifest.tsv"
+  local line target source prior new supersedes finding
+
+  printf 'Novel Forge will make these accepted canon changes:\n'
+  while IFS= read -r line; do
+    target="$(nf_promotion_manifest_field "$line" 1)"
+    source="$(nf_promotion_manifest_field "$line" 2)"
+    prior="$(nf_promotion_manifest_field "$line" 3)"
+    new="$(nf_promotion_manifest_field "$line" 4)"
+    supersedes="$(nf_promotion_manifest_field "$line" 5)"
+    finding="$(nf_promotion_manifest_field "$line" 6)"
+    printf '  - %s: %s -> %s (from %s)\n' "$target" "$prior" "$new" "$source"
+    [[ -z "$supersedes" ]] || printf '    supersedes: %s\n' "$supersedes"
+    [[ -z "$finding" ]] || printf '    resolves finding: %s\n' "$finding"
+  done < "$manifest"
+  printf '\nOne git commit will contain exactly these changes and their lifecycle records.\n'
+}
+
+promote_artefact() {
+  local series="$1"
+  local identifier="$2"
+
+  resolve_series "$series" || return 1
+  if ! nf_promotion_validate_artifact "$NF_CLI_SERIES_DIR" "$identifier"; then
+    fail "artefact '${identifier}' did not pass validation: ${NF_PROMOTION_FAIL_DETAIL:-invalid staged artefact}." \
+      "Ask the editor to correct the staged artefact, then try again."
+    return 1
+  fi
+
+  preview_artefact "$NF_CLI_SERIES_DIR" "$identifier"
+  if ! nf_confirmation_request_author "$identifier" "$NF_PROMOTION_ARTEFACT_HASH"; then
+    fail "promotion was not confirmed: ${NF_CONFIRMATION_FAIL_DETAIL:-confirmation was not completed}." \
+      "Run the command again when you are ready to review and confirm these changes."
+    return 1
+  fi
+
+  if ! nf_promote "$NF_CLI_SERIES_DIR" "$identifier" "$NF_CONFIRMATION_TOKEN"; then
+    fail "promotion failed: ${NF_PROMOTION_FAIL_DETAIL:-unknown promotion error}." \
+      "Your canon was restored; correct the named problem and try again."
+    return 1
+  fi
+
+  printf 'Promotion complete.\nTransaction: %s\nCommit: %s\n' \
+    "$NF_PROMOTION_TRANSACTION_ID" "$NF_PROMOTION_COMMIT"
+}
+
+revert_promotion() {
+  local series="$1"
+  local transaction="$2"
+
+  resolve_series "$series" || return 1
+  if ! nf_promotion_revert "$NF_CLI_SERIES_DIR" "$transaction"; then
+    fail "promotion '${transaction}' could not be reverted: ${NF_PROMOTION_FAIL_DETAIL:-unknown promotion}." \
+      "Check the promotion identifier and resolve any later conflicting promotion first."
+    return 1
+  fi
+
+  printf 'Promotion %s was reverted.\nCompensating transaction: %s\nCommit: %s\n' \
+    "$transaction" "$NF_PROMOTION_TRANSACTION_ID" "$NF_PROMOTION_COMMIT"
+}
+
+main() {
+  local command="${1:-help}"
+  [[ $# -eq 0 ]] || shift
+
+  case "$command" in
+    findings)
+      [[ $# -eq 1 ]] || fail "findings needs a series name." "Run 'novel-forge help' for an example."
+      list_findings "$1"
+      ;;
+    finding)
+      [[ $# -eq 2 ]] || fail "finding needs a series name and finding identifier." "Run 'novel-forge findings <series>' first."
+      show_finding "$1" "$2"
+      ;;
+    promote)
+      [[ $# -eq 2 ]] || fail "promote needs a series name and artefact identifier." "Run 'novel-forge help' for usage."
+      promote_artefact "$1" "$2"
+      ;;
+    revert)
+      [[ $# -eq 2 ]] || fail "revert needs a series name and promotion identifier." "Use the transaction printed after promotion."
+      revert_promotion "$1" "$2"
+      ;;
+    help|-h|--help) usage ;;
+    *)
+      fail "'${command}' is not a command." "Run 'novel-forge help' to see every command."
+      ;;
+  esac
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  main "$@"
+fi
