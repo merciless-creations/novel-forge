@@ -212,6 +212,7 @@ NF_MCP_DIR="${HOME}/.local/share/mcp-servers"
 NF_GRAPHITI_DIR="${NF_MCP_DIR}/graphiti"
 NF_WRITERS_WORKSHOP_DIR="${NF_MCP_DIR}/ai_writers_workshop"
 NF_FALKORDB_LABEL="com.novel-forge.component=falkordb"
+NF_VALIDATOR_BIN="${NF_VALIDATOR_BIN:-${HOME}/.local/bin/novel-forge-validator}"
 
 # Service file locations
 if [[ "$NF_SERVICE_MANAGER" == "systemd" ]]; then
