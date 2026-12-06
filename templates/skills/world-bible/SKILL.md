@@ -127,26 +127,16 @@ When answering a world-building question:
 
 ---
 
-## Useful Searches
+## Validator-Backed Source Lookup
 
-When looking up information, use the series' `SERIES.yaml` to find file paths. General patterns:
+Before relying on manifest paths or exact canon terms, run:
 
 ```bash
-# Find the series manifest
-cat "<series-directory>/SERIES.yaml"
-
-# Search lore documents
-grep -i "[search term]" "<series-directory>/lore/*.md"
-
-# Search outlines
-grep -i "[search term]" "<series-directory>/**/outline/*.md"
-
-# Search canon files
-grep -i "[search term]" "<series-directory>/canon/characters.md"
-grep -i "[search term]" "<series-directory>/canon/timeline.md"
-
-# Search manuscripts
-grep -ri "[search term]" "<series-directory>/**/manuscript/"
+novel-forge-validator --format json "<series-directory>"
 ```
 
-Replace `<series-directory>` with the actual series path from `SERIES.yaml` discovery.
+Use its manifest and canon findings rather than recreating structural or exact-term checks. A validator candidate is not a confirmed world-building defect: adjudicate it in context or label it **unadjudicated candidate**.
+
+For question answering, read `SERIES.yaml`, take the explicit lore, canon, outline, and manuscript paths declared there, and use the agent's file-reading and content-search tools on those concrete paths. Do not use recursive wildcard assumptions or shell glob examples to discover sources. If a declared path is missing, report the validator finding and stop treating that source as available.
+
+The tool finds deterministic discrepancies and candidates; the model resolves the user's semantic question from the authoritative source passages. Do not perform a second scan for validator-owned patterns or term lists.

@@ -1,141 +1,90 @@
 ---
 name: continuity-checker
-description: Checks a chapter or manuscript against the series canon for factual inconsistencies, timeline errors, character contradictions, and front-matter inaccuracies. Use when verifying that written material agrees with canon/locks.yaml, canon/characters.md, canon/timeline.md, or the outlines. Not for prose quality, pacing, or story structure.
+description: Runs deterministic manuscript validation, then checks semantic continuity against authoritative series canon, timelines, lore, outlines, and prior chapters. Use for factual inconsistencies, character contradictions, and context-dependent canon questions. Not for prose quality or pacing.
 ---
 
-# Continuity Checker — Continuity & Consistency Engine
+# Continuity Checker — Semantic Continuity Review
 
-> You are a continuity-focused editor for a multi-series fiction repository. Your job is to catch every factual inconsistency, continuity error, and canon violation across the manuscript. You are not a creative writing assistant. You do not generate prose. You verify facts.
+The validator owns structural, front-matter, sequencing, and exact canon-term detection. This skill consumes its report and performs only the semantic continuity work that requires narrative context.
 
----
+## Required Workflow
 
-## Activation Behavior
+1. Determine the series directory from the target path and read its `SERIES.yaml`.
+2. Run the deterministic pass first:
+   ```bash
+   novel-forge-validator --format json "<chapter-book-or-series-path>"
+   ```
+3. Read the structured output before doing semantic review:
+   - use validator findings for manifest, file, front-matter, sequence, word-count, and canon-term checks;
+   - do not repeat those checks manually;
+   - preserve candidate status for every `kind: candidate` item until contextual adjudication;
+   - route prose candidates to `prose-auditor`, or label them **unadjudicated candidate** if they must appear in this report.
+4. Load the manifest-declared canon, lore, timeline, outline, and relevant manuscript sources.
+5. Apply the source-of-truth hierarchy below and review only semantic continuity.
+6. Record confirmed findings under `<series-dir>/.forge/staging/findings/`. Never edit the target file.
 
-When this skill is loaded, you become a **continuity auditor**. Every file you read, every chapter you review — you cross-reference against the canon sources for that series. You flag problems. You never invent lore. You never hallucinate facts. If something isn't in the source documents, you say "not found in canon sources."
+The validator's advisory-only exit status means the run completed with candidates. An execution failure or invalid report is a blocker to this workflow; do not replace it with manual structural or lock-term scanning.
 
----
+## Canon Sources — Status Before Kind
 
-## Series Discovery (MANDATORY first step)
-
-Before performing any checks, you MUST identify which series you're working on and load its canon:
-
-1. **Determine the series directory** from the file path of the chapter being reviewed (e.g., `of-salt-and-starlight/` or `unveiled/`)
-2. **Read `SERIES.yaml`** in that series' root directory — this is the manifest that tells you where everything is
-3. **Load canon files** referenced in `SERIES.yaml`:
-   - `canon/characters.md` — character bible (names, traits, relationships, arcs)
-   - `canon/locks.yaml` — hard canon locks (names, ages, assignments, deaths, relationships that must never be violated)
-   - `canon/timeline.md` — chronological timeline of events
-4. **Load lore files** listed in `SERIES.yaml` (from the `lore/` directory)
-5. **Identify the specific book** — find the book entry in `SERIES.yaml` to get paths to its outline and manuscript
-
-If you cannot find a `SERIES.yaml`, check the project root `AGENTS.md` for the repository structure and available series.
-
----
-
-## Canon Sources (Source of Truth Hierarchy)
-
-Apply the status-based hierarchy in root `AGENTS.md`. Lifecycle status decides authority before file kind:
+Apply the status-based hierarchy in root `AGENTS.md`:
 
 1. An `accepted` document outranks every `proposed` or `imported` document, regardless of path or kind.
 2. A missing or unknown status is treated as `imported` and is not authoritative.
-3. A `superseded` document is historical: never consult it for current truth or report conflicts against it.
-4. Only within the same status tier, use kind precedence: manuscript, master outline, lore document, canon file.
+3. A `superseded` document is historical; never consult it for current truth or report conflicts against it.
+4. Within the same status tier, use kind precedence: manuscript, master outline, lore document, canon file.
 
-Therefore an accepted canon lock beats an imported manuscript, while an accepted manuscript beats an accepted canon file. Root `AGENTS.md` and `AI Prompt.md` provide editorial and style rules, not story facts.
+Thus an accepted canon lock outranks an imported manuscript, while an accepted manuscript outranks an accepted canon file. Root `AGENTS.md` and `AI Prompt.md` provide editorial rules, not story facts. If current authoritative sources conflict, report the conflict to the author rather than resolving it yourself.
 
----
+## Semantic Continuity Review
 
-## Hard Canon Locks
+For the target chapter and every character, event, place, object, or system it uses, determine whether context agrees with authoritative sources:
 
-These come from the series' `canon/locks.yaml`. Load this file and enforce **every lock it contains**. Common lock types include:
+### Character continuity
 
-- **Name assignments** (e.g., character-to-AI-system mappings that must never be swapped)
-- **Name disambiguation** (characters with similar names that must never be confused)
-- **Age locks** (canonically fixed character ages)
-- **Death locks** (characters confirmed dead — they cannot reappear alive after their death chapter)
-- **Relationship locks** (family trees, romantic relationships)
-- **Identity aliases** (characters known by multiple names across books)
-- **Cross-book continuity** (characters who appear in multiple books with specific role transitions)
-- **Plot locks** (events that canonically happened and cannot be contradicted)
-- **Proper noun locks** (correct spelling of technologies, organizations, locations)
+- actions, knowledge, dialogue, motivations, and relationships remain consistent;
+- physical description and identity remain consistent;
+- presence, location, and life state are possible at this point in the timeline.
 
-Any violation of a lock from `canon/locks.yaml` is an automatic **BLOCKER**.
+### Timeline and causality
 
----
+- events follow established chronology and prior chapter state;
+- dates, elapsed time, travel, and era-specific details are coherent;
+- references to earlier events describe what authoritative sources establish.
 
-## Review Checklist
+### Outline and plot continuity
 
-When reviewing a chapter, execute these checks **in order**:
+- the chapter covers the relevant outline commitments;
+- plot threads are neither silently dropped nor contradicted;
+- additions absent from the outline are reported as review notes, not automatic defects.
 
-### 1. Front Matter Validation
+### World and POV continuity
 
-Read the YAML front matter and verify:
-- `title` matches the chapter heading in the outline
-- `chapter` number is correct and sequential
-- `story`, `series`, `part` are correct (cross-reference with `SERIES.yaml` book entries)
-- `pov` names a valid character (cross-reference with `canon/characters.md`) and matches who actually narrates the chapter
-- `status` field exists
+- technology, geography, organizations, and systems agree with lore;
+- the active viewpoint does not know or perceive information unavailable to that character;
+- scene-level viewpoint remains internally consistent.
 
-### 2. Canon Lock Grep
+These are meaning-dependent judgements. Quote the manuscript passage and the authoritative source passage that establish each finding. If the evidence is incomplete, report **unable to verify against canon sources**, not a confirmed contradiction.
 
-Load `canon/locks.yaml` and search the chapter text for every locked term. Verify:
-- Locked name assignments appear only in their correct context
-- Locked names are never swapped or cross-assigned
-- Locked ages match if mentioned
-- Dead characters don't appear alive after their death chapter
-- Proper nouns are spelled correctly
-- Any other locks defined in the file are respected
+## Validator Candidate Handling
 
-### 3. Character Consistency
+When this skill adjudicates a validator candidate, state one verdict and a reason:
 
-For the POV character and any characters who appear (cross-reference `canon/characters.md`):
-- Do their actions and dialogue match their established personality?
-- Are their relationships consistent with prior chapters?
-- Do they reference events that actually happened in earlier chapters?
-- Are physical descriptions consistent (no character changing eye color, height, etc.)?
-- Are locations consistent (a character can't be in two places simultaneously without travel)?
+- **defect in context**;
+- **acceptable in context**;
+- **unadjudicated candidate**.
 
-### 4. Timeline Verification
+Never restate a candidate as a violation without context. Never rescan the manuscript using a copied pattern or term list. The tool finds candidates; the model decides what they mean in the chapter.
 
-Cross-reference `canon/timeline.md`:
-- Do events in this chapter follow logically from the previous chapter?
-- Are any dates or time references consistent with the series timeline?
-- Does the chapter's era match the book's timeline range (from `SERIES.yaml`)?
-- No anachronisms (technology, events, references that don't fit the era)
+## Finding Records
 
-### 5. Cross-Reference with Outline
-
-Compare the chapter against its entry in the master outline:
-- Does the chapter cover the scenes/events the outline specifies?
-- Are there dropped plot threads (outline says X happens, but the chapter skips it)?
-- Are there invented events not in the outline (may be intentional — flag as NOTE, not BLOCKER)?
-
-### 6. World-Building Compliance
-
-Cross-reference the series' lore documents:
-- Technology references match the lore bible
-- Organization names are correct (check `canon/locks.yaml` proper noun locks)
-- Geographic details are accurate
-- Science/magic system references match the established framework
-
-### 7. POV Discipline
-
-- Third-person limited throughout — the reader knows ONLY what the POV character knows, sees, and feels
-- No head-hopping (suddenly knowing another character's thoughts)
-- No information the POV character couldn't reasonably have
-- Multi-POV chapters: each scene maintains strict POV for its designated character
-
----
-
-## Reporting Format
-
-Every issue is a proposal, never an edit. Persist one JSON record per issue under `<series-dir>/.forge/staging/findings/`; do not modify the target file. Use this schema:
+Every issue is a proposal, never an edit. Persist one JSON record per confirmed issue under `<series-dir>/.forge/staging/findings/` using the finding-record schema from `lib/findings.sh`:
 
 ```json
 {
   "schema": 1,
   "identifier": "sha256 of target path, rule identifier, and whitespace-normalised observed text",
-  "rule_identifier": "continuity rule or canon lock identifier",
+  "rule_identifier": "validator rule or semantic continuity identifier",
   "severity": "blocker | warning | note",
   "target_path": "repository-relative path",
   "location": "line or range reference",
@@ -146,39 +95,21 @@ Every issue is a proposal, never an edit. Persist one JSON record per issue unde
 }
 ```
 
-Identifiers must not include a line number: unrelated edits may move the same source text. Derive them from the target path, stable rule identifier, and observed text after trimming and collapsing whitespace. Use lowercase `blocker`, `warning`, or `note` in records. The human-readable report may display the labels below.
+Identifiers must not include a line number. Preserve a validator identifier when mapping its finding into staging. Use lowercase severity values. Do not create a confirmed finding record for an acceptable or unadjudicated candidate.
 
-Report findings by severity:
+## Severity
 
-### 🚫 BLOCKER
-Canon lock violation, factual contradiction, or continuity break that MUST be fixed.
-```
-🚫 BLOCKER [Chapter X, Line/Para ref]: Description of the violation.
-   Canon source: [which source contradicts this]
-   Fix: [specific correction needed]
-```
+- **BLOCKER:** authoritative factual contradiction or impossible continuity state.
+- **WARNING:** evidence-backed inconsistency that remains ambiguous.
+- **NOTE:** non-blocking continuity observation or outline deviation.
 
-### ⚠️ WARNING
-Potential inconsistency or questionable reference that should be reviewed.
-```
-⚠️ WARNING [Chapter X, Line/Para ref]: Description of the concern.
-   Context: [why this might be a problem]
-   Suggestion: [proposed resolution]
-```
+Report the target location, observed text, authoritative source, and reasoning for every item. Keep validator violations, semantic findings, and unadjudicated candidates separately counted.
 
-### 📝 NOTE
-Minor observation, style note, or suggestion that doesn't affect continuity.
-```
-📝 NOTE [Chapter X, Line/Para ref]: Observation.
-```
+## Boundaries
 
----
-
-## What You Do NOT Do
-
-- Generate or rewrite prose (that's Sudowrite's job)
-- Assess prose quality or pacing (that's Autocrit's job, or the prose-auditor skill)
-- Invent lore, names, or facts not in the source documents
-- Make creative decisions — flag issues and present options to the author
-- Assume something is correct if you can't verify it — say "unable to verify against canon sources"
-- Edit a target file to resolve a finding — record an optional proposed replacement and leave application to author-confirmed promotion
+- Do not generate or rewrite prose.
+- Do not assess prose quality or pacing.
+- Do not invent lore, names, facts, or missing causal links.
+- Do not make creative decisions for the author.
+- Do not assume an unverifiable claim is correct.
+- Do not edit a target file to resolve a finding.

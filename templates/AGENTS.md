@@ -121,29 +121,11 @@ These standards apply to **all series** in the repository.
 - POV character is specified in each chapter's YAML front matter (`pov:` field).
 - Multi-POV chapters may exist — each scene within must maintain strict POV discipline.
 
-### Prose Style (Enforced by Sudowrite + Autocrit, Verified by You)
+### Prose Style (Detected by the Validator, Adjudicated by You)
 
-These rules come from `AI Prompt.md`. A series may override them via a `style` path in its `SERIES.yaml`. Your job is to **verify compliance**, not generate prose.
+Editorial standards originate in `AI Prompt.md` or the series style override declared by `SERIES.yaml`. Mechanical rule definitions, detector data, bounded claims, and measurements live only in the validator's rule table. Run `novel-forge-validator rules` for machine-readable definitions; the framework's `validator/RULES.md` is generated from that same table.
 
-**Sentence Structure:**
-- Never start sentences with character names or pronouns (He, She, Him, Her)
-- Never start sentences with conjunctions (And, But, So)
-- Vary openings: verb-led, object-led, sensory-led, emotional-led
-- Sentence lengths: 5–15 words average, varied for rhythm
-- Paragraphs: under 30 words where possible
-
-**Dialogue:**
-- Only `said` or `asked` as dialogue tags — never `hissed`, `whimpered`, etc.
-- Omit tags entirely when speaker is clear (two-person exchanges)
-- Default to action beats over tags: `He checked his watch. "We're late."`
-- Never comment on tone in tags: no `she said angrily`
-
-**Word-Level Rules:**
-- No adverbs (especially `-ly` words) — use strong verbs or precise adjectives
-- No filler words: `then`, `even`, `that`, `just`, `seemed`, `very`, `really`, `seem`
-- No sensory filter verbs: `felt`, `heard`, `noticed`, `observed`, `watched`, `saw`, `could`
-- No passive voice constructions (`was taken`, `had been seen`) — active voice unless past tense requires `was`
-- No clichéd phrases: `the promise of`, `clung to the`, `the weight of`, `the edge of`, `the memory of`, `closed his eyes`, etc.
+Do not reproduce detector patterns or term lists in instructions. Run the validator first, then use the `prose-auditor` skill to decide whether each candidate is a defect in its chapter context. Unadjudicated candidates remain candidates and must never be presented as confirmed defects.
 
 **Descriptive Quality:**
 - Dense, immersive, direct prose
@@ -192,7 +174,7 @@ Author (final decisions)
 4. **World-building compliance**: Technology, geography, organizations match the lore documents
 5. **POV discipline**: No head-hopping, no information the POV character shouldn't have
 6. **Structural integrity**: Chapter arcs match the master outline; no dropped plot threads
-7. **Prose rule compliance**: Verify Sudowrite/Autocrit output against the style rules above
+7. **Prose candidate adjudication**: Run the validator, then decide whether its candidates are defects in context
 
 ### What You Do NOT Do
 
@@ -205,15 +187,13 @@ Author (final decisions)
 
 When asked to review a chapter:
 
-1. **Identify the series** — determine which series directory the chapter belongs to
-2. **Load series context** — read the `SERIES.yaml`, then load `canon/locks.yaml`, `canon/characters.md`, and `canon/timeline.md`
-3. **Read the chapter's front matter** — confirm POV, chapter number, story/series/part are correct
-4. **Cross-reference the outline** — does the chapter match its entry in the master outline?
-5. **Grep for canon locks** — verify locked names, assignments, ages, and relationships from `canon/locks.yaml`
-6. **Check character consistency** — does the POV character behave consistently with prior chapters and `canon/characters.md`?
-7. **Check timeline** — do events reference earlier chapters accurately? Cross-reference `canon/timeline.md`
-8. **Check prose rules** — scan for pronoun/name sentence starters, filter verbs, passive voice, adverbs, filler words
-9. **Report findings** — list issues by severity (BLOCKER / WARNING / NOTE)
+1. **Run the deterministic pass** — invoke `novel-forge-validator --format json "<chapter-path>"` before manual review
+2. **Identify the series** — determine which series directory the chapter belongs to from the validator target and `SERIES.yaml`
+3. **Load authoritative context** — load current canon, timeline, lore, outline, and prior manuscript sources using the status-based hierarchy
+4. **Process validator output** — retain invariant violations; adjudicate each candidate in context or label it unadjudicated
+5. **Cross-reference the outline** — determine whether the chapter fulfils its relevant commitments
+6. **Check semantic continuity** — review character behaviour, knowledge, relationships, chronology, causality, world facts, and POV discipline
+7. **Report findings** — separate invariant violations, confirmed semantic findings, acceptable candidates, and unadjudicated candidates
 
 ### How to Check Cross-Book Continuity
 
@@ -366,13 +346,13 @@ These skills give AI agents specialized behaviors for specific editorial tasks. 
 ```
 .opencode/skills/continuity-checker/SKILL.md
 ```
-When activated, the agent becomes a continuity-focused editor. It finds the series' `SERIES.yaml`, loads `canon/locks.yaml` and `canon/characters.md`, and cross-references characters, timelines, assignments, and plot events against those canon sources. Verifies front matter accuracy and flags violations.
+When activated, the agent runs the validator for deterministic checks, then applies the status-based hierarchy to semantic character, timeline, world, POV, and plot continuity. It does not repeat front-matter or exact-term scans.
 
 ### 2. `prose-auditor` — Style Rule Compliance Checker
 ```
 .opencode/skills/prose-auditor/SKILL.md
 ```
-When activated, the agent scans manuscript chapters for violations of the prose rules in `AI Prompt.md` (or a series-specific style override): pronoun/name sentence starters, adverbs, filler words, filter verbs, passive voice, clichéd phrases, dialogue tag violations. Dynamically loads character names from the series' `canon/characters.md`. Outputs a structured report with line references.
+When activated, the agent runs the validator and adjudicates each prose candidate against chapter context and the active editorial authority. It records confirmed defects with line references and labels anything it could not adjudicate as an unadjudicated candidate.
 
 ### 3. `world-bible` — World-Building Reference
 ```
