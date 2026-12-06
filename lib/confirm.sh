@@ -182,13 +182,19 @@ nf_confirmation_request_author() {
   local content_hash="$2"
   local response expected="CONFIRM ${artefact_id} ${content_hash}"
 
-  [[ -r /dev/tty && -w /dev/tty ]] || {
+  # The permission bits on /dev/tty say readable and writable even when the
+  # process has no controlling terminal; only opening it reports that.
+  { : < /dev/tty; } 2> /dev/null || {
     NF_CONFIRMATION_FAIL_REASON="author_terminal_unavailable"
     NF_CONFIRMATION_FAIL_DETAIL="trusted confirmation requires an interactive author terminal"
     return 1
   }
   printf 'Review complete. Type exactly: %s\n> ' "$expected" > /dev/tty
-  IFS= read -r response < /dev/tty || return 1
+  IFS= read -r response < /dev/tty || {
+    NF_CONFIRMATION_FAIL_REASON="author_declined"
+    NF_CONFIRMATION_FAIL_DETAIL="the confirmation prompt ended before an answer was given"
+    return 1
+  }
   if [[ "$response" != "$expected" ]]; then
     NF_CONFIRMATION_FAIL_REASON="author_declined"
     NF_CONFIRMATION_FAIL_DETAIL="author did not enter the required confirmation"
