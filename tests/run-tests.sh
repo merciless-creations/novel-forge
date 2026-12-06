@@ -52,6 +52,11 @@ shell_sources() {
     "${REPO_ROOT}/lib/watcher.sh" \
     "${REPO_ROOT}/lib/lifecycle.sh" \
     "${REPO_ROOT}/lib/findings.sh" \
+    "${REPO_ROOT}/lib/ledger.sh" \
+    "${REPO_ROOT}/lib/confirm.sh" \
+    "${REPO_ROOT}/lib/promotion.sh" \
+    "${REPO_ROOT}/lib/untrusted.sh" \
+    "${REPO_ROOT}/tests/check-mcp-components.sh" \
     "${REPO_ROOT}/pins.env" \
     "${REPO_ROOT}/tests/helpers/common.bash" \
     "${REPO_ROOT}/tests/helpers/fixtures.bash" \
