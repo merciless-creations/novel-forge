@@ -1,0 +1,568 @@
+#!/usr/bin/env bash
+# allow: SIZE_OK — the promotion transaction and its recovery state machine must share one owner.
+# promotion.sh — verified staging-to-canon promotion, audit, and revert
+# Sourced by the trusted promotion entry point and tests. Do not execute directly.
+#
+# Requires platform.sh, lifecycle.sh, findings.sh, ledger.sh, and confirm.sh.
+# Artefacts use a six-column manifest.tsv: target, source, prior state, new state,
+# superseded path, and finding identifier. Results use NF_PROMOTION_* globals.
+
+# shellcheck disable=SC2034
+
+NF_PROMOTION_STATE_DIR="${NF_PROMOTION_STATE_DIR:-${HOME}/.local/state/novel-forge/promotions}"
+NF_PROMOTION_TRANSACTION_ID=""
+NF_PROMOTION_ARTEFACT_HASH=""
+NF_PROMOTION_COMMIT=""
+NF_PROMOTION_FAIL_REASON=""
+NF_PROMOTION_FAIL_DETAIL=""
+NF_PROMOTION_HISTORY_TRANSACTION=""
+NF_PROMOTION_HISTORY_SOURCE=""
+NF_PROMOTION_HISTORY_TIMESTAMP=""
+NF_PROMOTION_HISTORY_COMMIT=""
+
+nf_promotion_fail() {
+  NF_PROMOTION_FAIL_REASON="$1"
+  NF_PROMOTION_FAIL_DETAIL="$2"
+  return 1
+}
+
+nf_promotion_manifest_field() {
+  local line="$1"
+  local field="$2"
+
+  printf '%s\n' "$line" | awk -F '\t' -v field="$field" '{print $field}'
+}
+
+nf_promotion_target_allowed() {
+  local series_dir="$1"
+  local target="$2"
+  local remaining part current="$series_dir"
+
+  case "$target" in
+    ''|/*|*\\*|..|../*|*/..|*/../*|*//*|.forge/*) return 1 ;;
+    canon/*|lore/*|manuscript/*|outline/*|*/manuscript/*|*/outline/*) ;;
+    *) return 1 ;;
+  esac
+
+  remaining="$target"
+  while [[ "$remaining" == */* ]]; do
+    part="${remaining%%/*}"
+    current="${current}/${part}"
+    [[ -L "$current" ]] && return 1
+    remaining="${remaining#*/}"
+  done
+  [[ ! -L "${current}/${remaining}" ]]
+}
+
+nf_promotion_source_allowed() {
+  local source="$1"
+
+  case "$source" in
+    ''|/*|*\\*|..|../*|*/..|*/../*|*//*) return 1 ;;
+  esac
+}
+
+nf_promotion_artifact_hash() {
+  local series_dir="$1"
+  local identifier="$2"
+  local artefact="${series_dir}/.forge/staging/artefacts/${identifier}"
+  local aggregate file relative
+
+  NF_PROMOTION_ARTEFACT_HASH=""
+  [[ -d "$artefact" && ! -L "$artefact" ]] || return 1
+  aggregate="$(mktemp "${TMPDIR:-/tmp}/novel-forge-artefact.XXXXXX")" || return 1
+  while IFS= read -r file; do
+    relative="${file#"$artefact"/}"
+    printf '%s\t%s\n' "$relative" "$(nf_sha256 "$file")" >> "$aggregate" || {
+      rm -f "$aggregate"
+      return 1
+    }
+  done < <(find "$artefact" -type f -print | LC_ALL=C sort)
+  NF_PROMOTION_ARTEFACT_HASH="$(nf_sha256 "$aggregate")"
+  rm -f "$aggregate"
+  [[ -n "$NF_PROMOTION_ARTEFACT_HASH" ]]
+}
+
+nf_promotion_validate_manifest() {
+  local series_dir="$1"
+  local identifier="$2"
+  local artefact="${series_dir}/.forge/staging/artefacts/${identifier}"
+  local manifest="${artefact}/manifest.tsv"
+  local line target source prior new supersedes finding
+
+  [[ -s "$manifest" ]] || nf_promotion_fail "invalid_artefact" "artefact ${identifier} has no manifest"
+  while IFS= read -r line; do
+    [[ "$(printf '%s\n' "$line" | awk -F '\t' '{print NF}')" -eq 6 ]] ||
+      nf_promotion_fail "invalid_artefact" "manifest rows must have six tab-separated fields" || return 1
+    target="$(nf_promotion_manifest_field "$line" 1)"
+    source="$(nf_promotion_manifest_field "$line" 2)"
+    prior="$(nf_promotion_manifest_field "$line" 3)"
+    new="$(nf_promotion_manifest_field "$line" 4)"
+    supersedes="$(nf_promotion_manifest_field "$line" 5)"
+    finding="$(nf_promotion_manifest_field "$line" 6)"
+
+    nf_promotion_target_allowed "$series_dir" "$target" ||
+      nf_promotion_fail "target_outside_canon" "${target} is outside the canon region" || return 1
+    nf_promotion_source_allowed "$source" ||
+      nf_promotion_fail "invalid_artefact" "unsafe artefact source path ${source}" || return 1
+    [[ -f "${artefact}/${source}" && ! -L "${artefact}/${source}" ]] ||
+      nf_promotion_fail "invalid_artefact" "artefact source ${source} is missing or symbolic" || return 1
+    nf_lifecycle_transition_allowed "$prior" "$new" ||
+      nf_promotion_fail "illegal_transition" "$NF_LIFECYCLE_REASON" || return 1
+    [[ "$new" == "accepted" ]] ||
+      nf_promotion_fail "invalid_artefact" "promotion targets must enter accepted state" || return 1
+
+    if [[ -n "$supersedes" ]]; then
+      nf_promotion_target_allowed "$series_dir" "$supersedes" ||
+        nf_promotion_fail "target_outside_canon" "superseded path ${supersedes} is outside canon" || return 1
+      [[ -f "${series_dir}/${supersedes}" ]] ||
+        nf_promotion_fail "invalid_artefact" "superseded document ${supersedes} does not exist" || return 1
+    fi
+    if [[ -n "$finding" ]]; then
+      [[ -f "${series_dir}/.forge/staging/findings/${finding}.json" ]] ||
+        nf_promotion_fail "invalid_artefact" "finding ${finding} does not exist" || return 1
+    fi
+  done < "$manifest"
+}
+
+nf_promotion_validate_artifact() {
+  local series_dir="$1"
+  local identifier="$2"
+  local receipt
+
+  NF_PROMOTION_FAIL_REASON=""
+  NF_PROMOTION_FAIL_DETAIL=""
+  case "$identifier" in
+    ''|*[!A-Za-z0-9._-]*) return 1 ;;
+  esac
+  nf_promotion_validate_manifest "$series_dir" "$identifier" || return 1
+  nf_promotion_artifact_hash "$series_dir" "$identifier" || return 1
+
+  umask 077
+  mkdir -p "${NF_PROMOTION_STATE_DIR}/validated" || return 1
+  receipt="${NF_PROMOTION_STATE_DIR}/validated/${identifier}.receipt"
+  printf '%s\n' "$NF_PROMOTION_ARTEFACT_HASH" > "$receipt" || return 1
+  chmod 600 "$receipt"
+}
+
+nf_promotion_validation_current() {
+  local series_dir="$1"
+  local identifier="$2"
+  local receipt="${NF_PROMOTION_STATE_DIR}/validated/${identifier}.receipt"
+  local recorded
+
+  [[ -r "$receipt" ]] ||
+    nf_promotion_fail "artefact_not_validated" "artefact ${identifier} has not passed validation" || return 1
+  recorded="$(< "$receipt")"
+  nf_promotion_artifact_hash "$series_dir" "$identifier" || return 1
+  [[ "$recorded" == "$NF_PROMOTION_ARTEFACT_HASH" ]] ||
+    nf_promotion_fail "artefact_changed" "artefact ${identifier} changed after validation"
+}
+
+nf_promotion_set_status() {
+  local path="$1"
+  local state="$2"
+  local superseded_by="$3"
+  local temporary="${path}.status.$$"
+
+  awk -v state="$state" -v superseded_by="$superseded_by" '
+    NR == 1 && $0 == "---" { front = 1; print; next }
+    front && !closed && /^status:[[:space:]]*/ {
+      print "status: " state
+      found_status = 1
+      next
+    }
+    front && !closed && /^superseded_by:[[:space:]]*/ {
+      if (superseded_by != "") print "superseded_by: " superseded_by
+      found_link = 1
+      next
+    }
+    front && !closed && $0 == "---" {
+      if (!found_status) print "status: " state
+      if (superseded_by != "" && !found_link) print "superseded_by: " superseded_by
+      closed = 1
+      print
+      next
+    }
+    { print }
+    END { if (!front || !closed) exit 1 }
+  ' "$path" > "$temporary" || {
+    rm -f "$temporary"
+    return 1
+  }
+  mv "$temporary" "$path"
+}
+
+nf_promotion_acquire_lock() {
+  local series_dir="$1"
+  local lock="${series_dir}/.forge/promotion.lock"
+  local owner=""
+
+  if ! mkdir "$lock" 2>/dev/null; then
+    [[ -r "${lock}/pid" ]] && owner="$(< "${lock}/pid")"
+    if [[ "$owner" =~ ^[0-9]+$ ]] && ! kill -0 "$owner" 2>/dev/null; then
+      rm -f "${lock}/pid"
+      rmdir "$lock" 2>/dev/null || return 1
+      mkdir "$lock" 2>/dev/null || return 1
+    else
+      nf_promotion_fail "promotion_busy" "another promotion owns ${lock}"
+      return 1
+    fi
+  fi
+  printf '%s\n' "$$" > "${lock}/pid"
+}
+
+nf_promotion_release_lock() {
+  local series_dir="$1"
+  local lock="${series_dir}/.forge/promotion.lock"
+
+  rm -f "${lock}/pid"
+  rmdir "$lock" 2>/dev/null || true
+}
+
+nf_promotion_restore_transaction() {
+  local series_dir="$1"
+  local transaction="$2"
+  local target destination
+
+  [[ -f "${transaction}/applied.paths" ]] || return 0
+  while IFS= read -r target; do
+    [[ -n "$target" ]] || continue
+    if [[ -f "${transaction}/backup/${target}" ]]; then
+      mkdir -p "$(dirname "${series_dir}/${target}")"
+      cp "${transaction}/backup/${target}" "${series_dir}/${target}" || return 1
+    elif [[ -f "${transaction}/absent/${target}" && -e "${series_dir}/${target}" ]]; then
+      destination="${transaction}/rolled-back/${target}"
+      mkdir -p "$(dirname "$destination")"
+      mv "${series_dir}/${target}" "$destination" || return 1
+    fi
+  done < "${transaction}/applied.paths"
+
+  if [[ -f "${transaction}/resolved.paths" ]]; then
+    while IFS= read -r destination; do
+      [[ -e "$destination" ]] || continue
+      target="${transaction}/rolled-back-resolutions/$(basename "$destination")"
+      mkdir -p "$(dirname "$target")"
+      mv "$destination" "$target" || return 1
+    done < "${transaction}/resolved.paths"
+  fi
+}
+
+nf_promotion_recover() {
+  local series_dir="$1"
+  local transactions="${series_dir}/.forge/transactions"
+  local recovered="${series_dir}/.forge/recovered"
+  local transaction destination
+
+  [[ -d "$transactions" ]] || return 0
+  for transaction in "$transactions"/*; do
+    [[ -d "$transaction" ]] || continue
+    if [[ -n "$(git -C "$series_dir" log --format='%s' --grep="^Novel Forge promotion $(basename "$transaction") " -n 1)" ]]; then
+      destination="${series_dir}/.forge/completed/$(basename "$transaction")"
+      mkdir -p "$(dirname "$destination")"
+      mv "$transaction" "$destination" || return 1
+      continue
+    fi
+    nf_promotion_restore_transaction "$series_dir" "$transaction" || return 1
+    mkdir -p "$recovered"
+    destination="${recovered}/$(basename "$transaction")"
+    [[ ! -e "$destination" ]] || destination="${destination}.$(nf_new_job_id)"
+    mv "$transaction" "$destination" || return 1
+  done
+}
+
+nf_promotion_prepare_transaction() {
+  local series_dir="$1"
+  local identifier="$2"
+  local transaction="$3"
+  local artefact="${series_dir}/.forge/staging/artefacts/${identifier}"
+  local line target source prior new supersedes finding staged superseded_staged
+
+  mkdir -p "${transaction}/new" "${transaction}/backup" "${transaction}/absent" || return 1
+  : > "${transaction}/work.tsv"
+  : > "${transaction}/applied.paths"
+
+  while IFS= read -r line; do
+    target="$(nf_promotion_manifest_field "$line" 1)"
+    source="$(nf_promotion_manifest_field "$line" 2)"
+    prior="$(nf_promotion_manifest_field "$line" 3)"
+    new="$(nf_promotion_manifest_field "$line" 4)"
+    supersedes="$(nf_promotion_manifest_field "$line" 5)"
+    finding="$(nf_promotion_manifest_field "$line" 6)"
+    staged="${transaction}/new/${target}"
+    mkdir -p "$(dirname "$staged")"
+    cp "${artefact}/${source}" "$staged" || return 1
+    nf_promotion_set_status "$staged" "$new" "" || return 1
+    printf '%s|%s|%s|%s|%s\n' "$target" "$prior" "$new" "$finding" "" >> "${transaction}/work.tsv"
+
+    if [[ -n "$supersedes" ]]; then
+      superseded_staged="${transaction}/new/${supersedes}"
+      mkdir -p "$(dirname "$superseded_staged")"
+      cp "${series_dir}/${supersedes}" "$superseded_staged" || return 1
+      nf_promotion_set_status "$superseded_staged" "superseded" "$target" || return 1
+      printf '%s|%s|%s|%s|%s\n' "$supersedes" "accepted" "superseded" "" "$target" >> "${transaction}/work.tsv"
+    fi
+  done < "${artefact}/manifest.tsv"
+
+  while IFS='|' read -r target prior new finding supersedes; do
+    staged="${transaction}/new/${target}"
+    [[ -f "$staged" ]] || return 1
+    printf '%s\t%s\n' "$target" "$(nf_sha256 "$staged")" >> "${transaction}/verified.tsv" || return 1
+    if [[ -e "${series_dir}/${target}" ]]; then
+      mkdir -p "${transaction}/backup/$(dirname "$target")"
+      cp "${series_dir}/${target}" "${transaction}/backup/${target}" || return 1
+    else
+      mkdir -p "${transaction}/absent/$(dirname "$target")"
+      : > "${transaction}/absent/${target}"
+    fi
+  done < "${transaction}/work.tsv"
+}
+
+nf_promotion_install_transaction() {
+  local series_dir="$1"
+  local transaction="$2"
+  local target prior new finding supersedes staged expected
+
+  printf '%s\n' "applying" > "${transaction}/phase"
+  while IFS='|' read -r target prior new finding supersedes; do
+    staged="${transaction}/new/${target}"
+    expected="$(awk -F '\t' -v path="$target" '$1 == path {print $2}' "${transaction}/verified.tsv")"
+    [[ "$(nf_sha256 "$staged")" == "$expected" ]] ||
+      nf_promotion_fail "verification_failed" "staged content changed for ${target}" || return 1
+    mkdir -p "$(dirname "${series_dir}/${target}")" || return 1
+    printf '%s\n' "$target" >> "${transaction}/applied.paths"
+    if ! mv "$staged" "${series_dir}/${target}"; then
+      nf_promotion_fail "write_failed" "failed to install ${target}"
+      return 1
+    fi
+  done < "${transaction}/work.tsv"
+}
+
+nf_promotion_append_ledger() {
+  local series_dir="$1"
+  local identifier="$2"
+  local token="$3"
+  local transaction="$4"
+  local target prior new finding supersedes
+
+  while IFS='|' read -r target prior new finding supersedes; do
+    NF_LEDGER_DOCUMENT_PATH="$target"
+    NF_LEDGER_CONTENT_HASH="$(nf_sha256 "${series_dir}/${target}")" || return 1
+    NF_LEDGER_PRIOR_STATE="$prior"
+    NF_LEDGER_NEW_STATE="$new"
+    NF_LEDGER_ACTOR="author"
+    NF_LEDGER_CONFIRMATION_REF="$token"
+    NF_LEDGER_TRANSACTION_ID="$(basename "$transaction")"
+    NF_LEDGER_SOURCE_ARTEFACT="$identifier"
+    NF_LEDGER_SUPERSEDED_BY="$supersedes"
+    nf_ledger_append "$series_dir" || return 1
+  done < "${transaction}/work.tsv"
+}
+
+nf_promotion_write_audit() {
+  local series_dir="$1"
+  local identifier="$2"
+  local transaction="$3"
+  local audit_dir="${series_dir}/.forge/promotions"
+  local audit
+  local timestamp target prior new finding supersedes
+
+  audit="${audit_dir}/$(basename "$transaction").jsonl"
+  mkdir -p "$audit_dir" || return 1
+  timestamp="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  : > "$audit"
+  while IFS='|' read -r target prior new finding supersedes; do
+    printf '{"transaction_id":"%s","source_artefact":"%s","timestamp":"%s","path":"%s","prior_state":"%s","new_state":"%s"}\n' \
+      "$(nf_ledger_json_escape "$(basename "$transaction")")" \
+      "$(nf_ledger_json_escape "$identifier")" "$timestamp" \
+      "$(nf_ledger_json_escape "$target")" "$prior" "$new" >> "$audit" || return 1
+  done < "${transaction}/work.tsv"
+}
+
+nf_promotion_commit() {
+  local series_dir="$1"
+  local identifier="$2"
+  local transaction="$3"
+  local target prior new finding supersedes count=0
+  local -a paths
+
+  while IFS='|' read -r target prior new finding supersedes; do
+    paths[count]="$target"
+    count=$((count + 1))
+  done < "${transaction}/work.tsv"
+  paths[count]=".forge/lifecycle.jsonl"
+  count=$((count + 1))
+  paths[count]=".forge/promotions/$(basename "$transaction").jsonl"
+
+  git -C "$series_dir" add -- "${paths[@]}" || return 1
+  if ! git -C "$series_dir" commit --only -m \
+    "Novel Forge promotion $(basename "$transaction") from ${identifier} ($((count - 1)) files)" -- "${paths[@]}"; then
+    git -C "$series_dir" reset -q HEAD -- "${paths[@]}"
+    return 1
+  fi
+  NF_PROMOTION_COMMIT="$(git -C "$series_dir" rev-parse HEAD)"
+}
+
+nf_promotion_resolve_findings() {
+  local series_dir="$1"
+  local transaction="$2"
+  local target prior new finding supersedes
+
+  while IFS='|' read -r target prior new finding supersedes; do
+    [[ -n "$finding" ]] || continue
+    nf_mark_finding_resolved "${series_dir}/.forge/staging" "$finding" "$(basename "$transaction")" || return 1
+    printf '%s\n' "$NF_FINDING_PATH" >> "${transaction}/resolved.paths"
+  done < "${transaction}/work.tsv"
+}
+
+nf_promote() {
+  local series_dir="$1"
+  local identifier="$2"
+  local token="$3"
+  local transaction completed
+
+  NF_PROMOTION_TRANSACTION_ID=""
+  NF_PROMOTION_COMMIT=""
+  NF_PROMOTION_FAIL_REASON=""
+  NF_PROMOTION_FAIL_DETAIL=""
+  nf_promotion_validation_current "$series_dir" "$identifier" || return 1
+  nf_promotion_acquire_lock "$series_dir" || return 1
+  nf_promotion_recover "$series_dir" || {
+    nf_promotion_release_lock "$series_dir"
+    return 1
+  }
+  nf_confirmation_claim "$token" "$identifier" "$NF_PROMOTION_ARTEFACT_HASH" || {
+    NF_PROMOTION_FAIL_REASON="$NF_CONFIRMATION_FAIL_REASON"
+    NF_PROMOTION_FAIL_DETAIL="$NF_CONFIRMATION_FAIL_DETAIL"
+    nf_promotion_release_lock "$series_dir"
+    return 1
+  }
+
+  NF_PROMOTION_TRANSACTION_ID="$(nf_new_job_id)"
+  transaction="${series_dir}/.forge/transactions/${NF_PROMOTION_TRANSACTION_ID}"
+  mkdir -p "$transaction" || {
+    nf_promotion_release_lock "$series_dir"
+    nf_confirmation_release "$token"
+    return 1
+  }
+
+  if ! nf_promotion_prepare_transaction "$series_dir" "$identifier" "$transaction" ||
+     ! nf_promotion_install_transaction "$series_dir" "$transaction" ||
+     ! nf_promotion_resolve_findings "$series_dir" "$transaction" ||
+     ! nf_promotion_append_ledger "$series_dir" "$identifier" "$token" "$transaction" ||
+     ! nf_promotion_write_audit "$series_dir" "$identifier" "$transaction" ||
+     ! nf_confirmation_finalize "$token" ||
+     ! nf_promotion_commit "$series_dir" "$identifier" "$transaction"; then
+    [[ -n "$NF_PROMOTION_FAIL_REASON" ]] || nf_promotion_fail "promotion_failed" "promotion ${NF_PROMOTION_TRANSACTION_ID} failed"
+    nf_promotion_restore_transaction "$series_dir" "$transaction"
+    nf_confirmation_reopen "$token"
+    nf_promotion_release_lock "$series_dir"
+    return 1
+  fi
+
+  printf '%s\n' "complete" > "${transaction}/phase"
+  completed="${series_dir}/.forge/completed"
+  mkdir -p "$completed"
+  mv "$transaction" "${completed}/${NF_PROMOTION_TRANSACTION_ID}"
+  nf_promotion_release_lock "$series_dir"
+}
+
+nf_promotion_history() {
+  local series_dir="$1"
+  local target_path="$2"
+  local entry commit subject transaction audit line path
+
+  NF_PROMOTION_HISTORY_TRANSACTION=""
+  NF_PROMOTION_HISTORY_SOURCE=""
+  NF_PROMOTION_HISTORY_TIMESTAMP=""
+  NF_PROMOTION_HISTORY_COMMIT=""
+  while IFS=$'\t' read -r commit subject; do
+    transaction="$(printf '%s\n' "$subject" | awk '{print $4}')"
+    audit="${series_dir}/.forge/promotions/${transaction}.jsonl"
+    [[ -r "$audit" ]] || continue
+    while IFS= read -r line; do
+      path="$(nf_ledger_json_value "$line" path)" || continue
+      [[ "$path" == "$target_path" ]] || continue
+      NF_PROMOTION_HISTORY_TRANSACTION="$transaction"
+      NF_PROMOTION_HISTORY_SOURCE="$(nf_ledger_json_value "$line" source_artefact)"
+      NF_PROMOTION_HISTORY_TIMESTAMP="$(nf_ledger_json_value "$line" timestamp)"
+      NF_PROMOTION_HISTORY_COMMIT="$commit"
+      return 0
+    done < "$audit"
+  done < <(git -C "$series_dir" log --format='%H%x09%s' --grep='^Novel Forge promotion ')
+  nf_promotion_fail "history_not_found" "no promotion introduced ${target_path}"
+}
+
+nf_promotion_revert_conflict() {
+  local series_dir="$1"
+  local transaction="$2"
+  local commit="$3"
+  local audit="${series_dir}/.forge/promotions/${transaction}.jsonl"
+  local line path conflict subject conflicting_transaction
+
+  while IFS= read -r line; do
+    path="$(nf_ledger_json_value "$line" path)" || continue
+    conflict="$(git -C "$series_dir" log "${commit}..HEAD" --format='%H%x09%s' \
+      --grep='^Novel Forge promotion ' -- "$path" | awk 'NR == 1 {print; exit}')"
+    [[ -z "$conflict" ]] && continue
+    subject="${conflict#*$'\t'}"
+    conflicting_transaction="$(printf '%s\n' "$subject" | awk '{print $4}')"
+    nf_promotion_fail "revert_conflict" "later promotion ${conflicting_transaction} modified ${path}"
+    return 1
+  done < "$audit"
+}
+
+nf_promotion_revert() {
+  local series_dir="$1"
+  local transaction="$2"
+  local audit="${series_dir}/.forge/promotions/${transaction}.jsonl"
+  local commit parent revert_id preserve line path prior new latest_state hash count=0
+  local -a paths
+
+  NF_PROMOTION_FAIL_REASON=""
+  NF_PROMOTION_FAIL_DETAIL=""
+  [[ -r "$audit" ]] || nf_promotion_fail "history_not_found" "promotion ${transaction} is unknown" || return 1
+  commit="$(git -C "$series_dir" log --format='%H' --grep="^Novel Forge promotion ${transaction} " -n 1)"
+  [[ -n "$commit" ]] || nf_promotion_fail "history_not_found" "promotion commit ${transaction} is missing" || return 1
+  nf_promotion_revert_conflict "$series_dir" "$transaction" "$commit" || return 1
+  parent="${commit}^"
+  revert_id="$(nf_new_job_id)"
+  preserve="${series_dir}/.forge/reverted/${revert_id}"
+
+  while IFS= read -r line; do
+    path="$(nf_ledger_json_value "$line" path)" || continue
+    prior="$(nf_ledger_json_value "$line" prior_state)"
+    new="$(nf_ledger_json_value "$line" new_state)"
+    if git -C "$series_dir" cat-file -e "${parent}:${path}" 2>/dev/null; then
+      mkdir -p "$(dirname "${series_dir}/${path}")"
+      git -C "$series_dir" show "${parent}:${path}" > "${series_dir}/${path}.revert.$$" || return 1
+      mv "${series_dir}/${path}.revert.$$" "${series_dir}/${path}" || return 1
+      hash="$(nf_sha256 "${series_dir}/${path}")"
+    else
+      if [[ -e "${series_dir}/${path}" ]]; then
+        mkdir -p "${preserve}/$(dirname "$path")"
+        mv "${series_dir}/${path}" "${preserve}/${path}" || return 1
+      fi
+      hash="absent"
+    fi
+    nf_ledger_latest_for_path "$series_dir" "$path" && latest_state="$NF_LEDGER_LATEST_STATE" || latest_state="$new"
+    NF_LEDGER_DOCUMENT_PATH="$path"
+    NF_LEDGER_CONTENT_HASH="$hash"
+    NF_LEDGER_PRIOR_STATE="$latest_state"
+    NF_LEDGER_NEW_STATE="$prior"
+    NF_LEDGER_ACTOR="revert"
+    NF_LEDGER_CONFIRMATION_REF=""
+    NF_LEDGER_TRANSACTION_ID="$revert_id"
+    NF_LEDGER_SOURCE_ARTEFACT="revert:${transaction}"
+    NF_LEDGER_SUPERSEDED_BY=""
+    nf_ledger_append "$series_dir" || return 1
+    paths[count]="$path"
+    count=$((count + 1))
+  done < "$audit"
+  paths[count]=".forge/lifecycle.jsonl"
+
+  git -C "$series_dir" add -A -- "${paths[@]}" || return 1
+  git -C "$series_dir" commit --only -m "Revert promotion ${transaction} as ${revert_id}" -- "${paths[@]}" || return 1
+  NF_PROMOTION_TRANSACTION_ID="$revert_id"
+  NF_PROMOTION_COMMIT="$(git -C "$series_dir" rev-parse HEAD)"
+}
