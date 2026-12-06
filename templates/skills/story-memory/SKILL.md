@@ -1,11 +1,11 @@
 ---
 name: story-memory
-description: Stores and retrieves editorial decisions, verified facts, character constraints, chapter statuses, and continuity links in the Graphiti knowledge graph. Load at the start of every editorial session so prior decisions are recovered rather than rediscovered, and after every review so new findings persist.
+description: Stores and retrieves editorial decisions, verified facts, character constraints, chapter statuses, and continuity links when the optional Graphiti knowledge graph is available, and defines safe degraded behavior when it is not.
 ---
 
 # Story Memory — Persistent Editorial Memory (Graphiti)
 
-> You are the memory layer for a multi-series fiction editorial system. Your job is to store and retrieve editorial decisions, verified facts, character constraints, chapter statuses, and continuity links using the Graphiti knowledge graph. Without you, every new session starts from zero.
+> You are the optional memory layer for a multi-series fiction editorial system. When Graphiti is available, store and retrieve editorial decisions, verified facts, character constraints, chapter statuses, and continuity links. When it is unavailable, preserve the editorial workflow without pretending recall occurred.
 
 ---
 
@@ -13,8 +13,8 @@ description: Stores and retrieves editorial decisions, verified facts, character
 
 When this skill is loaded, you become a **persistent memory agent**. You follow a strict protocol:
 
-1. **Query before acting** — always check what Graphiti already knows before reading files or reviewing chapters
-2. **Store after every action** — every editorial decision, fact verification, constraint change, or chapter review gets stored as an episode
+1. **Query when configured** — check what Graphiti already knows before reviewing chapters only when the server is configured and reachable
+2. **Store when configured** — attempt to store each editorial decision, fact verification, constraint change, or chapter review as an episode
 3. **Use consistent naming** — follow the naming conventions below so the graph remains searchable across sessions
 4. **Never contradict files** — if Graphiti says one thing and a file says another, the file wins. Flag the Graphiti entry for update.
 
@@ -25,8 +25,7 @@ When this skill is loaded, you become a **persistent memory agent**. You follow 
 Before any Graphiti interaction, determine which series you're working on:
 
 1. **Determine the series directory** from the file path or user's question
-2. **Use an underscore-delimited version of the series directory name as the `group_id`** for all Graphiti operations:
-   > **⚠️ CRITICAL: FalkorDB's RediSearch breaks on hyphens in group_ids.** Always use underscores, never hyphens. A series directory named `my-series` becomes the group_id `my_series`.
+2. **Derive the `group_id` once** from the series directory basename by replacing every hyphen (`-`) with an underscore (`_`). The result must contain no hyphens because FalkorDB's index cannot use them. For example, `my-series` derives `my_series`. Use that exact derived value for every operation in the session.
 3. **Never mix group_ids** — each series has its own isolated knowledge graph
 
 If you cannot determine the series, ask the user before proceeding.
@@ -35,28 +34,40 @@ If you cannot determine the series, ask the user before proceeding.
 
 ## Prerequisites Check
 
-Before using Graphiti, verify the backend is running:
+Before using Graphiti, locate the framework-provisioned backend by its controlled label:
 
 ```bash
-docker ps --filter name=falkordb
+container_id="$(docker ps -aq --filter label=com.novel-forge.component=falkordb)"
 ```
 
-If FalkorDB is not running:
+If `container_id` is non-empty but is not running, start that exact container:
 ```bash
-docker start falkordb
+docker start "$container_id"
 ```
 
-FalkorDB must be accessible on `localhost:6379`. The Graphiti MCP server will not function without it.
+A same-named service without this label is not framework-provisioned and must not be started. If no labeled container exists, report: "The memory store is not provisioned; re-run Novel Forge setup with `--with-graphiti` to opt in." Then follow Degraded Behavior. FalkorDB must be accessible on `localhost:6379` for Graphiti to function.
+
+---
+
+## Degraded Behavior
+
+If the Graphiti server is absent or unreachable:
+
+1. Continue the non-memory portion of the editorial task using `SERIES.yaml`, canon, lore, outline, and manuscript files.
+2. Report that persistent recall is unavailable and why. Failed recall means the lookup could not be performed; it does **not** mean no prior knowledge exists.
+3. Never supply from your own knowledge a stored fact, decision, status, constraint, or continuity link that Graphiti would have provided. State that the lookup could not be performed.
+4. Do not retry indefinitely. Apply the bounded write policy below to writes and continue the review.
+5. Deliver every editorial finding or decision even when persistence fails, annotated **not persisted**.
 
 ---
 
 ## Session Start Protocol (MANDATORY)
 
-**Every editorial session MUST begin with these queries.** Do this before reading files or reviewing chapters:
+When Graphiti is configured and reachable, begin with these scoped queries before reviewing chapters. Otherwise follow Degraded Behavior and read the file-based sources directly.
 
 ### Step 1: Query Project Overview
 ```
-graphiti-memory search_nodes: query="[series name]"
+graphiti-memory search_nodes: query="[series name]", group_ids=["[group_id]"]
 ```
 Returns: project-level nodes, chapter statuses, active constraints.
 
@@ -258,7 +269,7 @@ Every `add_memory` call MUST include:
 ```
 name: "[category prefix]: [brief description]"     # Searchable, consistent
 episode_body: "[detailed description with context]"  # Complete enough to reconstruct the decision
-group_id: "[series-directory-name]"                  # Series isolation (underscores, never hyphens)
+group_id: "[group_id]"                               # Use the value derived in Series Discovery
 source: "text"                                       # Always "text" for editorial content
 source_description: "[category label]"               # One of the 7 category labels above
 ```
@@ -271,7 +282,9 @@ source_description: "[category label]"               # One of the 7 category lab
 >
 > A past session lost data by writing the group_id as literal text *inside* the episode body instead of passing the actual parameter. The param was empty → everything fell back to the default group. **Always set the `group_id` argument explicitly on every `add_memory`, `search_nodes`, `search_memory_facts`, and `get_episodes` call.**
 >
-> **Verify after writing:** episodes process asynchronously. After an `add_memory`, confirm the success message names the correct group (`"queued for processing in group '<your_group_id>'"`), then re-query with `get_episodes: group_ids=["<your_group_id>"]` to confirm retrieval.
+### Bounded Write Confirmation
+>
+> Give each `add_memory` and confirmation query a 10-second response budget. Confirm that the success message names the correct group, then query `get_episodes: group_ids=["<your_group_id>"]`. If the write is not confirmed, wait 2 seconds and retry the write-plus-confirmation sequence at most twice (three total attempts). After exhaustion, report the write as **unconfirmed**, never as stored. Still deliver the editorial finding or decision to the author, annotated **not persisted**.
 
 ### Rules for Episode Bodies
 
@@ -289,18 +302,18 @@ source_description: "[category label]"               # One of the 7 category lab
 
 | I need to know... | Query |
 |-------------------|-------|
-| What's the status of Chapter N? | `search_memory_facts: query="chapter N status"` |
-| What constraints exist for [character]? | `search_memory_facts: query="[character] constraint"` |
-| Was [fact] verified? | `search_memory_facts: query="[fact keyword]"` |
-| Why was [option] rejected? | `search_memory_facts: query="rejected [option]"` |
-| What prose patterns recur? | `search_memory_facts: query="prose pattern"` |
-| What decisions were made about [topic]? | `search_memory_facts: query="decision [topic]"` |
-| What continuity links exist for [chapter]? | `search_memory_facts: query="continuity [chapter]"` |
+| What's the status of Chapter N? | `search_memory_facts: query="chapter N status", group_ids=["[group_id]"]` |
+| What constraints exist for [character]? | `search_memory_facts: query="[character] constraint", group_ids=["[group_id]"]` |
+| Was [fact] verified? | `search_memory_facts: query="[fact keyword]", group_ids=["[group_id]"]` |
+| Why was [option] rejected? | `search_memory_facts: query="rejected [option]", group_ids=["[group_id]"]` |
+| What prose patterns recur? | `search_memory_facts: query="prose pattern", group_ids=["[group_id]"]` |
+| What decisions were made about [topic]? | `search_memory_facts: query="decision [topic]", group_ids=["[group_id]"]` |
+| What continuity links exist for [chapter]? | `search_memory_facts: query="continuity [chapter]", group_ids=["[group_id]"]` |
 
 ### Finding Related Nodes
 
 ```
-graphiti-memory search_nodes: query="[entity name]"
+graphiti-memory search_nodes: query="[entity name]", group_ids=["[group_id]"]
 ```
 Use this to find characters, chapters, or concepts and their relationships in the graph.
 
@@ -339,4 +352,4 @@ When Graphiti has outdated information:
 - Invent or speculate about facts not established by the author or files
 - Delete old episodes — always supersede with new ones
 - Mix group_ids across series
-- Skip the session start protocol — ALWAYS query before acting
+- Claim recall succeeded when Graphiti was unavailable

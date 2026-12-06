@@ -257,49 +257,47 @@ Minor observation, style note, or suggestion that doesn't affect continuity.
 
 ## Knowledge Graph (Graphiti)
 
-The Graphiti knowledge graph is the **persistent editorial brain** for this repository. It stores decisions, verified facts, character constraints, chapter statuses, and continuity links across sessions. Without it, every new session starts from zero.
+The optional Graphiti knowledge graph provides persistent editorial recall across sessions. It stores decisions, verified facts, character constraints, chapter statuses, and continuity links when configured. A repository without Graphiti remains a normal, supported installation and uses its files as the available context.
 
 ### Prerequisites
 
-The Graphiti MCP server requires FalkorDB to be running. Before starting a session, verify:
+The Graphiti MCP server requires the framework-provisioned FalkorDB container. Locate it by the label Novel Forge controls:
 
 ```bash
-docker ps --filter name=falkordb
+container_id="$(docker ps -aq --filter label=com.novel-forge.component=falkordb)"
 ```
 
-If FalkorDB is not running, start it:
+If `container_id` is non-empty but is not running, start that exact container:
 
 ```bash
-docker start falkordb
+docker start "$container_id"
 ```
 
-FalkorDB should be accessible on `localhost:6379`. The Graphiti MCP server will not function without it.
+A same-named container without this label is not framework-provisioned and must not be started. If no labeled container exists, report that the memory store is not provisioned and that `bash setup.sh --repair --with-graphiti` is the opt-in step. Continue without persistent recall. FalkorDB is available to Graphiti only on `localhost:6379`.
 
 ### Source of Truth Position
 
 Graphiti is **persistent editorial memory**. It does NOT override accepted file-based canon, but it captures decisions and context that files alone cannot (see the Source of Truth Hierarchy above).
 
-### Mandatory Session Protocol
+### Conditional Session Protocol
 
-**Every session MUST begin with a Graphiti query.** Before reading files or reviewing chapters:
+When Graphiti is configured and reachable, query it after identifying the series and before reviewing chapters:
 
 1. **Query Graphiti for the series** you're working on:
-   - `search_nodes("series name")` — get project overview, chapter statuses
-   - `search_memory_facts("character constraints")` — get all active constraints
-   - `search_memory_facts("editorial decisions")` — get approved/rejected decisions
-   - `search_memory_facts("verified historical facts")` — get research outcomes
+   - `search_nodes: query="series name", group_ids=["my_series"]` — get project overview and chapter statuses
+   - `search_memory_facts: query="character constraints", group_ids=["my_series"]` — get all active constraints
+   - `search_memory_facts: query="editorial decisions", group_ids=["my_series"]` — get approved/rejected decisions
+   - `search_memory_facts: query="verified historical facts", group_ids=["my_series"]` — get research outcomes
 2. **Use what you find** — don't re-discover things already established in prior sessions
 3. **Flag conflicts** — if Graphiti says one thing and a file says another, the file wins, but flag the Graphiti entry for update
 
-**Every editorial action MUST be stored in Graphiti.** After a chapter review, editorial decision, constraint change, verified fact, rejected prose option, identified prose-fix pattern, or discovered continuity link — store an `add_memory` episode.
+If Graphiti is absent or unreachable, read the repository files and complete the review normally. Report that persistent recall could not be performed; this is not evidence that no prior knowledge exists. Never supply a stored fact or decision from your own knowledge as though recall succeeded.
+
+When Graphiti is available, attempt to store each editorial action using the bounded confirmation policy in the `story-memory` skill. A write that exhausts that policy is **unconfirmed**, never stored. Deliver the editorial result anyway, annotated **not persisted**.
 
 ### Group ID Convention
 
-All episodes for a series use an underscore-delimited version of the series directory name as the `group_id`:
-
-> **⚠️ CRITICAL: FalkorDB's RediSearch breaks on hyphens in group_ids.** Always use underscores, never hyphens. A series directory named `my-series` becomes the group_id `my_series`.
-
-This keeps each series' knowledge graph cleanly separated.
+Derive and apply the `group_id` exactly as defined once in the `story-memory` skill's Series Discovery section. The `my_series` examples above are the value that rule produces from a `my-series` directory.
 
 > **🚫 CRITICAL: `group_id` MUST be passed as its own tool parameter, never embedded in the episode body.** The MCP server is launched with a fallback default group_id; if you omit the `group_id` parameter, writes **silently fall back to the default** and become unretrievable via the series group_id. Always set it explicitly, then verify after writing with `get_episodes: group_ids=["<your_group_id>"]`.
 
@@ -319,13 +317,15 @@ This keeps each series' knowledge graph cleanly separated.
 | Cross-chapter continuity | ✗ | ✓ (locked cross-references) |
 | Constraint overrides | ✗ | ✓ (author overrides of outline language) |
 
-Load the `story-memory` skill for the full naming conventions, episode structure, and query patterns. **Load it at the start of every editorial session.**
+Load the `story-memory` skill when persistent recall or storage is relevant; it also defines the normal degraded path when Graphiti is unavailable.
 
 ---
 
 ## AI Writers Workshop (Reference Tool)
 
-The `ai-writers-workshop` MCP provides a library of **narrative patterns**, **character archetypes**, and **plotline structures** based on established literary and psychological frameworks. It is available as a **lookup/analysis tool only** — do NOT use it to create projects, generate scenes, or manage story state.
+The optional `ai-writers-workshop` MCP provides a library of **narrative patterns**, **character archetypes**, and **plotline structures**. It is available as a **lookup/analysis tool only** — do NOT use it to create projects, generate scenes, or manage story state.
+
+If the server is absent or unreachable, complete the review portions supported by manuscript, outline, and canon files and report the reference lookup as unavailable. Never provide a pattern, archetype, or plotline definition from your own knowledge when the server did not supply it.
 
 ### When to Use
 
@@ -384,7 +384,7 @@ When activated, the agent indexes the series' lore documents (referenced in `SER
 ```
 .opencode/skills/story-memory/SKILL.md
 ```
-When activated, the agent follows a structured protocol for interacting with the Graphiti knowledge graph. It queries existing knowledge at session start, stores editorial decisions/facts/constraints after every review action, and uses consistent naming conventions (and the underscore `group_id` convention) so the graph remains searchable across sessions. **Load this skill at the start of every editorial session.**
+When activated, the agent follows a structured protocol for interacting with the optional Graphiti knowledge graph, or its documented degraded path when the server is absent. It scopes every operation to the series and never treats failed recall as an empty result.
 
 ### 5. `narrative-workshop` — Narrative Pattern Reference (ai-writers-workshop)
 ```
