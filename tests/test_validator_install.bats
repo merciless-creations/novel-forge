@@ -26,7 +26,6 @@ cat <<'JSON'
 {"rule":"prose.adverb","path":"book-one/manuscript/chapter-02-catalogued.md","matched_text":"slowly","location":{"start":{"line":11}}},
 {"rule":"prose.passive","path":"book-one/manuscript/chapter-02-catalogued.md","matched_text":"was written","location":{"start":{"line":11}}},
 {"rule":"prose.conjunction-opener","path":"book-one/manuscript/chapter-02-catalogued.md","matched_text":"But","location":{"start":{"line":12}}},
-{"rule":"prose.worn-phrase","path":"book-one/manuscript/chapter-02-catalogued.md","matched_text":"the weight of","location":{"start":{"line":12}}},
 {"rule":"canon.spelling","path":"book-one/manuscript/chapter-02-catalogued.md","matched_text":"SKYFIRE","location":{"start":{"line":13}}}
 ]}
 JSON
