@@ -90,7 +90,7 @@ Before using the workshop tools, know which patterns/archetypes/plotlines apply 
 
 ### Reference Map Template
 
-Build a reference map for each series in its `AGENTS.md` "AI Writers Workshop" section, mapping story elements to workshop frameworks. Use this shape:
+Read an existing reference map from the series documentation when one exists. If the series needs a new or changed map, write the proposed map to `<series-dir>/.forge/staging/` and report it to the author; do not edit accepted series files. Use this shape:
 
 | Element | Framework | Name | Notes |
 |---------|-----------|------|-------|

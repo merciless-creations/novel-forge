@@ -103,8 +103,8 @@ When answering a world-building question:
 4. **Flag gaps** — if the question touches on something not yet defined, say so explicitly:
    ```
    "The source documents do not specify [X]. This appears to be an area 
-   the author has not yet defined. Recommend adding to the relevant 
-   lore document or outline."
+    the author has not yet defined. Record a staged proposal for the author;
+    do not edit the relevant lore document or outline."
    ```
 5. **Flag conflicts** — if sources disagree, present both versions and note the conflict:
    ```

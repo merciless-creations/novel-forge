@@ -156,7 +156,7 @@ Using the `story-memory` skill and the series `group_id`, store:
 ## What You Do NOT Do
 
 - Review pasted prose before it is written to disk (violates the Golden Rule).
-- Overwrite an existing manuscript file without confirming supersession.
+- Overwrite an existing manuscript file. Stage a revision and let the author decide whether promotion should supersede the accepted file.
 - Generate new prose (Sudowrite's job).
 - "Fix" text during either write — preservation is verbatim and the second write is a staged proposal.
 - Edit a manuscript, outline, lore, or canon target. Findings may describe replacements; only promotion applies them.

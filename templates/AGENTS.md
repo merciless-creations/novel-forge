@@ -48,6 +48,7 @@ novels/
 ├── .inbox/                            # Intake jobs (tmp/, ready/, quarantine/)
 ├── <series-directory>/
 │   ├── SERIES.yaml                    # Series manifest (name, genre, paths to canon)
+│   ├── .forge/staging/                # Agent-writable imports, findings, and promotion artefacts
 │   ├── canon/
 │   │   ├── characters.md              # Character bible for this series
 │   │   ├── locks.yaml                 # Machine-readable canon locks
@@ -94,8 +95,8 @@ This repository uses **Novel Forge** — an automated pipeline that watches for 
    - Converts DOCX files to Markdown using pandoc
    - Generates YAML front matter (chapter number, title, series, POV, word count)
    - Detects whether these chapters belong to an existing series
-   - If **known series**: places files, runs continuity checks, notifies you of results
-   - If **new series**: starts a conversation to set up SERIES.yaml, canon files, and directory structure
+   - If **known series**: stages imported files, runs continuity checks, and asks you to review them for promotion
+   - If **new series**: reports the proposed setup and waits for you to create or identify the series manifest before staging files
 4. Desktop notifications alert you when processing is complete or when your input is needed
 
 ### The .inbox/ Directory
@@ -183,7 +184,7 @@ Author (final decisions)
 - Invent lore, names, or facts not in the source documents
 - Make creative decisions — flag issues and present options to the author
 - Write directly to canon, lore, manuscript, or outline paths — stage changes under `.forge/staging/` and use the promotion operation
-- Run `git commit` directly — the promotion operation owns canon-region commits
+- Run Git commands — the promotion operation owns canon-region commits
 
 ### How to Check a Chapter
 
@@ -378,19 +379,19 @@ When activated, the agent uses the ai-writers-workshop MCP as a **read-only refe
 ```
 .opencode/skills/chapter-review/SKILL.md
 ```
-When activated, the agent becomes the review conductor that sequences the other skills across a chapter's drafting lifecycle. It runs three staged reviews — **Stage 1: synopsis continuity**, **Stage 2: scene continuity**, and **Stage 3: full prose review** (`prose-auditor` + `continuity-checker`). Its **Golden Rule**: the instant chapter prose is pasted into chat, the FIRST action is to write it byte for byte to `.forge/received/`, before the series is even identified, so a durable original always exists. The manuscript file with front matter and mechanical normalisation is produced afterwards as a separate, derived artefact. It orchestrates `continuity-checker`, `prose-auditor`, and `story-memory` rather than replacing them.
+When activated, the agent becomes the review conductor that sequences the other skills across a chapter's drafting lifecycle. It runs three staged reviews — **Stage 1: synopsis continuity**, **Stage 2: scene continuity**, and **Stage 3: full prose review** (`prose-auditor` + `continuity-checker`). Its **Golden Rule**: the instant chapter prose is pasted into chat, the FIRST action is to write it byte for byte to `.forge/received/`, before the series is even identified, so a durable original always exists. A separate staged manuscript proposal with front matter and mechanical normalisation is produced afterwards; it does not replace accepted content. It orchestrates `continuity-checker`, `prose-auditor`, and `story-memory` rather than replacing them.
 
 ### 7. `manuscript-processor` — Automated Manuscript Pipeline
 ```
 .opencode/skills/manuscript-processor/SKILL.md
 ```
-When activated, the agent processes a published intake job from `.inbox/ready/<job-id>/`: reads the manifest, converts DOCX to Markdown, generates front matter, detects series membership, places files in the correct directory, and triggers continuity checks. Handles both known series (automated) and new series (interactive setup).
+When activated, the agent processes a published intake job from `.inbox/ready/<job-id>/`: reads the manifest, detects series membership, converts DOCX to staged Markdown with `imported` front matter, records findings, and prepares an artefact for author-confirmed promotion. It never edits accepted content or the series manifest.
 
 ---
 
 ## Adding a New Series
 
-To add a new series to this repository:
+To add a new series to this repository, the author performs these setup steps directly; an agent may describe proposed values but must not create or edit the manifest or canon region:
 
 1. Create a directory at the root level (e.g., `my-new-series/`)
 2. Create `SERIES.yaml` following the format in `.novel-forge/templates/SERIES.yaml.tmpl`

@@ -16,7 +16,7 @@ When this skill is loaded, you become a **persistent memory agent**. You follow 
 1. **Query when configured** — check what Graphiti already knows before reviewing chapters only when the server is configured and reachable
 2. **Store when configured** — attempt to store each editorial decision, fact verification, constraint change, or chapter review as an episode
 3. **Use consistent naming** — follow the naming conventions below so the graph remains searchable across sessions
-4. **Never contradict files** — if Graphiti says one thing and a file says another, the file wins. Flag the Graphiti entry for update.
+4. **Never override accepted files** — lifecycle status determines file authority before document kind. Graphiti never overrides an `accepted` file. A `proposed`, `imported`, missing-status, or unknown-status file is not authoritative merely because it is a file. Flag the conflict for the author.
 
 ---
 
@@ -330,9 +330,9 @@ Use this to see what was stored recently — useful for session recovery.
 
 When Graphiti conflicts with a file:
 
-1. **The file wins.** Always. Files are higher in the source-of-truth hierarchy.
-2. **Flag the conflict** to the author: "Graphiti says X, but the manuscript says Y."
-3. **Update Graphiti** if the author confirms the file is correct — store a new episode that supersedes the old one.
+1. Read the file's lifecycle status. An `accepted` file wins; a `superseded` file is historical; and a `proposed`, `imported`, missing-status, or unknown-status file is not authoritative.
+2. **Flag the conflict** to the author with both values, the file's status, and its path.
+3. **Update Graphiti** only after the author decides — store a new episode that supersedes the old one.
 4. **Never silently override** — always flag, always document.
 
 When Graphiti has outdated information:
