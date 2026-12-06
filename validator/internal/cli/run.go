@@ -14,7 +14,7 @@ import (
 	"github.com/merciless-creations/novel-forge/validator/internal/version"
 )
 
-const usage = "usage: novel-forge-validator [--version|rules|[--format json|human] [--profile default|all] PATH]\nexit statuses: 0 clean, 3 advisory candidates only, 1 invariant violation, 2 execution failure"
+const usage = "usage: novel-forge-validator [--version|rules|rule-docs|[--format json|human] [--profile default|all] PATH]\nexit statuses: 0 clean, 3 advisory candidates only, 1 invariant violation, 2 execution failure"
 
 const (
 	ExitClean     = 0
@@ -42,6 +42,15 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		encoder.SetEscapeHTML(false)
 		if err := encoder.Encode(registry.All()); err != nil {
 			if _, writeErr := fmt.Fprintf(stderr, "encode rule table: %v\n", err); writeErr != nil {
+				return ExitFailure
+			}
+			return ExitFailure
+		}
+		return ExitClean
+	}
+	if len(args) == 1 && args[0] == "rule-docs" {
+		if _, err := io.WriteString(stdout, rules.Markdown(registry.All())); err != nil {
+			if _, writeErr := fmt.Fprintf(stderr, "render rule documentation: %v\n", err); writeErr != nil {
 				return ExitFailure
 			}
 			return ExitFailure
