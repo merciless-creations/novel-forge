@@ -51,7 +51,7 @@
 - [x] 6.2 Implement the transaction directory where promoted writes are staged outside the canon region
 - [x] 6.3 Implement the verify-then-move step that confirms the complete write set before any canon-region mutation
 - [x] 6.4 Implement rollback restoring pre-promotion content when any write in the set fails
-- [x] 6.5 Implement abandoned-transaction recovery that detects and clears interrupted promotions on startup
+- [x] 6.5 Implement abandoned-transaction recovery that detects and clears interrupted promotions before any command reads or writes the series — reworded from "on startup", which the requirement never asked for and the design cannot offer: the promotion subsystem is a library behind a command, so it has no daemon and no startup. Every entry point recovers first, including the read-only ones
 - [x] 6.6 Implement lifecycle transition recording for every document the promotion touches
 - [x] 6.7 Implement automatic supersession, setting the prior accepted document to `superseded` with a `superseded_by` link
 - [x] 6.8 Implement proposed-fix application so an author-accepted replacement is written by the promotion operation
