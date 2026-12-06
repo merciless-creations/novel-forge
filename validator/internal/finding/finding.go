@@ -31,6 +31,11 @@ type Finding struct {
 	ProposedReplacement string         `json:"proposed_replacement,omitempty"`
 	Source              string         `json:"source"`
 	Message             string         `json:"message,omitempty"`
+	BoundedClaim        string         `json:"bounded_claim,omitempty"`
+	Precision           float64        `json:"precision,omitempty"`
+	PrecisionSampleSize int            `json:"precision_sample_size,omitempty"`
+	ScopeCertainty      string         `json:"scope_certainty,omitempty"`
+	BelowThreshold      bool           `json:"below_threshold,omitempty"`
 }
 
 type Identity struct {
@@ -59,7 +64,7 @@ func New(rule rules.Rule, relativePath string, location Range, matchedText, cont
 	if rule.Kind == rules.KindCandidate {
 		severity = rules.SeverityAdvisory
 	}
-	return Finding{
+	result := Finding{
 		Identifier: DeriveIdentifier(Identity{
 			Rule: rule.Identifier, RelativePath: relativePath, MatchedText: matchedText,
 			Context: context, Ordinal: ordinal,
@@ -67,6 +72,13 @@ func New(rule rules.Rule, relativePath string, location Range, matchedText, cont
 		Rule: rule.Identifier, Kind: rule.Kind, Severity: severity,
 		Path: filepath.ToSlash(relativePath), Location: location, MatchedText: matchedText, Source: rule.Source,
 	}
+	if rule.Kind == rules.KindCandidate {
+		result.BoundedClaim = rule.BoundedClaim
+		result.Precision = rule.Measurement.Precision
+		result.PrecisionSampleSize = rule.Measurement.SampleSize
+		result.BelowThreshold = rule.Measurement.Precision < *rule.Threshold
+	}
+	return result
 }
 
 func normalizeText(text string) string {

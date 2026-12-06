@@ -15,12 +15,18 @@ import (
 
 type Config struct {
 	WordCountTolerance int
+	Profile            rules.Profile
 }
 
 func Run(input string, config Config, registry *rules.Registry) ([]finding.Finding, error) {
+	result, err := RunReport(input, config, registry)
+	return result.Findings, err
+}
+
+func RunReport(input string, config Config, registry *rules.Registry) (Result, error) {
 	root, err := series.LocateRoot(input)
 	if err != nil {
-		return nil, err
+		return Result{}, err
 	}
 	inspection := series.Inspect(root)
 	collector := newCollector(registry)
@@ -28,26 +34,41 @@ func Run(input string, config Config, registry *rules.Registry) ([]finding.Findi
 		collector.add(problem.Rule, problem.Path, problem.Line, 1, problem.Matched, problem.Message, problem.Message, "")
 	}
 	if !inspection.Ready {
-		return collector.sorted(), nil
+		return Result{Findings: collector.sorted()}, nil
 	}
 	constraints, err := loadConstraints(inspection.Manifest)
 	if err != nil {
-		return nil, err
+		return Result{}, err
 	}
 	terms, err := loadCanonTerms(inspection.Manifest)
 	if err != nil {
-		return nil, err
+		return Result{}, err
+	}
+	names, namesAvailable, err := canon.LoadCharacterNames(inspection.Manifest)
+	if err != nil {
+		return Result{}, err
+	}
+	profile := config.Profile
+	if profile == "" {
+		profile = rules.ProfileDefault
+	}
+	active, excluded, err := registry.Candidates(profile)
+	if err != nil {
+		return Result{}, err
 	}
 	paths, err := series.ManuscriptFiles(input, inspection.Manifest)
 	if err != nil {
-		return nil, err
+		return Result{}, err
 	}
+	result := Result{ExcludedRules: excluded}
 	chapters := make([]manuscript.Chapter, 0, len(paths))
 	for _, path := range paths {
-		chapter, malformed, err := validateChapter(path, root, constraints, terms, config, collector)
+		chapter, malformed, chapterResult, err := validateChapter(path, root, constraints, terms, active, names, namesAvailable, config, collector)
 		if err != nil {
-			return nil, err
+			return Result{}, err
 		}
+		result.Metrics = append(result.Metrics, chapterResult.Metrics...)
+		result.ReducedCoverage = append(result.ReducedCoverage, chapterResult.ReducedCoverage...)
 		if !malformed {
 			chapters = append(chapters, chapter)
 		}
@@ -59,17 +80,18 @@ func Run(input string, config Config, registry *rules.Registry) ([]finding.Findi
 	for _, problem := range manuscript.SequenceProblems(chapters, bookTitles) {
 		collector.add(problem.Rule, "SERIES.yaml", problem.Line, problem.Column, problem.Matched, problem.Message, problem.Message, "")
 	}
-	return collector.sorted(), nil
+	result.Findings = collector.sorted()
+	return result, nil
 }
 
-func validateChapter(path, root string, constraints map[string][]string, terms []canon.Term, config Config, collector *findingCollector) (manuscript.Chapter, bool, error) {
+func validateChapter(path, root string, constraints map[string][]string, terms []canon.Term, active []rules.Rule, names []string, namesAvailable bool, config Config, collector *findingCollector) (manuscript.Chapter, bool, Result, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return manuscript.Chapter{}, false, fmt.Errorf("read manuscript %s: %w", path, err)
+		return manuscript.Chapter{}, false, Result{}, fmt.Errorf("read manuscript %s: %w", path, err)
 	}
 	relative, err := filepath.Rel(root, path)
 	if err != nil {
-		return manuscript.Chapter{}, false, fmt.Errorf("resolve manuscript path: %w", err)
+		return manuscript.Chapter{}, false, Result{}, fmt.Errorf("resolve manuscript path: %w", err)
 	}
 	relative = filepath.ToSlash(relative)
 	chapter, problems := manuscript.Parse(relative, data, constraints)
@@ -81,18 +103,22 @@ func validateChapter(path, root string, constraints map[string][]string, terms [
 		}
 	}
 	if malformed {
-		return chapter, true, nil
+		return chapter, true, Result{}, nil
 	}
 	if problem := manuscript.WordCountProblem(chapter, config.WordCountTolerance); problem != nil {
 		collector.add(problem.Rule, relative, problem.Line, problem.Column, problem.Matched, problem.Message, chapter.Body, "")
 	}
 	for _, discrepancy := range canon.Match(chapter.Body, terms) {
 		collector.add(
-			"canon.spelling", relative, discrepancy.Line, discrepancy.Column,
+			"canon.spelling", relative, discrepancy.Line+chapter.BodyLine-1, discrepancy.Column,
 			discrepancy.Observed, discrepancy.Context, discrepancy.Message, discrepancy.Source,
 		)
 	}
-	return chapter, false, nil
+	chapterResult, err := addProseResults(relative, chapter, active, names, namesAvailable, collector)
+	if err != nil {
+		return manuscript.Chapter{}, false, Result{}, err
+	}
+	return chapter, false, chapterResult, nil
 }
 
 func loadConstraints(manifest series.Manifest) (map[string][]string, error) {

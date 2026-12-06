@@ -69,11 +69,12 @@ func Test_New_assigns_severity_from_rule_kind(t *testing.T) {
 			name: "candidate is advisory",
 			rule: rules.Rule{
 				Identifier: "candidate", Kind: rules.KindCandidate, Severity: rules.SeverityWarning, Source: "standard",
-				Threshold: &threshold, Measurement: &rules.Measurement{Precision: 0.9, SampleSize: 10, Current: true},
+				Threshold: &threshold,
 			},
 			want: rules.SeverityAdvisory,
 		},
 	}
+	tests[1].rule.Measurement = &rules.Measurement{Precision: 0.9, SampleSize: 10, RuleHash: tests[1].rule.DetectionHash(), Current: true}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			result := finding.New(test.rule, "chapter.md", finding.Range{}, "text", "context", 1)
