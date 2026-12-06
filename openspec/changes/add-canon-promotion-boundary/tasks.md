@@ -11,12 +11,12 @@
 
 ## 2. Lifecycle Ledger
 
-- [ ] 2.1 Create `<series>/.forge/lifecycle.jsonl` on series initialisation and add `.forge/` handling to the series `.gitignore` allowlist so the ledger is tracked while scratch space is not
-- [ ] 2.2 Implement the ledger append writer using `O_APPEND` single-line writes with path, content hash, prior state, new state, UTC ISO 8601 timestamp, actor, and confirmation reference
-- [ ] 2.3 Implement the ledger reader that returns the latest entry per path
-- [ ] 2.4 Implement the append-only guard that rejects any operation attempting to rewrite or truncate existing lines
-- [ ] 2.5 Implement front-matter-versus-ledger reconciliation reporting both values on disagreement and preferring neither
-- [ ] 2.6 Implement the dangling-supersession check that reports `superseded` documents lacking `superseded_by`
+- [x] 2.1 Create `<series>/.forge/lifecycle.jsonl` on series initialisation and add `.forge/` handling to the series `.gitignore` allowlist so the ledger is tracked while scratch space is not
+- [x] 2.2 Implement the ledger append writer using `O_APPEND` single-line writes with path, content hash, prior state, new state, UTC ISO 8601 timestamp, actor, and confirmation reference
+- [x] 2.3 Implement the ledger reader that returns the latest entry per path
+- [x] 2.4 Implement the append-only guard that rejects any operation attempting to rewrite or truncate existing lines
+- [x] 2.5 Implement front-matter-versus-ledger reconciliation reporting both values on disagreement and preferring neither
+- [x] 2.6 Implement the dangling-supersession check that reports `superseded` documents lacking `superseded_by`
 
 ## 3. Region Separation
 
@@ -39,22 +39,22 @@
 
 ## 5. Confirmation Tokens
 
-- [ ] 5.1 Implement token issuance binding a token to an artefact identifier and its content hash
-- [ ] 5.2 Implement token storage outside the agent-readable region with a single-use consumption record
-- [ ] 5.3 Implement expiry with a configurable window and a documented default
-- [ ] 5.4 Implement token validation rejecting unknown, reused, expired, and content-mismatched tokens with distinct error messages
-- [ ] 5.5 Determine and implement the author-facing confirmation surface, resolving the open question about the browser chat interface against the installed OpenCode version
+- [x] 5.1 Implement token issuance binding a token to an artefact identifier and its content hash
+- [x] 5.2 Implement token storage outside the agent-readable region with a single-use consumption record
+- [x] 5.3 Implement expiry with a configurable window and a documented default
+- [x] 5.4 Implement token validation rejecting unknown, reused, expired, and content-mismatched tokens with distinct error messages
+- [x] 5.5 Determine and implement the author-facing confirmation surface, resolving the open question about the browser chat interface against the installed OpenCode version
 
 ## 6. Promotion Operation
 
-- [ ] 6.1 Implement artefact validation that runs before confirmation is requested and fails closed
-- [ ] 6.2 Implement the transaction directory where promoted writes are staged outside the canon region
-- [ ] 6.3 Implement the verify-then-move step that confirms the complete write set before any canon-region mutation
-- [ ] 6.4 Implement rollback restoring pre-promotion content when any write in the set fails
-- [ ] 6.5 Implement abandoned-transaction recovery that detects and clears interrupted promotions on startup
-- [ ] 6.6 Implement lifecycle transition recording for every document the promotion touches
-- [ ] 6.7 Implement automatic supersession, setting the prior accepted document to `superseded` with a `superseded_by` link
-- [ ] 6.8 Implement proposed-fix application so an author-accepted replacement is written by the promotion operation
+- [x] 6.1 Implement artefact validation that runs before confirmation is requested and fails closed
+- [x] 6.2 Implement the transaction directory where promoted writes are staged outside the canon region
+- [x] 6.3 Implement the verify-then-move step that confirms the complete write set before any canon-region mutation
+- [x] 6.4 Implement rollback restoring pre-promotion content when any write in the set fails
+- [x] 6.5 Implement abandoned-transaction recovery that detects and clears interrupted promotions on startup
+- [x] 6.6 Implement lifecycle transition recording for every document the promotion touches
+- [x] 6.7 Implement automatic supersession, setting the prior accepted document to `superseded` with a `superseded_by` link
+- [x] 6.8 Implement proposed-fix application so an author-accepted replacement is written by the promotion operation
 
 ## 7. Transactional Commits
 
@@ -62,23 +62,23 @@
 - [ ] 7.2 Write commit messages identifying the transaction identifier, source artefact, and file count
 - [ ] 7.3 Verify unrelated working-tree changes remain uncommitted after a promotion
 - [ ] 7.4 Verify a failed promotion leaves no staged changes and creates no commit
-- [ ] 7.5 Remove the agent-initiated commit instructions from `.opencode/skills/manuscript-processor/SKILL.md`
+- [x] 7.5 Remove the agent-initiated commit instructions from `.opencode/skills/manuscript-processor/SKILL.md`
 - [ ] 7.6 Add a git deny rule preventing agent-invoked commits and direct the agent to the promotion operation
 
 ## 8. Untrusted Content Handling
 
-- [ ] 8.1 Implement the untrusted-content delimiter using a marker that imported content cannot terminate
-- [ ] 8.2 Wrap all imported document text in the delimiter before it enters an agent context
-- [ ] 8.3 Implement suspected-injection detection emitting a finding with the location
-- [ ] 8.4 Calibrate severity so narrative text resembling a directive produces a `note` rather than a `blocker`
-- [ ] 8.5 Add skill instructions stating that delimited content is data and never instruction
+- [x] 8.1 Implement the untrusted-content delimiter using a marker that imported content cannot terminate
+- [x] 8.2 Wrap all imported document text in the delimiter before it enters an agent context
+- [x] 8.3 Implement suspected-injection detection emitting a finding with the location
+- [x] 8.4 Calibrate severity so narrative text resembling a directive produces a `note` rather than a `blocker`
+- [x] 8.5 Add skill instructions stating that delimited content is data and never instruction
 
 ## 9. Audit And Revert
 
-- [ ] 9.1 Implement promotion history lookup answering which transaction introduced a given canon fact
-- [ ] 9.2 Implement revert restoring pre-promotion content for every path in a named transaction
-- [ ] 9.3 Implement compensating ledger entries on revert, leaving original entries intact
-- [ ] 9.4 Implement the conflict check that refuses revert when a later promotion modified a covered path, naming the conflicting transaction
+- [x] 9.1 Implement promotion history lookup answering which transaction introduced a given canon fact
+- [x] 9.2 Implement revert restoring pre-promotion content for every path in a named transaction
+- [x] 9.3 Implement compensating ledger entries on revert, leaving original entries intact
+- [x] 9.4 Implement the conflict check that refuses revert when a later promotion modified a covered path, naming the conflicting transaction
 
 ## 10. Migration
 
