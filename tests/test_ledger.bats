@@ -43,6 +43,10 @@ append_transition() {
 
   run git -C "$NF_SERIES_DIR" check-ignore ".forge/lifecycle.jsonl"
   [ "$status" -ne 0 ]
+
+  append_transition "book/manuscript/chapter-01.md" "first" "imported" "accepted"
+  run git -C "$NF_SERIES_DIR" check-ignore ".forge/lifecycle.seal"
+  [ "$status" -ne 0 ]
 }
 
 @test "a transition appends one complete lifecycle JSON line" {
@@ -71,20 +75,6 @@ append_transition() {
   [ "$NF_LEDGER_LATEST_STATE" = "accepted" ]
 }
 
-@test "append-only guard rejects a rewritten candidate without changing the ledger" {
-  append_transition "book/manuscript/chapter-01.md" "first" "imported" "accepted"
-  local ledger="${NF_SERIES_DIR}/.forge/lifecycle.jsonl"
-  local before candidate
-  before="$(nf_sha256 "$ledger")"
-  candidate="${NF_TEST_TMP}/rewritten.jsonl"
-  printf '%s\n' '{"path":"forged","new_state":"accepted"}' > "$candidate"
-
-  run nf_ledger_assert_append_only "$NF_SERIES_DIR" "$candidate"
-
-  [ "$status" -ne 0 ]
-  [ "$(nf_sha256 "$ledger")" = "$before" ]
-}
-
 @test "reconciliation reports both disagreeing states and prefers neither" {
   append_transition "book/manuscript/chapter-01.md" "hash" "imported" "accepted"
 
@@ -105,4 +95,80 @@ append_transition() {
   fi
 
   [[ "$NF_LEDGER_FAIL_DETAIL" == *"book/manuscript/chapter-01.md"* ]]
+}
+
+@test "appending seals the ledger beside it" {
+  append_transition "book/manuscript/chapter-01.md" "first" "imported" "accepted"
+  local seal="${NF_SERIES_DIR}/.forge/lifecycle.seal"
+  local ledger="${NF_SERIES_DIR}/.forge/lifecycle.jsonl"
+
+  [ -f "$seal" ]
+  [ "$(nf_ledger_seal_field "$seal" size)" = "$(nf_file_size "$ledger")" ]
+  [ "$(nf_ledger_seal_field "$seal" sha256)" = "$(nf_sha256 "$ledger")" ]
+}
+
+@test "a truncated ledger is refused rather than believed" {
+  append_transition "book/manuscript/chapter-01.md" "first" "imported" "accepted"
+  append_transition "book/manuscript/chapter-01.md" "second" "accepted" "superseded"
+  local ledger="${NF_SERIES_DIR}/.forge/lifecycle.jsonl"
+  head -n 1 "$ledger" > "${ledger}.cut" && mv "${ledger}.cut" "$ledger"
+
+  run nf_ledger_latest_for_path "$NF_SERIES_DIR" "book/manuscript/chapter-01.md"
+  [ "$status" -ne 0 ]
+
+  nf_ledger_latest_for_path "$NF_SERIES_DIR" "book/manuscript/chapter-01.md" || true
+  [ "$NF_LEDGER_FAIL_REASON" = "ledger_truncated" ]
+}
+
+@test "a rewrite that preserves the length is still detected" {
+  append_transition "book/manuscript/chapter-01.md" "first" "imported" "accepted"
+  local ledger="${NF_SERIES_DIR}/.forge/lifecycle.jsonl"
+  local size_before content
+  size_before="$(nf_file_size "$ledger")"
+  content="$(cat "$ledger")"
+  printf '%s\n' "${content/\"actor\":\"author\"/\"actor\":\"forger\"}" > "$ledger"
+  [ "$(nf_file_size "$ledger")" -eq "$size_before" ]
+
+  nf_ledger_latest_for_path "$NF_SERIES_DIR" "book/manuscript/chapter-01.md" || true
+  [ "$NF_LEDGER_FAIL_REASON" = "ledger_rewritten" ]
+}
+
+@test "a rewritten ledger refuses further appends and is left byte-identical" {
+  append_transition "book/manuscript/chapter-01.md" "first" "imported" "accepted"
+  local ledger="${NF_SERIES_DIR}/.forge/lifecycle.jsonl"
+  printf '%s\n' '{"path":"forged","new_state":"accepted"}' > "$ledger"
+  local tampered_hash
+  tampered_hash="$(nf_sha256 "$ledger")"
+
+  run append_transition "book/manuscript/chapter-02.md" "next" "imported" "accepted"
+  [ "$status" -ne 0 ]
+  [ "$(nf_sha256 "$ledger")" = "$tampered_hash" ]
+}
+
+@test "a restored ledger is readable once the restorer reseals it" {
+  append_transition "book/manuscript/chapter-01.md" "first" "imported" "accepted"
+  local ledger="${NF_SERIES_DIR}/.forge/lifecycle.jsonl"
+  cp "$ledger" "${NF_TEST_TMP}/lifecycle.before"
+  append_transition "book/manuscript/chapter-02.md" "second" "imported" "accepted"
+  mv "${NF_TEST_TMP}/lifecycle.before" "$ledger"
+
+  run nf_ledger_latest_for_path "$NF_SERIES_DIR" "book/manuscript/chapter-01.md"
+  [ "$status" -ne 0 ]
+
+  nf_ledger_write_seal "$NF_SERIES_DIR"
+  nf_ledger_latest_for_path "$NF_SERIES_DIR" "book/manuscript/chapter-01.md"
+  [ "$NF_LEDGER_LATEST_HASH" = "first" ]
+}
+
+@test "a ledger written before sealing existed is adopted and reported" {
+  local ledger="${NF_SERIES_DIR}/.forge/lifecycle.jsonl"
+  printf '%s\n' '{"path":"legacy.md","content_hash":"old","prior_state":"imported","new_state":"accepted","actor":"migration"}' > "$ledger"
+  rm -f "${NF_SERIES_DIR}/.forge/lifecycle.seal"
+
+  nf_ledger_verify_integrity "$NF_SERIES_DIR"
+  [ "$NF_LEDGER_SEAL_ADOPTED" = "true" ]
+  [ -f "${NF_SERIES_DIR}/.forge/lifecycle.seal" ]
+
+  nf_ledger_verify_integrity "$NF_SERIES_DIR"
+  [ -z "$NF_LEDGER_SEAL_ADOPTED" ]
 }

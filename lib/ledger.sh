@@ -24,6 +24,7 @@ NF_LEDGER_LATEST_STATE=""
 NF_LEDGER_FRONT_MATTER_STATE=""
 NF_LEDGER_RECORDED_STATE=""
 NF_LEDGER_RECONCILED_STATE=""
+NF_LEDGER_SEAL_ADOPTED=""
 NF_LEDGER_FAIL_REASON=""
 NF_LEDGER_FAIL_DETAIL=""
 
@@ -74,6 +75,122 @@ nf_ledger_json_value() {
   '
 }
 
+# The seal records how long the ledger was and what it hashed to the last time
+# this code appended to it. It makes a rewrite of recorded history evident: a
+# later read compares the ledger's leading bytes against the seal and refuses
+# to trust a file that no longer starts the way it was left.
+#
+# The seal sits beside the ledger and carries no secret, so a process running
+# as the author can rewrite both. This is tamper evidence, not tamper proofing,
+# and it is the honest limit of what a file beside a file can promise.
+nf_ledger_seal_path() {
+  printf '%s' "${1}/.forge/lifecycle.seal"
+}
+
+nf_ledger_seal_field() {
+  local seal="$1"
+  local key="$2"
+  local line
+
+  [[ -r "$seal" ]] || return 1
+  while IFS= read -r line; do
+    case "$line" in
+      "${key}="*)
+        printf '%s' "${line#*=}"
+        return 0
+        ;;
+    esac
+  done < "$seal"
+  return 1
+}
+
+nf_ledger_write_seal() {
+  local series_dir="$1"
+  local ledger="${series_dir}/.forge/lifecycle.jsonl"
+  local seal size hash tmp
+
+  seal="$(nf_ledger_seal_path "$series_dir")"
+  [[ -f "$ledger" ]] || return 1
+  size="$(nf_file_size "$ledger")" || return 1
+  hash="$(nf_sha256 "$ledger")" || return 1
+
+  tmp="${seal}.tmp.$$"
+  {
+    printf 'size=%s\n' "$size"
+    printf 'sha256=%s\n' "$hash"
+  } > "$tmp" || return 1
+  mv -f "$tmp" "$seal"
+}
+
+nf_ledger_prefix_hash() {
+  local path="$1"
+  local length="$2"
+  local tmp hash
+
+  if [[ "$length" -eq "$(nf_file_size "$path")" ]]; then
+    nf_sha256 "$path"
+    return $?
+  fi
+
+  tmp="${TMPDIR:-/tmp}/nf-ledger-prefix.$$"
+  if ! head -c "$length" "$path" > "$tmp" 2>/dev/null; then
+    rm -f "$tmp"
+    return 1
+  fi
+  hash="$(nf_sha256 "$tmp")" || {
+    rm -f "$tmp"
+    return 1
+  }
+  rm -f "$tmp"
+  printf '%s' "$hash"
+}
+
+nf_ledger_verify_integrity() {
+  local series_dir="$1"
+  local ledger="${series_dir}/.forge/lifecycle.jsonl"
+  local seal sealed_size sealed_hash current_size prefix_hash
+
+  NF_LEDGER_FAIL_REASON=""
+  NF_LEDGER_FAIL_DETAIL=""
+  NF_LEDGER_SEAL_ADOPTED=""
+  [[ -f "$ledger" ]] || return 0
+
+  seal="$(nf_ledger_seal_path "$series_dir")"
+  current_size="$(nf_file_size "$ledger")" || return 1
+
+  if [[ ! -f "$seal" ]]; then
+    nf_ledger_write_seal "$series_dir" || return 1
+    [[ "$current_size" -eq 0 ]] || NF_LEDGER_SEAL_ADOPTED=true
+    return 0
+  fi
+
+  sealed_size="$(nf_ledger_seal_field "$seal" size)" || sealed_size=""
+  sealed_hash="$(nf_ledger_seal_field "$seal" sha256)" || sealed_hash=""
+  if [[ -z "$sealed_size" || -z "$sealed_hash" ]]; then
+    NF_LEDGER_FAIL_REASON="seal_unreadable"
+    NF_LEDGER_FAIL_DETAIL="${seal} does not record a size and a hash"
+    return 1
+  fi
+
+  if [[ "$current_size" -lt "$sealed_size" ]]; then
+    NF_LEDGER_FAIL_REASON="ledger_truncated"
+    NF_LEDGER_FAIL_DETAIL="lifecycle ledger is ${current_size} bytes; ${sealed_size} were recorded"
+    return 1
+  fi
+
+  prefix_hash="$(nf_ledger_prefix_hash "$ledger" "$sealed_size")" || {
+    NF_LEDGER_FAIL_REASON="ledger_unreadable"
+    NF_LEDGER_FAIL_DETAIL="could not read the first ${sealed_size} bytes of the lifecycle ledger"
+    return 1
+  }
+
+  if [[ "$prefix_hash" != "$sealed_hash" ]]; then
+    NF_LEDGER_FAIL_REASON="ledger_rewritten"
+    NF_LEDGER_FAIL_DETAIL="recorded lifecycle history no longer matches what was written"
+    return 1
+  fi
+}
+
 nf_ledger_init_series() {
   local series_dir="$1"
   local forge_dir="${series_dir}/.forge"
@@ -92,6 +209,11 @@ nf_ledger_init_series() {
       printf '!.forge/promotions/**\n'
     } >> "$ignore_file"
   fi
+
+  grep -q '^!\.forge/lifecycle\.seal$' "$ignore_file" ||
+    printf '!.forge/lifecycle.seal\n' >> "$ignore_file"
+
+  nf_ledger_verify_integrity "$series_dir"
 }
 
 nf_ledger_append() {
@@ -114,7 +236,8 @@ nf_ledger_append() {
   timestamp="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
   line="{\"path\":\"$(nf_ledger_json_escape "$NF_LEDGER_DOCUMENT_PATH")\",\"content_hash\":\"$(nf_ledger_json_escape "$NF_LEDGER_CONTENT_HASH")\",\"prior_state\":\"$(nf_ledger_json_escape "$NF_LEDGER_PRIOR_STATE")\",\"new_state\":\"$(nf_ledger_json_escape "$NF_LEDGER_NEW_STATE")\",\"timestamp\":\"${timestamp}\",\"actor\":\"$(nf_ledger_json_escape "$NF_LEDGER_ACTOR")\",\"confirmation_ref\":\"$(nf_ledger_json_escape "$NF_LEDGER_CONFIRMATION_REF")\",\"transaction_id\":\"$(nf_ledger_json_escape "$NF_LEDGER_TRANSACTION_ID")\",\"source_artefact\":\"$(nf_ledger_json_escape "$NF_LEDGER_SOURCE_ARTEFACT")\",\"superseded_by\":\"$(nf_ledger_json_escape "$NF_LEDGER_SUPERSEDED_BY")\"}"
 
-  printf '%s\n' "$line" >> "$ledger"
+  printf '%s\n' "$line" >> "$ledger" || return 1
+  nf_ledger_write_seal "$series_dir"
 }
 
 nf_ledger_append_rejected() {
@@ -131,7 +254,8 @@ nf_ledger_append_rejected() {
     "$(nf_ledger_json_escape "$document_path")" \
     "$timestamp" \
     "$(nf_ledger_json_escape "$actor")" \
-    "$(nf_ledger_json_escape "$reason")" >> "$ledger"
+    "$(nf_ledger_json_escape "$reason")" >> "$ledger" || return 1
+  nf_ledger_write_seal "$series_dir"
 }
 
 nf_ledger_latest_for_path() {
@@ -145,6 +269,7 @@ nf_ledger_latest_for_path() {
   NF_LEDGER_LATEST_PRIOR_STATE=""
   NF_LEDGER_LATEST_STATE=""
   [[ -r "$ledger" ]] || return 1
+  nf_ledger_verify_integrity "$series_dir" || return 1
 
   while IFS= read -r line; do
     [[ "$(nf_ledger_json_value "$line" outcome 2>/dev/null || true)" != "rejected" ]] || continue
@@ -159,26 +284,6 @@ nf_ledger_latest_for_path() {
   NF_LEDGER_LATEST_STATE="$(nf_ledger_json_value "$latest" new_state)"
 }
 
-nf_ledger_assert_append_only() {
-  local series_dir="$1"
-  local candidate="$2"
-  local ledger="${series_dir}/.forge/lifecycle.jsonl"
-  local ledger_size candidate_size
-
-  NF_LEDGER_FAIL_REASON=""
-  NF_LEDGER_FAIL_DETAIL=""
-  [[ -f "$ledger" && -f "$candidate" ]] || return 1
-  ledger_size="$(nf_file_size "$ledger")" || return 1
-  candidate_size="$(nf_file_size "$candidate")" || return 1
-
-  if [[ "$candidate_size" -lt "$ledger_size" ]] ||
-     ! dd if="$candidate" bs=1 count="$ledger_size" 2>/dev/null | cmp -s - "$ledger"; then
-    NF_LEDGER_FAIL_REASON="rewrite_rejected"
-    NF_LEDGER_FAIL_DETAIL="lifecycle ledger candidates may only append complete lines"
-    return 1
-  fi
-}
-
 nf_ledger_reconcile() {
   local series_dir="$1"
   local document_path="$2"
@@ -191,8 +296,10 @@ nf_ledger_reconcile() {
   NF_LEDGER_FAIL_DETAIL=""
 
   if ! nf_ledger_latest_for_path "$series_dir" "$document_path"; then
-    NF_LEDGER_FAIL_REASON="ledger_entry_missing"
-    NF_LEDGER_FAIL_DETAIL="no lifecycle ledger entry exists for ${document_path}"
+    if [[ -z "$NF_LEDGER_FAIL_REASON" ]]; then
+      NF_LEDGER_FAIL_REASON="ledger_entry_missing"
+      NF_LEDGER_FAIL_DETAIL="no lifecycle ledger entry exists for ${document_path}"
+    fi
     return 1
   fi
   NF_LEDGER_RECORDED_STATE="$NF_LEDGER_LATEST_STATE"
