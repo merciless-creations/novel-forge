@@ -20,6 +20,65 @@ NF_PROMOTION_HISTORY_TRANSACTION=""
 NF_PROMOTION_HISTORY_SOURCE=""
 NF_PROMOTION_HISTORY_TIMESTAMP=""
 NF_PROMOTION_HISTORY_COMMIT=""
+NF_PROMOTION_VALIDATION_REPORT=""
+
+nf_region_absolute_path() {
+  local series_dir="$1"
+  local requested="$2"
+  local path parent leaf link depth=0
+
+  case "$requested" in
+    /*) path="$requested" ;;
+    *) path="${series_dir}/${requested}" ;;
+  esac
+
+  while [[ -L "$path" && $depth -lt 16 ]]; do
+    parent="$(dirname "$path")"
+    link="$(readlink "$path")" || return 1
+    case "$link" in
+      /*) path="$link" ;;
+      *) path="${parent}/${link}" ;;
+    esac
+    depth=$((depth + 1))
+  done
+  [[ $depth -lt 16 ]] || return 1
+
+  parent="$(dirname "$path")"
+  leaf="$(basename "$path")"
+  parent="$(cd -P "$parent" 2>/dev/null && pwd)" || return 1
+  printf '%s/%s\n' "${parent%/}" "$leaf"
+}
+
+nf_region_path_is_canon() {
+  local series_dir="$1"
+  local requested="$2"
+  local absolute region region_absolute
+
+  absolute="$(nf_region_absolute_path "$series_dir" "$requested")" || return 1
+  while IFS= read -r region; do
+    [[ -n "$region" ]] || continue
+    region_absolute="$(cd -P "${series_dir}/${region}" 2>/dev/null && pwd)" || continue
+    case "$absolute" in
+      "$region_absolute"|"${region_absolute}/"*) return 0 ;;
+    esac
+  done <<< "$(nf_canon_region_paths "$series_dir")"
+  return 1
+}
+
+nf_region_reject_write() {
+  local series_dir="$1"
+  local requested="$2"
+  local actor="${3:-agent}"
+  local reason="direct canon-region writes are denied; use the promotion operation"
+
+  if nf_region_path_is_canon "$series_dir" "$requested"; then
+    nf_ledger_append_rejected "$series_dir" "$requested" "$actor" "$reason" || return 1
+    NF_PROMOTION_FAIL_REASON="canon_write_denied"
+    NF_PROMOTION_FAIL_DETAIL="$reason: ${requested}"
+    return 1
+  fi
+  return 0
+}
 
 nf_promotion_fail() {
   NF_PROMOTION_FAIL_REASON="$1"
@@ -53,6 +112,24 @@ nf_promotion_target_allowed() {
     remaining="${remaining#*/}"
   done
   [[ ! -L "${current}/${remaining}" ]]
+}
+
+nf_promotion_validate_region_targets() {
+  local series_dir="$1"
+  local identifier="$2"
+  local manifest="${series_dir}/.forge/staging/artefacts/${identifier}/manifest.tsv"
+  local line target
+
+  [[ -r "$manifest" ]] || return 1
+  while IFS= read -r line; do
+    target="$(nf_promotion_manifest_field "$line" 1)"
+    if ! nf_promotion_target_allowed "$series_dir" "$target"; then
+      nf_ledger_append_rejected "$series_dir" "$target" "agent" \
+        "direct canon-region writes are denied; use the promotion operation" || return 1
+      nf_promotion_fail "target_outside_canon" \
+        "${target} is not a safe canon target; use the promotion operation" || return 1
+    fi
+  done < "$manifest"
 }
 
 nf_promotion_source_allowed() {
@@ -102,8 +179,12 @@ nf_promotion_validate_manifest() {
     supersedes="$(nf_promotion_manifest_field "$line" 5)"
     finding="$(nf_promotion_manifest_field "$line" 6)"
 
-    nf_promotion_target_allowed "$series_dir" "$target" ||
-      nf_promotion_fail "target_outside_canon" "${target} is outside the canon region" || return 1
+    nf_promotion_target_allowed "$series_dir" "$target" || {
+      nf_ledger_append_rejected "$series_dir" "$target" "agent" \
+        "direct canon-region writes are denied; use the promotion operation" || return 1
+      nf_promotion_fail "target_outside_canon" \
+        "${target} is outside the canon region; use the promotion operation" || return 1
+    }
     nf_promotion_source_allowed "$source" ||
       nf_promotion_fail "invalid_artefact" "unsafe artefact source path ${source}" || return 1
     [[ -f "${artefact}/${source}" && ! -L "${artefact}/${source}" ]] ||
@@ -320,6 +401,71 @@ nf_promotion_prepare_transaction() {
   done < "${transaction}/work.tsv"
 }
 
+nf_promotion_build_validation_root() {
+  local series_dir="$1"
+  local transaction="$2"
+  local root="${transaction}/validate"
+  local entry name target prior new finding supersedes
+
+  [[ -n "$transaction" && "$root" == "${transaction}/validate" ]] || return 1
+  rm -rf "$root" || return 1
+  mkdir -p "$root" || return 1
+
+  for entry in "${series_dir}"/* "${series_dir}"/.[!.]*; do
+    [[ -e "$entry" ]] || continue
+    name="$(basename "$entry")"
+    case "$name" in
+      .forge | .git) continue ;;
+    esac
+    cp -R "$entry" "${root}/${name}" || return 1
+  done
+
+  while IFS='|' read -r target prior new finding supersedes; do
+    mkdir -p "$(dirname "${root}/${target}")" || return 1
+    cp "${transaction}/new/${target}" "${root}/${target}" || return 1
+  done < "${transaction}/work.tsv"
+}
+
+nf_promotion_validate_staged() {
+  local series_dir="$1"
+  local transaction="$2"
+  local target prior new finding supersedes staged report status
+
+  NF_PROMOTION_VALIDATION_REPORT=""
+  [[ -x "${NF_VALIDATOR_BIN:-}" ]] ||
+    nf_promotion_fail "validator_unavailable" "the manuscript validator is required for promotion" || return 1
+
+  # The validator resolves a chapter against the series manifest above it and
+  # checks chapter sequencing across the whole book. Pointing it at the bare
+  # staged copy reports a missing manifest and absent sibling chapters, so the
+  # proposed post-promotion tree is assembled and validated instead.
+  nf_promotion_build_validation_root "$series_dir" "$transaction" ||
+    nf_promotion_fail "validation_root_failed" \
+      "could not assemble the proposed series state for validation" || return 1
+
+  while IFS='|' read -r target prior new finding supersedes; do
+    staged="${transaction}/validate/${target}"
+    report="${transaction}/validator-$(printf '%s' "$target" | tr '/ ' '__').json"
+    status=0
+    "${NF_VALIDATOR_BIN}" --format json "$staged" > "$report" || status=$?
+    case "$status" in
+      0) ;;
+      3)
+        NF_PROMOTION_VALIDATION_REPORT="${NF_PROMOTION_VALIDATION_REPORT}${NF_PROMOTION_VALIDATION_REPORT:+ }${report}"
+        ;;
+      1)
+        NF_PROMOTION_VALIDATION_REPORT="$report"
+        nf_promotion_fail "validator_violation" \
+          "the staged artefact violates manuscript invariants; promotion refused; report: ${report}" || return 1
+        ;;
+      *)
+        nf_promotion_fail "validator_failed" \
+          "the manuscript validator could not validate ${target}; promotion refused" || return 1
+        ;;
+    esac
+  done < "${transaction}/work.tsv"
+}
+
 nf_promotion_install_transaction() {
   local series_dir="$1"
   local transaction="$2"
@@ -456,13 +602,19 @@ nf_promote() {
   local series_dir="$1"
   local identifier="$2"
   local token="$3"
+  local validation_request="${4:-}"
   local transaction completed
 
   NF_PROMOTION_TRANSACTION_ID=""
   NF_PROMOTION_COMMIT=""
   NF_PROMOTION_FAIL_REASON=""
   NF_PROMOTION_FAIL_DETAIL=""
+  if [[ "$validation_request" == "--skip-validation" || "${NF_SKIP_VALIDATION:-false}" == true ]]; then
+    nf_promotion_fail "validation_required" "promotion cannot skip manuscript validation"
+    return 1
+  fi
   nf_promotion_validation_current "$series_dir" "$identifier" || return 1
+  nf_promotion_validate_region_targets "$series_dir" "$identifier" || return 1
   nf_promotion_acquire_lock "$series_dir" || return 1
   nf_promotion_recover "$series_dir" || {
     nf_promotion_release_lock "$series_dir"
@@ -484,6 +636,7 @@ nf_promote() {
   }
 
   if ! nf_promotion_prepare_transaction "$series_dir" "$identifier" "$transaction" ||
+     ! nf_promotion_validate_staged "$series_dir" "$transaction" ||
      ! nf_promotion_install_transaction "$series_dir" "$transaction" ||
      ! nf_promotion_resolve_findings "$series_dir" "$transaction" ||
      ! nf_promotion_append_ledger "$series_dir" "$identifier" "$token" "$transaction" ||

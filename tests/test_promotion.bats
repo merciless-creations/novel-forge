@@ -20,7 +20,10 @@ setup() {
   NF_SERIES_DIR="${NF_NOVELS_DIR}/test-series"
   NF_CONFIRM_STATE_DIR="${HOME}/.local/state/novel-forge/confirmations"
   NF_PROMOTION_STATE_DIR="${HOME}/.local/state/novel-forge/promotions"
+  NF_VALIDATOR_BIN="${NF_TEST_TMP}/clean-validator"
   NF_CONFIRM_NOW_EPOCH=1000
+  printf '%s\n' '#!/usr/bin/env bash' 'printf '\''{"summary":{"candidates":0,"violations":0}}\\n'\''' > "$NF_VALIDATOR_BIN"
+  chmod +x "$NF_VALIDATOR_BIN"
   mkdir -p "${NF_SERIES_DIR}/canon" "${NF_SERIES_DIR}/lore" \
     "${NF_SERIES_DIR}/book/manuscript" "${NF_SERIES_DIR}/.forge/staging/artefacts"
   nf_ledger_init_series "$NF_SERIES_DIR"
