@@ -79,6 +79,32 @@ teardown() {
   [ "$output" = "true true" ]
 }
 
+@test "recorded optional selections survive configuration regeneration during upgrade" {
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="$NF_SETUP" bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      NF_WITH_GRAPHITI=true
+      NF_WITH_WRITERS_WORKSHOP=false
+      nf_deploy_summary() { :; }
+      record_install_metadata
+
+      NF_WITH_GRAPHITI=false
+      restore_optional_component_selection
+      NF_GRAPHITI_INSTALL_STATE=installed
+      NF_GRAPHITI_CREDENTIAL_STATE=present
+      NF_GRAPHITI_VERIFICATION_STATE=verified
+      marker_set document_lifecycle_migration 0.6.0
+      install_opencode_json
+      printf "%s %s\n" \
+        "$(marker_get with_graphiti)" \
+        "$(jq -r '\''.mcp | has("graphiti-memory")'\'' "$NF_NOVELS_DIR/opencode.json")"
+    '
+
+  [ "$status" -eq 0 ]
+  [ "$output" = "true true" ]
+}
+
 @test "the fresh-install core path runs when every optional component is declined" {
   local log="${NF_TEST_TMP}/steps"
 
@@ -150,7 +176,7 @@ STUB
   [ "$(jq -r '.mcp | has("author-server")' "${NF_NOVELS_DIR}/opencode.json")" = true ]
 }
 
-@test "the 0.5.0 migration uninstalls the Mem0 tool uv records as installed" {
+@test "the 0.5.0 migration preserves Mem0 even when uv lists it without forge ownership proof" {
   nf_load_upgrade_libs
   stage_mem0_install
   stub_uv_tool 'mem0-mcp v0.2.1'
@@ -158,7 +184,7 @@ STUB
   run migrate_0_5_0_remove_mem0
 
   [ "$status" -eq 0 ]
-  [ ! -e "${HOME}/.local/bin/mem0-mcp-server" ]
+  [ -e "${HOME}/.local/bin/mem0-mcp-server" ]
 }
 
 @test "the 0.5.0 migration keeps a Mem0 binary no tool record claims" {

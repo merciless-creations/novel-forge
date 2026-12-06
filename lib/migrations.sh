@@ -17,6 +17,7 @@ NF_MIGRATIONS=(
   "0.6.0:migrate_0_6_0_document_lifecycle"
   "0.7.0:migrate_0_7_0_region_boundary"
   "0.8.0:migrate_0_8_0_installer_boundary_hardening"
+  "0.9.0:migrate_0_9_0_seal_existing_ledgers"
 )
 
 migrate_0_2_0_adopt_install_marker() {
@@ -380,15 +381,90 @@ migrate_0_7_0_region_boundary() {
 }
 
 migrate_0_8_0_installer_boundary_hardening() {
+  local payload="${NF_PAYLOAD_DIR:-}"
+  local skill name path
+
   nf_region_boundary_enable_allowed || return 1
-  if command -v nf_deploy_repository_scaffolding > /dev/null 2>&1; then
+  if command -v nf_deploy_repository_scaffolding > /dev/null 2>&1 &&
+     command -v nf_deploy_editorial_payload > /dev/null 2>&1 &&
+     command -v install_watcher > /dev/null 2>&1; then
     nf_deploy_reset || return 1
+    nf_deploy_editorial_payload > /dev/null || return 1
     nf_deploy_repository_scaffolding || return 1
+    nf_create_series_staging || return 1
+    install_watcher || return 1
   fi
   if command -v install_opencode_json > /dev/null 2>&1; then
     install_opencode_json || return 1
   fi
+
+  if command -v install_watcher > /dev/null 2>&1; then
+    for name in watcher platform notify intake promotion confirm untrusted ledger findings lifecycle; do
+      path="${NF_NOVELS_DIR}/.novel-forge/${name}.sh"
+      [[ -f "$path" ]] || {
+        echo "migrate_0_8_0: ${name}.sh was not installed" >&2
+        return 1
+      }
+    done
+    [[ -x "${NF_NOVELS_DIR}/.novel-forge/novel-forge" ]] || {
+      echo "migrate_0_8_0: author command payload was not installed" >&2
+      return 1
+    }
+    [[ -x "${HOME}/.local/bin/novel-forge" ]] || {
+      echo "migrate_0_8_0: author command launcher was not installed" >&2
+      return 1
+    }
+    for path in AGENTS.md "AI Prompt.md" opencode.json; do
+      [[ -f "${NF_NOVELS_DIR}/${path}" ]] || {
+        echo "migrate_0_8_0: ${path} was not installed" >&2
+        return 1
+      }
+    done
+    for skill in "${payload}"/skills/*/SKILL.md; do
+      [[ -f "$skill" ]] || continue
+      name="$(basename "$(dirname "$skill")")"
+      [[ -f "${NF_NOVELS_DIR}/.opencode/skills/${name}/SKILL.md" ]] || {
+        echo "migrate_0_8_0: skill ${name} was not installed" >&2
+        return 1
+      }
+    done
+  fi
   marker_set "installer_boundary_hardening" "0.8.0"
+}
+
+# Ledgers written before sealing existed carry no seal, and an unsealed ledger
+# is now refused on every read and append. Adoption cannot authenticate that
+# history — it only records what is already on disk — so it runs once here,
+# where an upgrade can report it, rather than silently on first use.
+migrate_0_9_0_seal_existing_ledgers() {
+  local novels="${NF_NOVELS_DIR:-${HOME}/novels}"
+  local series_file series_dir adopted=0 sealed=0
+
+  [[ -d "$novels" ]] || return 0
+  nf_migration_load_lifecycle_dependencies || return 1
+
+  while IFS= read -r -d '' series_file; do
+    series_dir="$(dirname "$series_file")"
+    [[ -f "${series_dir}/.forge/lifecycle.jsonl" ]] || continue
+
+    if [[ -f "$(nf_ledger_seal_path "$series_dir")" ]]; then
+      sealed=$((sealed + 1))
+      continue
+    fi
+
+    if ! nf_ledger_adopt_legacy_seal "$series_dir"; then
+      echo "migrate_0_9_0: could not seal ${series_dir}: ${NF_LEDGER_FAIL_DETAIL}" >&2
+      return 1
+    fi
+    adopted=$((adopted + 1))
+    printf 'sealed existing lifecycle history: %s\n' "${series_dir#"${novels}"/}"
+  done < <(find "$novels" -type f -name 'SERIES.yaml' -print0)
+
+  printf 'Lifecycle seal migration: adopted=%d already-sealed=%d\n' "$adopted" "$sealed"
+  if [[ $adopted -gt 0 ]]; then
+    printf 'Adoption records the history that was already on disk; it cannot prove that history was never edited.\n'
+  fi
+  marker_set "lifecycle_seal_migration" "0.9.0"
 }
 
 # ─── Dispatcher ─────────────────────────────────────────────────────────────
@@ -567,33 +643,13 @@ migrate_remove_mem0_config() {
   printf '%s\n' "$backup"
 }
 
-migrate_mem0_tool_is_uv_owned() {
-  local listing
-
-  [[ -n "${NF_UV:-}" && -x "${NF_UV}" ]] || return 1
-  listing="$("${NF_UV}" tool list 2>/dev/null)" || return 1
-  case "$listing" in
-    mem0-mcp* | *$'\n'mem0-mcp*) return 0 ;;
-  esac
-  return 1
-}
-
 migrate_0_5_0_remove_mem0() {
   local novels="${NF_NOVELS_DIR:-${HOME}/novels}"
   local removed=false
   local result backups=""
 
   if [[ -e "${HOME}/.local/bin/mem0-mcp-server" ]]; then
-    if migrate_mem0_tool_is_uv_owned; then
-      if "${NF_UV}" tool uninstall mem0-mcp; then
-        log_info "Uninstalled the mem0-mcp tool that the forge installed through uv."
-        removed=true
-      else
-        log_warn "Could not uninstall mem0-mcp through uv; left ${HOME}/.local/bin/mem0-mcp-server in place."
-      fi
-    else
-      log_warn "Left ${HOME}/.local/bin/mem0-mcp-server in place because nothing records the forge installing it."
-    fi
+    log_warn "Left ${HOME}/.local/bin/mem0-mcp-server in place because nothing records the forge installing it."
   fi
   result="$(migrate_remove_mem0_config "${novels}/opencode.json" "$novels")" || return 1
   if [[ -n "$result" ]]; then

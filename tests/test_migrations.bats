@@ -488,3 +488,49 @@ nf_backup_has_checksum() {
   [ "$status" -eq 0 ]
   [ "$(marker_get document_lifecycle_migration)" = "0.6.0" ]
 }
+
+@test "the seal migration adopts an unsealed ledger and reports what it sealed" {
+  nf_make_lifecycle_migration_series
+  local series="${NF_NOVELS_DIR}/ember-sea"
+  migrate_0_6_0_document_lifecycle
+  rm -f "${series}/.forge/lifecycle.seal"
+
+  run migrate_0_9_0_seal_existing_ledgers
+  [ "$status" -eq 0 ]
+  [ -f "${series}/.forge/lifecycle.seal" ]
+  [[ "$output" == *"sealed existing lifecycle history: ember-sea"* ]]
+  [[ "$output" == *"adopted=1 already-sealed=0"* ]]
+  [[ "$output" == *"cannot prove that history was never edited"* ]]
+  [ "$(marker_get lifecycle_seal_migration)" = "0.9.0" ]
+}
+
+@test "an adopted ledger is readable again and the seal migration is idempotent" {
+  nf_make_lifecycle_migration_series
+  local series="${NF_NOVELS_DIR}/ember-sea"
+  migrate_0_6_0_document_lifecycle
+  rm -f "${series}/.forge/lifecycle.seal"
+
+  run nf_ledger_verify_integrity "$series"
+  [ "$status" -ne 0 ]
+
+  migrate_0_9_0_seal_existing_ledgers
+  nf_ledger_verify_integrity "$series"
+  local seal_after_first
+  seal_after_first="$(nf_sha256 "${series}/.forge/lifecycle.seal")"
+
+  run migrate_0_9_0_seal_existing_ledgers
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"adopted=0 already-sealed=1"* ]]
+  [ "$(nf_sha256 "${series}/.forge/lifecycle.seal")" = "$seal_after_first" ]
+}
+
+@test "the seal migration leaves a series that never had a ledger alone" {
+  nf_make_lifecycle_migration_series
+  local series="${NF_NOVELS_DIR}/ember-sea"
+  rm -rf "${series}/.forge"
+
+  run migrate_0_9_0_seal_existing_ledgers
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"adopted=0 already-sealed=0"* ]]
+  [ ! -e "${series}/.forge/lifecycle.seal" ]
+}
