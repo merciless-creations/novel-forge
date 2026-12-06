@@ -20,10 +20,9 @@ teardown() {
   [[ "${NF_WRITERS_WORKSHOP_REF}" =~ ^[0-9a-f]{40}$ ]]
 }
 
-@test "container and package pins identify exact releases" {
+@test "container and tool pins identify exact releases" {
   [[ "${NF_FALKORDB_IMAGE}" =~ :v[0-9]+[.][0-9]+[.][0-9]+$ ]]
   [[ "${NF_FALKORDB_IMAGE}" != *":latest" ]]
-  [[ "${NF_MEM0_VERSION}" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
   [[ "${NF_UV_VERSION}" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
 }
 

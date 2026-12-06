@@ -165,23 +165,6 @@ JSON
   [ "$(jq -r '.mcp["graphiti-memory"].command[0]' "${NF_TARGET}/opencode.json")" = "new" ]
 }
 
-@test "a withdrawn framework server is removed from the configuration" {
-  cat > "${NF_TARGET}/opencode.json" <<'JSON'
-{
-  "mcp": {
-    "mem0": { "type": "local", "command": ["mem0"], "enabled": true },
-    "my-own-server": { "type": "local", "command": ["mine"], "enabled": true }
-  }
-}
-JSON
-  printf '{ "mcp": {} }\n' > "${HOME}/generated.json"
-
-  nf_deploy_config "${HOME}/generated.json" "$NF_TARGET" "opencode.json"
-
-  [ "$(jq -r '.mcp | has("mem0")' "${NF_TARGET}/opencode.json")" = "false" ]
-  [ "$(jq -r '.mcp | has("my-own-server")' "${NF_TARGET}/opencode.json")" = "true" ]
-}
-
 @test "an unparseable configuration is backed up and replaced" {
   printf 'this is not json\n' > "${NF_TARGET}/opencode.json"
   printf '{ "mcp": {} }\n' > "${HOME}/generated.json"
