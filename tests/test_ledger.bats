@@ -133,6 +133,48 @@ append_transition() {
   [ "$NF_LEDGER_FAIL_REASON" = "ledger_rewritten" ]
 }
 
+@test "an appended record without a new seal is refused rather than returned" {
+  append_transition "book/manuscript/chapter-01.md" "first" "imported" "accepted"
+  local ledger="${NF_SERIES_DIR}/.forge/lifecycle.jsonl"
+  printf '%s\n' '{"path":"book/manuscript/chapter-01.md","content_hash":"forged","prior_state":"accepted","new_state":"superseded","actor":"forger"}' >> "$ledger"
+
+  if nf_ledger_latest_for_path "$NF_SERIES_DIR" "book/manuscript/chapter-01.md"; then
+    false
+  fi
+
+  [ "$NF_LEDGER_FAIL_REASON" = "ledger_unsealed_append" ]
+  [ -z "$NF_LEDGER_LATEST_JSON" ]
+  [ -z "$NF_LEDGER_LATEST_HASH" ]
+}
+
+@test "a ledger whose seal was deleted is refused on read" {
+  append_transition "book/manuscript/chapter-01.md" "first" "imported" "accepted"
+  rm -f "${NF_SERIES_DIR}/.forge/lifecycle.seal"
+
+  if nf_ledger_latest_for_path "$NF_SERIES_DIR" "book/manuscript/chapter-01.md"; then
+    false
+  fi
+
+  [ "$NF_LEDGER_FAIL_REASON" = "seal_missing" ]
+  [ ! -e "${NF_SERIES_DIR}/.forge/lifecycle.seal" ]
+}
+
+@test "a ledger whose seal was deleted refuses append without changing bytes" {
+  append_transition "book/manuscript/chapter-01.md" "first" "imported" "accepted"
+  local ledger="${NF_SERIES_DIR}/.forge/lifecycle.jsonl"
+  local before
+  before="$(nf_sha256 "$ledger")"
+  rm -f "${NF_SERIES_DIR}/.forge/lifecycle.seal"
+
+  if append_transition "book/manuscript/chapter-02.md" "second" "imported" "accepted"; then
+    false
+  fi
+
+  [ "$NF_LEDGER_FAIL_REASON" = "seal_missing" ]
+  [ "$(nf_sha256 "$ledger")" = "$before" ]
+  [ ! -e "${NF_SERIES_DIR}/.forge/lifecycle.seal" ]
+}
+
 @test "a rewritten ledger refuses further appends and is left byte-identical" {
   append_transition "book/manuscript/chapter-01.md" "first" "imported" "accepted"
   local ledger="${NF_SERIES_DIR}/.forge/lifecycle.jsonl"
@@ -160,12 +202,12 @@ append_transition() {
   [ "$NF_LEDGER_LATEST_HASH" = "first" ]
 }
 
-@test "a ledger written before sealing existed is adopted and reported" {
+@test "a legacy ledger is adopted only through the explicit adoption entry point" {
   local ledger="${NF_SERIES_DIR}/.forge/lifecycle.jsonl"
   printf '%s\n' '{"path":"legacy.md","content_hash":"old","prior_state":"imported","new_state":"accepted","actor":"migration"}' > "$ledger"
   rm -f "${NF_SERIES_DIR}/.forge/lifecycle.seal"
 
-  nf_ledger_verify_integrity "$NF_SERIES_DIR"
+  nf_ledger_adopt_legacy_seal "$NF_SERIES_DIR"
   [ "$NF_LEDGER_SEAL_ADOPTED" = "true" ]
   [ -f "${NF_SERIES_DIR}/.forge/lifecycle.seal" ]
 

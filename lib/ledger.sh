@@ -75,10 +75,9 @@ nf_ledger_json_value() {
   '
 }
 
-# The seal records how long the ledger was and what it hashed to the last time
-# this code appended to it. It makes a rewrite of recorded history evident: a
-# later read compares the ledger's leading bytes against the seal and refuses
-# to trust a file that no longer starts the way it was left.
+# The seal records the ledger's exact length and hash after every legal append.
+# A later read refuses a file that is shorter, longer, or different from the
+# bytes left by that append.
 #
 # The seal sits beside the ledger and carries no secret, so a process running
 # as the author can rewrite both. This is tamper evidence, not tamper proofing,
@@ -122,33 +121,37 @@ nf_ledger_write_seal() {
   mv -f "$tmp" "$seal"
 }
 
-nf_ledger_prefix_hash() {
-  local path="$1"
-  local length="$2"
-  local tmp hash
+nf_ledger_adopt_legacy_seal() {
+  local series_dir="$1"
+  local ledger="${series_dir}/.forge/lifecycle.jsonl"
+  local seal
 
-  if [[ "$length" -eq "$(nf_file_size "$path")" ]]; then
-    nf_sha256 "$path"
-    return $?
-  fi
-
-  tmp="${TMPDIR:-/tmp}/nf-ledger-prefix.$$"
-  if ! head -c "$length" "$path" > "$tmp" 2>/dev/null; then
-    rm -f "$tmp"
+  NF_LEDGER_FAIL_REASON=""
+  NF_LEDGER_FAIL_DETAIL=""
+  NF_LEDGER_SEAL_ADOPTED=""
+  seal="$(nf_ledger_seal_path "$series_dir")"
+  if [[ ! -f "$ledger" ]]; then
+    NF_LEDGER_FAIL_REASON="ledger_missing"
+    NF_LEDGER_FAIL_DETAIL="no lifecycle ledger exists to adopt"
     return 1
   fi
-  hash="$(nf_sha256 "$tmp")" || {
-    rm -f "$tmp"
+  if [[ -e "$seal" ]]; then
+    NF_LEDGER_FAIL_REASON="seal_already_exists"
+    NF_LEDGER_FAIL_DETAIL="lifecycle ledger already has a seal"
     return 1
-  }
-  rm -f "$tmp"
-  printf '%s' "$hash"
+  fi
+  if ! nf_ledger_write_seal "$series_dir"; then
+    NF_LEDGER_FAIL_REASON="seal_write_failed"
+    NF_LEDGER_FAIL_DETAIL="could not write the lifecycle ledger seal"
+    return 1
+  fi
+  NF_LEDGER_SEAL_ADOPTED=true
 }
 
 nf_ledger_verify_integrity() {
   local series_dir="$1"
   local ledger="${series_dir}/.forge/lifecycle.jsonl"
-  local seal sealed_size sealed_hash current_size prefix_hash
+  local seal sealed_size sealed_hash current_size current_hash
 
   NF_LEDGER_FAIL_REASON=""
   NF_LEDGER_FAIL_DETAIL=""
@@ -156,17 +159,21 @@ nf_ledger_verify_integrity() {
   [[ -f "$ledger" ]] || return 0
 
   seal="$(nf_ledger_seal_path "$series_dir")"
-  current_size="$(nf_file_size "$ledger")" || return 1
+  if ! current_size="$(nf_file_size "$ledger")"; then
+    NF_LEDGER_FAIL_REASON="ledger_unreadable"
+    NF_LEDGER_FAIL_DETAIL="could not determine the lifecycle ledger size"
+    return 1
+  fi
 
   if [[ ! -f "$seal" ]]; then
-    nf_ledger_write_seal "$series_dir" || return 1
-    [[ "$current_size" -eq 0 ]] || NF_LEDGER_SEAL_ADOPTED=true
-    return 0
+    NF_LEDGER_FAIL_REASON="seal_missing"
+    NF_LEDGER_FAIL_DETAIL="lifecycle ledger has no seal and cannot be verified"
+    return 1
   fi
 
   sealed_size="$(nf_ledger_seal_field "$seal" size)" || sealed_size=""
   sealed_hash="$(nf_ledger_seal_field "$seal" sha256)" || sealed_hash=""
-  if [[ -z "$sealed_size" || -z "$sealed_hash" ]]; then
+  if [[ ! "$sealed_size" =~ ^[0-9]+$ || -z "$sealed_hash" ]]; then
     NF_LEDGER_FAIL_REASON="seal_unreadable"
     NF_LEDGER_FAIL_DETAIL="${seal} does not record a size and a hash"
     return 1
@@ -178,13 +185,19 @@ nf_ledger_verify_integrity() {
     return 1
   fi
 
-  prefix_hash="$(nf_ledger_prefix_hash "$ledger" "$sealed_size")" || {
+  if [[ "$current_size" -gt "$sealed_size" ]]; then
+    NF_LEDGER_FAIL_REASON="ledger_unsealed_append"
+    NF_LEDGER_FAIL_DETAIL="lifecycle ledger is ${current_size} bytes; only ${sealed_size} were sealed"
+    return 1
+  fi
+
+  current_hash="$(nf_sha256 "$ledger")" || {
     NF_LEDGER_FAIL_REASON="ledger_unreadable"
-    NF_LEDGER_FAIL_DETAIL="could not read the first ${sealed_size} bytes of the lifecycle ledger"
+    NF_LEDGER_FAIL_DETAIL="could not hash the lifecycle ledger"
     return 1
   }
 
-  if [[ "$prefix_hash" != "$sealed_hash" ]]; then
+  if [[ "$current_hash" != "$sealed_hash" ]]; then
     NF_LEDGER_FAIL_REASON="ledger_rewritten"
     NF_LEDGER_FAIL_DETAIL="recorded lifecycle history no longer matches what was written"
     return 1
@@ -195,9 +208,13 @@ nf_ledger_init_series() {
   local series_dir="$1"
   local forge_dir="${series_dir}/.forge"
   local ignore_file="${series_dir}/.gitignore"
+  local created_ledger=false
 
   mkdir -p "$forge_dir" || return 1
-  [[ -e "${forge_dir}/lifecycle.jsonl" ]] || : > "${forge_dir}/lifecycle.jsonl"
+  if [[ ! -e "${forge_dir}/lifecycle.jsonl" ]]; then
+    : > "${forge_dir}/lifecycle.jsonl" || return 1
+    created_ledger=true
+  fi
   [[ -e "$ignore_file" ]] || : > "$ignore_file"
 
   if ! grep -q '^# Novel Forge lifecycle ledger$' "$ignore_file"; then
@@ -212,6 +229,10 @@ nf_ledger_init_series() {
 
   grep -q '^!\.forge/lifecycle\.seal$' "$ignore_file" ||
     printf '!.forge/lifecycle.seal\n' >> "$ignore_file"
+
+  if [[ "$created_ledger" == true ]]; then
+    nf_ledger_write_seal "$series_dir" || return 1
+  fi
 
   nf_ledger_verify_integrity "$series_dir"
 }
