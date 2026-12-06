@@ -207,7 +207,8 @@ nf_verify_review() {
   error_file="${work_dir}/error.log"
   mkdir -p "$work_dir"
 
-  nf_review_provider_configured "$auth_file" || :
+  local provider_configured=true
+  nf_review_provider_configured "$auth_file" || provider_configured=false
 
   prompt='Review the attached fixture as fiction using the installed editorial instructions. Return at least one genuine finding for its deliberate violations. End with exactly one line beginning NOVEL_FORGE_REVIEW_RESULT followed by compact JSON with provider, model, and a findings array. Do not include that marker earlier.'
   status=0
@@ -217,7 +218,7 @@ nf_verify_review() {
 
   if [[ $status -ne 0 ]]; then
     result="$(< "$error_file")"
-    if nf_review_error_is_missing_provider "$result"; then
+    if [[ "$provider_configured" == false ]] || nf_review_error_is_missing_provider "$result"; then
       log_error "Review verification failed: OpenCode has no usable model provider configured."
       log_error "Run 'opencode auth login' to complete provider setup, then re-run verification."
       NF_REVIEW_STATUS="failed"
