@@ -9,7 +9,7 @@
     <array>
         <string>/bin/bash</string>
         <string>-c</string>
-        <string>source __HOME__/.zshrc 2>/dev/null; exec __HOME__/.opencode/bin/opencode web --port 4096</string>
+        <string>if [[ -f __HOME__/.config/novel-forge/env ]]; then set -a; source __HOME__/.config/novel-forge/env; set +a; fi; exec __HOME__/.opencode/bin/opencode web --port 4096</string>
     </array>
 
     <key>WorkingDirectory</key>

@@ -8,7 +8,8 @@
     <key>ProgramArguments</key>
     <array>
         <string>/bin/bash</string>
-        <string>__HOME__/.local/bin/novel-forge-watcher</string>
+        <string>-c</string>
+        <string>if [[ -f __HOME__/.config/novel-forge/env ]]; then set -a; source __HOME__/.config/novel-forge/env; set +a; fi; exec __HOME__/.local/bin/novel-forge-watcher</string>
     </array>
 
     <key>EnvironmentVariables</key>
