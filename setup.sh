@@ -31,6 +31,7 @@ source "${SCRIPT_DIR}/lib/intake.sh"
 source "${SCRIPT_DIR}/lib/deploy.sh"
 source "${SCRIPT_DIR}/lib/version.sh"
 source "${SCRIPT_DIR}/lib/migrations.sh"
+source "${SCRIPT_DIR}/lib/lifecycle.sh"
 
 # ─── Configuration ──────────────────────────────────────────────────────────
 
@@ -41,6 +42,10 @@ NF_NOVELS_DIR_EXPLICIT=false
 NF_ACTION=auto
 NF_WITH_GRAPHITI=false
 NF_WITH_WRITERS_WORKSHOP=false
+NF_REMOVE_NOVELS=false
+NF_GRAPHITI_INSTALL_STATE=declined
+NF_WRITERS_WORKSHOP_INSTALL_STATE=declined
+NF_GRAPHITI_CREDENTIAL_STATE=missing
 
 nf_component_classification() {
   local wanted="$1"
@@ -67,6 +72,7 @@ usage() {
   echo "  --upgrade          Migrate an existing installation to this version."
   echo "  --repair           Re-run install steps for a damaged or incomplete installation."
   echo "  --verify           Run service and review diagnostics without installing."
+  echo "  --uninstall        Remove Novel Forge services and tooling after confirmation."
   echo ""
   echo "Options:"
   echo "  --novels-dir DIR   Where to create/use your novels repo (default: ~/novels)"
@@ -75,6 +81,7 @@ usage() {
   echo "  --with-graphiti    Install the experimental Graphiti memory component"
   echo "  --with-ai-writers-workshop"
   echo "                     Install the AI Writers Workshop reference component"
+  echo "  --remove-novels    With --uninstall, also remove the novels repository"
   echo "  --help, -h         Show this help message"
   echo ""
   echo "Installations made before version markers existed are found at the default"
@@ -120,6 +127,14 @@ while [[ $# -gt 0 ]]; do
       NF_ACTION=verify
       shift
       ;;
+    --uninstall)
+      NF_ACTION=uninstall
+      shift
+      ;;
+    --remove-novels)
+      NF_REMOVE_NOVELS=true
+      shift
+      ;;
     --help|-h)
       usage
       exit 0
@@ -140,12 +155,21 @@ nf_resolve_paths
 # accept the name but omit the zipinfo subsystem those flags depend on, so the
 # presence of the binary is not enough to trust the safety checks.
 verify_unzip_listing() {
-  if ! unzip -Z 2>&1 | grep -qi 'zipinfo'; then
-    log_error "This unzip build does not provide zipinfo (unzip -Z)."
-    log_error "Novel Forge inspects archives before extracting them and cannot"
-    log_error "do that safely without it. Install Info-ZIP unzip and re-run setup."
-    exit 1
-  fi
+  local listing
+
+  # Captured rather than piped into grep. Under pipefail a matching `grep -q`
+  # exits first, unzip takes SIGPIPE, and the pipeline returns 141, which
+  # rejected working unzip builds at random.
+  listing="$(unzip -Z 2>&1 || true)"
+
+  case "$listing" in
+    *[Zz]ip[Ii]nfo*) return 0 ;;
+  esac
+
+  log_error "This unzip build does not provide zipinfo (unzip -Z)."
+  log_error "Novel Forge inspects archives before extracting them and cannot"
+  log_error "do that safely without it. Install Info-ZIP unzip and re-run setup."
+  exit 1
 }
 
 preflight_version() {
@@ -433,6 +457,94 @@ install_system_deps() {
   log_ok "Desktop notifications available"
 
   echo ""
+}
+
+nf_validator_target() {
+  local os arch
+
+  case "${NF_OS}" in
+    linux) os=linux ;;
+    macos) os=darwin ;;
+    *) return 1 ;;
+  esac
+  case "$(uname -m)" in
+    x86_64|amd64) arch=amd64 ;;
+    arm64|aarch64) arch=arm64 ;;
+    *) return 1 ;;
+  esac
+  printf '%s-%s\n' "$os" "$arch"
+}
+
+nf_validator_checksum() {
+  case "$1" in
+    darwin-amd64) printf '%s\n' "$NF_VALIDATOR_SHA256_DARWIN_AMD64" ;;
+    darwin-arm64) printf '%s\n' "$NF_VALIDATOR_SHA256_DARWIN_ARM64" ;;
+    linux-amd64) printf '%s\n' "$NF_VALIDATOR_SHA256_LINUX_AMD64" ;;
+    linux-arm64) printf '%s\n' "$NF_VALIDATOR_SHA256_LINUX_ARM64" ;;
+    *) return 1 ;;
+  esac
+}
+
+check_validator_install() {
+  local output="${TMPDIR:-/tmp}/novel-forge-validator-check.$$"
+  local status=0 version
+
+  [[ -x "$NF_VALIDATOR_BIN" ]] || {
+    log_error "The manuscript validator is missing after installation."
+    return 1
+  }
+  version="$($NF_VALIDATOR_BIN --version)" || return 1
+  [[ "$version" == "novel-forge-validator ${NF_VALIDATOR_VERSION} "* ]] || {
+    log_error "The manuscript validator reported an unexpected version: ${version}"
+    return 1
+  }
+
+  "$NF_VALIDATOR_BIN" --format json "${SCRIPT_DIR}/validator/testdata/golden-series" > "$output" || status=$?
+  if [[ $status -ne 1 ]] || ! jq -e --slurpfile expected \
+      "${SCRIPT_DIR}/validator/testdata/golden-series/catalogue.json" \
+      '[.findings[] | {rule, path, matched_text, line: .location.start.line}] == $expected[0]' \
+      "$output" > /dev/null; then
+    rm -f "$output"
+    log_error "The manuscript validator did not reproduce its golden corpus."
+    return 1
+  fi
+  rm -f "$output"
+  log_ok "Manuscript validator ${NF_VALIDATOR_VERSION} verified against the golden corpus"
+}
+
+install_validator() {
+  local target filename expected actual temporary url
+
+  target="$(nf_validator_target)" || {
+    log_error "No manuscript validator artefact exists for ${NF_OS}/$(uname -m)."
+    return 1
+  }
+  filename="novel-forge-validator-${NF_VALIDATOR_VERSION}-${target}"
+  expected="$(nf_validator_checksum "$target")" || return 1
+  temporary="${TMPDIR:-/tmp}/${filename}.$$"
+  url="${NF_VALIDATOR_ARTIFACT_URL:-${NF_VALIDATOR_RELEASE_BASE}/${filename}}"
+
+  if [[ -n "${NF_VALIDATOR_ARTIFACT_FILE:-}" ]]; then
+    cp "$NF_VALIDATOR_ARTIFACT_FILE" "$temporary" || return 1
+  elif ! curl -fsSL "$url" -o "$temporary"; then
+    rm -f "$temporary"
+    log_error "Could not obtain pinned manuscript validator ${NF_VALIDATOR_VERSION}."
+    return 1
+  fi
+  actual="$(nf_sha256 "$temporary")" || {
+    rm -f "$temporary"
+    return 1
+  }
+  if [[ "$actual" != "$expected" ]]; then
+    rm -f "$temporary"
+    log_error "Manuscript validator checksum mismatch for ${filename}."
+    return 1
+  fi
+
+  mkdir -p "$(dirname "$NF_VALIDATOR_BIN")"
+  chmod 755 "$temporary"
+  mv "$temporary" "$NF_VALIDATOR_BIN"
+  check_validator_install
 }
 
 # ─── Step 2: Docker & FalkorDB ─────────────────────────────────────────────
@@ -755,6 +867,7 @@ install_mcp_servers() {
       check_graphiti_install || return 1
       log_ok "Graphiti Memory MCP already installed"
     fi
+    NF_GRAPHITI_INSTALL_STATE=installed
   else
     log_info "Graphiti Memory MCP declined"
   fi
@@ -766,6 +879,7 @@ install_mcp_servers() {
       check_writers_workshop_install || return 1
       log_ok "AI Writers Workshop MCP already installed"
     fi
+    NF_WRITERS_WORKSHOP_INSTALL_STATE=installed
   else
     log_info "AI Writers Workshop MCP declined"
   fi
@@ -793,6 +907,9 @@ configure_api_keys() {
       nf_secret_write OPENAI_API_KEY "$OPENAI_API_KEY" || return 1
     fi
     nf_configure_openai_secret || return 1
+    if nf_secret_get OPENAI_API_KEY > /dev/null; then
+      NF_GRAPHITI_CREDENTIAL_STATE=present
+    fi
   fi
 
   echo ""
@@ -843,6 +960,11 @@ setup_novels_repo() {
 
   skill_count="$(nf_deploy_skills "$payload" "${NF_NOVELS_DIR}")"
   log_ok "  ${skill_count} skills"
+
+  if ! nf_region_boundary_enable_allowed; then
+    migrate_0_6_0_document_lifecycle || return 1
+  fi
+  nf_create_series_staging || return 1
 
   # opencode.json (generated with user-specific paths)
   install_opencode_json
@@ -936,13 +1058,80 @@ configure_git_identity() {
 
 # ─── Helper: Generate opencode.json ────────────────────────────────────────
 
+nf_append_permission_rule() {
+  local destination="$1"
+  local action="$2"
+  local resource="$3"
+  local effect="$4"
+
+  jq -nc --arg action "$action" --arg resource "$resource" --arg effect "$effect" \
+    '{action:$action,resource:$resource,effect:$effect}' >> "$destination"
+}
+
+nf_add_generated_permissions() {
+  local generated="$1"
+  local rules="${generated}.permissions.jsonl"
+  local permissions="${generated}.permissions.json"
+  local merged="${generated}.with-permissions"
+  local series_file series relative region resource
+
+  : > "$rules"
+  if nf_region_boundary_enable_allowed; then
+    while IFS= read -r -d '' series_file; do
+      series="$(dirname "$series_file")"
+      relative="${series#"${NF_NOVELS_DIR}/"}"
+      while IFS= read -r region; do
+        [[ -n "$region" ]] || continue
+        region="${region%/}"
+        for resource in \
+          "${relative}/${region}/*" \
+          "${series}/${region}/*"; do
+          nf_append_permission_rule "$rules" read "$resource" allow || return 1
+          nf_append_permission_rule "$rules" edit "$resource" deny || return 1
+        done
+      done <<< "$(nf_canon_region_paths "$series")"
+    done < <(find "${NF_NOVELS_DIR}" -type f -name 'SERIES.yaml' -print0)
+
+    nf_append_permission_rule "$rules" shell "git commit" deny || return 1
+    nf_append_permission_rule "$rules" shell "git commit *" deny || return 1
+    nf_append_permission_rule "$rules" shell "git -C * commit *" deny || return 1
+  fi
+
+  jq -s . "$rules" > "$permissions" || return 1
+  jq --slurpfile permissions "$permissions" \
+    '.permissions = $permissions[0]' "$generated" > "$merged" || return 1
+  mv "$merged" "$generated"
+  rm -f "$rules" "$permissions"
+}
+
 install_opencode_json() {
   # Generated to a staging path first so the installed file can be produced by
   # merging it with whatever the author already has.
   local generated="${NF_NOVELS_DIR}/.novel-forge/opencode.json.generated"
   local graphiti_enabled=false workshop_enabled=false
-  [[ "$NF_WITH_GRAPHITI" == true ]] && graphiti_enabled=true
-  [[ "$NF_WITH_WRITERS_WORKSHOP" == true ]] && workshop_enabled=true
+  local graphiti_reason="" workshop_reason=""
+  local configured="${generated}.configured"
+
+  if [[ "$NF_WITH_GRAPHITI" == true ]]; then
+    if [[ "$NF_GRAPHITI_INSTALL_STATE" != installed ]]; then
+      graphiti_reason="installation has not completed"
+    elif [[ "$NF_GRAPHITI_CREDENTIAL_STATE" != present ]]; then
+      graphiti_reason="required credential OPENAI_API_KEY is absent"
+    elif [[ "$NF_GRAPHITI_VERIFICATION_STATE" != verified ]]; then
+      graphiti_reason="health verification ${NF_GRAPHITI_VERIFICATION_STATE}"
+    else
+      graphiti_enabled=true
+    fi
+  fi
+  if [[ "$NF_WITH_WRITERS_WORKSHOP" == true ]]; then
+    if [[ "$NF_WRITERS_WORKSHOP_INSTALL_STATE" != installed ]]; then
+      workshop_reason="installation has not completed"
+    elif [[ "$NF_WRITERS_WORKSHOP_VERIFICATION_STATE" != verified ]]; then
+      workshop_reason="health verification ${NF_WRITERS_WORKSHOP_VERIFICATION_STATE}"
+    else
+      workshop_enabled=true
+    fi
+  fi
   mkdir -p "$(dirname "$generated")"
 
   cat > "$generated" << JSONEOF
@@ -985,6 +1174,27 @@ install_opencode_json() {
   }
 }
 JSONEOF
+
+  if [[ "$NF_WITH_GRAPHITI" != true ]]; then
+    jq 'del(.mcp["graphiti-memory"])' "$generated" > "$configured" || return 1
+    mv "$configured" "$generated"
+  elif [[ -n "$graphiti_reason" ]]; then
+    jq --arg reason "$graphiti_reason" \
+      '.mcp["graphiti-memory"].environment.NOVEL_FORGE_DISABLED_REASON = $reason' \
+      "$generated" > "$configured" || return 1
+    mv "$configured" "$generated"
+  fi
+  if [[ "$NF_WITH_WRITERS_WORKSHOP" != true ]]; then
+    jq 'del(.mcp["ai-writers-workshop"])' "$generated" > "$configured" || return 1
+    mv "$configured" "$generated"
+  elif [[ -n "$workshop_reason" ]]; then
+    jq --arg reason "$workshop_reason" \
+      '.mcp["ai-writers-workshop"].environment.NOVEL_FORGE_DISABLED_REASON = $reason' \
+      "$generated" > "$configured" || return 1
+    mv "$configured" "$generated"
+  fi
+
+  nf_add_generated_permissions "$generated" || return 1
 
   nf_deploy_config "$generated" "${NF_NOVELS_DIR}" "opencode.json" || return 1
   rm -f "$generated"
@@ -1257,6 +1467,12 @@ record_install_metadata() {
   marker_set "novels_dir" "${NF_NOVELS_DIR}"
   marker_set "dropzone" "${NF_DROPZONE}"
   marker_set "opencode_port" "${NF_OPENCODE_PORT}"
+  marker_set "pin_graphiti" "${NF_GRAPHITI_REF}"
+  marker_set "pin_writers_workshop" "${NF_WRITERS_WORKSHOP_REF}"
+  marker_set "pin_falkordb" "${NF_FALKORDB_IMAGE}"
+  marker_set "pin_uv" "${NF_UV_VERSION}"
+  marker_set "pin_docker_installer" "${NF_DOCKER_INSTALL_REF}"
+  marker_set "pin_validator" "${NF_VALIDATOR_VERSION}"
   marker_unset "failed_migration"
 }
 
@@ -1264,6 +1480,7 @@ fresh_install() {
   preflight
   resolve_optional_components
   install_system_deps
+  install_validator
   if [[ "$NF_WITH_GRAPHITI" == true ]]; then
     install_docker_falkordb
     install_uv
@@ -1273,7 +1490,11 @@ fresh_install() {
   setup_novels_repo
   install_watcher
   install_services
-  run_install_verification
+  if ! run_install_verification; then
+    rm -f "$NF_INSTALL_MARKER"
+    return 1
+  fi
+  install_opencode_json
   nf_cleanup_shell_secrets
   record_install_metadata
   finish
@@ -1315,8 +1536,133 @@ run_upgrade() {
 }
 
 run_repair() {
-  log_info "Re-running install steps for the missing components."
-  fresh_install
+  local framework_missing=false watcher_missing=false
+
+  log_info "Verifying components and repairing only what is missing or broken."
+  run_preflight_checks || return 1
+  resolve_optional_components || return 1
+  install_system_deps || return 1
+  if [[ "$NF_WITH_GRAPHITI" == true ]]; then
+    install_docker_falkordb || return 1
+    install_uv || return 1
+  fi
+  install_mcp_servers || return 1
+  configure_api_keys || return 1
+
+  if ! check_validator_install; then
+    install_validator || return 1
+  else
+    log_ok "Manuscript validator already verified"
+  fi
+
+  [[ -f "${NF_NOVELS_DIR}/AGENTS.md" ]] || framework_missing=true
+  [[ -f "${NF_NOVELS_DIR}/opencode.json" ]] || framework_missing=true
+  [[ -d "${NF_NOVELS_DIR}/.opencode/skills" ]] || framework_missing=true
+  if [[ "$framework_missing" == true ]]; then
+    setup_novels_repo || return 1
+  fi
+
+  [[ -x "${HOME}/.local/bin/novel-forge-watcher" ]] || watcher_missing=true
+  [[ -f "${NF_NOVELS_DIR}/.novel-forge/watcher.sh" ]] || watcher_missing=true
+  if [[ "$watcher_missing" == true ]]; then
+    install_watcher || return 1
+  fi
+
+  install_services || return 1
+  run_install_verification || return 1
+  install_opencode_json || return 1
+  nf_cleanup_shell_secrets || return 1
+  record_install_metadata
+  log_ok "Repair complete"
+}
+
+uninstall_list_targets() {
+  log_info "Novel Forge will remove these framework targets if present:"
+  case "$NF_SERVICE_MANAGER" in
+    systemd)
+      log_info "  ${NF_SERVICE_DIR}/novel-forge-watcher.service"
+      log_info "  ${NF_SERVICE_DIR}/novel-forge-opencode.service"
+      ;;
+    launchd)
+      log_info "  ${NF_SERVICE_DIR}/com.novel-forge.watcher.plist"
+      log_info "  ${NF_SERVICE_DIR}/com.novel-forge.opencode.plist"
+      ;;
+  esac
+  log_info "  ${HOME}/.local/bin/novel-forge-watcher"
+  log_info "  ${HOME}/.local/bin/novel-forge-validator"
+  log_info "  ${NF_GRAPHITI_DIR}"
+  log_info "  ${NF_WRITERS_WORKSHOP_DIR}"
+  log_info "  FalkorDB container labeled ${NF_FALKORDB_LABEL}"
+  log_info "  ${NF_INSTALL_MARKER}"
+  if [[ "$NF_REMOVE_NOVELS" == true ]]; then
+    log_warn "  ${NF_NOVELS_DIR} (explicitly requested, including all author content)"
+  else
+    log_info "  Preserved: ${NF_NOVELS_DIR} and all author content"
+  fi
+}
+
+uninstall_services() {
+  local service path
+
+  case "$NF_SERVICE_MANAGER" in
+    systemd)
+      for service in novel-forge-watcher.service novel-forge-opencode.service; do
+        path="${NF_SERVICE_DIR}/${service}"
+        if [[ -e "$path" ]]; then
+          systemctl --user disable --now "$service" || return 1
+          rm -f "$path" || return 1
+        fi
+      done
+      if command -v systemctl > /dev/null 2>&1; then
+        systemctl --user daemon-reload || return 1
+      fi
+      ;;
+    launchd)
+      for service in com.novel-forge.watcher com.novel-forge.opencode; do
+        path="${NF_SERVICE_DIR}/${service}.plist"
+        if [[ -e "$path" ]]; then
+          if launchctl list "$service" > /dev/null 2>&1; then
+            launchctl unload "$path" || return 1
+          fi
+          rm -f "$path" || return 1
+        fi
+      done
+      ;;
+  esac
+}
+
+uninstall_falkordb() {
+  local container
+
+  command -v docker > /dev/null 2>&1 || return 0
+  container="$(framework_falkordb_container)" || return 1
+  [[ -n "$container" ]] || return 0
+  docker rm -f "$container" > /dev/null
+}
+
+uninstall_framework() {
+  uninstall_list_targets
+  if ! prompt_yes_no "Remove the listed Novel Forge components?" n; then
+    log_info "Uninstall cancelled. Nothing was removed."
+    return 0
+  fi
+
+  uninstall_services || return 1
+  uninstall_falkordb || return 1
+  rm -f "${HOME}/.local/bin/novel-forge-watcher" "$NF_VALIDATOR_BIN" || return 1
+  rm -rf -- "$NF_GRAPHITI_DIR" "$NF_WRITERS_WORKSHOP_DIR" || return 1
+  rm -f "$NF_INSTALL_MARKER" || return 1
+
+  if [[ "$NF_REMOVE_NOVELS" == true ]]; then
+    case "${NF_NOVELS_DIR%/}" in
+      ''|/|"${HOME%/}")
+        log_error "Refusing unsafe novels repository removal target: ${NF_NOVELS_DIR}"
+        return 1
+        ;;
+    esac
+    rm -rf -- "$NF_NOVELS_DIR" || return 1
+  fi
+  log_ok "Novel Forge framework components removed"
 }
 
 cmd_auto() {
@@ -1364,6 +1710,10 @@ cmd_auto() {
 main() {
   local state
 
+  if [[ "$NF_REMOVE_NOVELS" == true && "$NF_ACTION" != uninstall ]]; then
+    log_error "--remove-novels is valid only with --uninstall."
+    return 1
+  fi
   resolve_novels_dir
 
   case "${NF_ACTION}" in
@@ -1389,6 +1739,9 @@ main() {
       ;;
     verify)
       run_install_verification
+      ;;
+    uninstall)
+      uninstall_framework
       ;;
     *)
       cmd_auto

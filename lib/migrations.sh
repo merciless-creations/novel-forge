@@ -15,6 +15,7 @@ NF_MIGRATIONS=(
   "0.4.0:migrate_0_4_0_deploy_every_skill"
   "0.5.0:migrate_0_5_0_trim_mcp_provisioning"
   "0.6.0:migrate_0_6_0_document_lifecycle"
+  "0.7.0:migrate_0_7_0_region_boundary"
 )
 
 migrate_0_2_0_adopt_install_marker() {
@@ -356,6 +357,25 @@ nf_region_boundary_enable_allowed() {
     echo "region boundary disabled: document lifecycle migration has not completed" >&2
     return 1
   fi
+}
+
+nf_create_series_staging() {
+  local novels="${NF_NOVELS_DIR:-${HOME}/novels}"
+  local series_file
+
+  [[ -d "$novels" ]] || return 0
+  while IFS= read -r -d '' series_file; do
+    mkdir -p "$(dirname "$series_file")/.forge/staging" || return 1
+  done < <(find "$novels" -type f -name 'SERIES.yaml' -print0)
+}
+
+migrate_0_7_0_region_boundary() {
+  nf_region_boundary_enable_allowed || return 1
+  nf_create_series_staging || return 1
+  if command -v install_opencode_json > /dev/null 2>&1; then
+    install_opencode_json || return 1
+  fi
+  marker_set "region_boundary" "0.7.0"
 }
 
 # ─── Dispatcher ─────────────────────────────────────────────────────────────
