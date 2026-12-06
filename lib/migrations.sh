@@ -500,20 +500,37 @@ migrate_0_4_0_deploy_every_skill() {
   nf_deploy_skills "$payload" "$novels" > /dev/null || return 1
 }
 
+migrate_backup_mem0_file() {
+  local file="$1"
+  local novels="$2"
+  local label="$3"
+  local backup
+
+  backup="$(nf_backup_path "$novels" "$label")" || return 1
+  mkdir -p "$(dirname "$backup")" || return 1
+  cp -p "$file" "$backup" || return 1
+  printf '%s\n' "$backup"
+}
+
 migrate_remove_mem0_credential() {
   local file="$1"
+  local novels="$2"
+  local label="$3"
+  local backup
 
   [[ -f "$file" ]] || return 0
   if grep -qE '^(export )?MEM0_API_KEY=' "$file"; then
+    backup="$(migrate_backup_mem0_file "$file" "$novels" "$label")" || return 1
     sed_i '/^export MEM0_API_KEY=/d' "$file" || return 1
     sed_i '/^MEM0_API_KEY=/d' "$file" || return 1
-    printf 'removed\n'
+    printf '%s\n' "$backup"
   fi
 }
 
 migrate_remove_mem0_config() {
   local config="$1"
-  local tmp
+  local novels="$2"
+  local tmp backup
 
   [[ -f "$config" ]] || return 0
   if ! jq -e . "$config" > /dev/null 2>&1; then
@@ -524,43 +541,71 @@ migrate_remove_mem0_config() {
     return 0
   fi
 
+  backup="$(migrate_backup_mem0_file "$config" "$novels" "opencode.json")" || return 1
   tmp="${config}.mem0-removal.$$"
   jq 'del(.mcp.mem0)' "$config" > "$tmp" || {
     rm -f "$tmp"
     return 1
   }
-  cp "$tmp" "$config" || {
+  mv "$tmp" "$config" || {
     rm -f "$tmp"
     return 1
   }
-  rm -f "$tmp"
-  printf 'removed\n'
+  printf '%s\n' "$backup"
+}
+
+migrate_mem0_tool_is_uv_owned() {
+  local listing
+
+  [[ -n "${NF_UV:-}" && -x "${NF_UV}" ]] || return 1
+  listing="$("${NF_UV}" tool list 2>/dev/null)" || return 1
+  case "$listing" in
+    mem0-mcp* | *$'\n'mem0-mcp*) return 0 ;;
+  esac
+  return 1
 }
 
 migrate_0_5_0_remove_mem0() {
   local novels="${NF_NOVELS_DIR:-${HOME}/novels}"
   local removed=false
-  local result
+  local result backups=""
 
   if [[ -e "${HOME}/.local/bin/mem0-mcp-server" ]]; then
-    rm -f "${HOME}/.local/bin/mem0-mcp-server" || return 1
+    if migrate_mem0_tool_is_uv_owned; then
+      if "${NF_UV}" tool uninstall mem0-mcp; then
+        log_info "Uninstalled the mem0-mcp tool that the forge installed through uv."
+        removed=true
+      else
+        log_warn "Could not uninstall mem0-mcp through uv; left ${HOME}/.local/bin/mem0-mcp-server in place."
+      fi
+    else
+      log_warn "Left ${HOME}/.local/bin/mem0-mcp-server in place because nothing records the forge installing it."
+    fi
+  fi
+  result="$(migrate_remove_mem0_config "${novels}/opencode.json" "$novels")" || return 1
+  if [[ -n "$result" ]]; then
+    backups="${backups}${result}"$'\n'
     removed=true
   fi
-  result="$(migrate_remove_mem0_config "${novels}/opencode.json")" || return 1
-  if [[ "$result" == removed ]]; then
+  result="$(migrate_remove_mem0_credential \
+    "${NF_SHELL_CONFIG}" "$novels" "$(basename "${NF_SHELL_CONFIG}")")" || return 1
+  if [[ -n "$result" ]]; then
+    backups="${backups}${result}"$'\n'
     removed=true
   fi
-  result="$(migrate_remove_mem0_credential "${NF_SHELL_CONFIG}")" || return 1
-  if [[ "$result" == removed ]]; then
-    removed=true
-  fi
-  result="$(migrate_remove_mem0_credential "${HOME}/.config/novel-forge/env")" || return 1
-  if [[ "$result" == removed ]]; then
+  result="$(migrate_remove_mem0_credential \
+    "${HOME}/.config/novel-forge/env" "$novels" "env")" || return 1
+  if [[ -n "$result" ]]; then
+    backups="${backups}${result}"$'\n'
     removed=true
   fi
 
   if [[ "$removed" == true ]]; then
-    log_info "Removed Mem0 binary, configuration, and stored credential because nothing in Novel Forge called it."
+    log_info "Removed Mem0 configuration and credential entries after preserving the original files."
+    while IFS= read -r result; do
+      [[ -n "$result" ]] || continue
+      log_warn "Mem0 migration backup: ${result}"
+    done <<< "$backups"
   fi
 }
 

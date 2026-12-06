@@ -69,6 +69,34 @@ pathlib.Path(sys.argv[2]).write_bytes(b"".join(
   nf_sha256 "$stripped"
 }
 
+nf_make_utf8_lifecycle_series() {
+  local series="${NF_NOVELS_DIR}/utf8-series"
+  local chapter="${series}/1-cafe/manuscript/chapter-01-resume.md"
+
+  mkdir -p "$(dirname "$chapter")"
+  printf '%s\n' 'name: UTF-8 Series' > "${series}/SERIES.yaml"
+  printf '%s\n' \
+    '---' \
+    'title: "Café — Résumé"' \
+    'author: "Ümlaut Ñoño"' \
+    'status: draft' \
+    'trailing: "日本語テキスト"' \
+    '---' \
+    '“Après the storm,” she said. 日本語の本文。' > "$chapter"
+}
+
+nf_backup_has_checksum() {
+  local directory="$1"
+  local expected="$2"
+  local file
+
+  while IFS= read -r file; do
+    [[ -n "$file" ]] || continue
+    [[ "$(nf_sha256 "$file")" == "$expected" ]] && return 0
+  done < <(find "$directory" -type f)
+  return 1
+}
+
 @test "a legacy install upgrades to the current framework version" {
   nf_fake_legacy_install
 
@@ -318,6 +346,37 @@ pathlib.Path(sys.argv[2]).write_bytes(b"".join(
   [[ "$output" == *"no payload directory"* ]]
 }
 
+@test "the Mem0 migration backs up edited files and preserves an unowned binary" {
+  local binary="${HOME}/.local/bin/mem0-mcp-server"
+  local env_file="${HOME}/.config/novel-forge/env"
+  local config="${NF_NOVELS_DIR}/opencode.json"
+  local binary_before shell_before env_before config_before
+  mkdir -p "$(dirname "$binary")" "$(dirname "$env_file")" "$NF_NOVELS_DIR"
+  printf '%s\n' 'author-provided executable' > "$binary"
+  printf '%s\n' 'export MEM0_API_KEY=secret' 'export KEEP=yes' > "$NF_SHELL_CONFIG"
+  printf '%s\n' 'MEM0_API_KEY=secret' 'HOME_SETTING=kept' > "$env_file"
+  printf '%s\n' '{"mcp":{"mem0":{"enabled":true},"author-server":{"enabled":true}}}' > "$config"
+  binary_before="$(nf_sha256 "$binary")"
+  shell_before="$(nf_sha256 "$NF_SHELL_CONFIG")"
+  env_before="$(nf_sha256 "$env_file")"
+  config_before="$(nf_sha256 "$config")"
+
+  run migrate_0_5_0_remove_mem0
+
+  [ "$status" -eq 0 ]
+  [ "$(nf_sha256 "$binary")" = "$binary_before" ]
+  grep -q '^export KEEP=yes$' "$NF_SHELL_CONFIG"
+  ! grep -q MEM0_API_KEY "$NF_SHELL_CONFIG"
+  grep -q '^HOME_SETTING=kept$' "$env_file"
+  ! grep -q MEM0_API_KEY "$env_file"
+  [ "$(jq -r '.mcp | has("mem0")' "$config")" = false ]
+  [ "$(jq -r '.mcp | has("author-server")' "$config")" = true ]
+  nf_backup_has_checksum "${NF_NOVELS_DIR}/.novel-forge/backups" "$shell_before"
+  nf_backup_has_checksum "${NF_NOVELS_DIR}/.novel-forge/backups" "$env_before"
+  nf_backup_has_checksum "${NF_NOVELS_DIR}/.novel-forge/backups" "$config_before"
+  [ -e "${HOME}/.local/bin/mem0-mcp-server" ]
+}
+
 @test "the lifecycle migration assigns states and records migration ledger entries" {
   nf_make_lifecycle_migration_series
 
@@ -345,6 +404,42 @@ pathlib.Path(sys.argv[2]).write_bytes(b"".join(
 
   [ "$(nf_hash_without_status "$first" first-after)" = "$first_before" ]
   [ "$(nf_hash_without_status "$second" second-after)" = "$second_before" ]
+}
+
+@test "the lifecycle migration uses byte offsets around UTF-8 status lines" {
+  nf_make_utf8_lifecycle_series
+  local chapter="${NF_NOVELS_DIR}/utf8-series/1-cafe/manuscript/chapter-01-resume.md"
+  local before_without_status before
+  before_without_status="$(nf_hash_without_status "$chapter" utf8-before)"
+  before="$(nf_sha256 "$chapter")"
+  [ "$(grep -c '^status:' "$chapter")" -eq 1 ]
+
+  migrate_0_6_0_document_lifecycle
+
+  [ "$(grep -c '^status:' "$chapter")" -eq 1 ]
+  grep -q '^status: imported$' "$chapter"
+  [ "$(nf_hash_without_status "$chapter" utf8-after)" = "$before_without_status" ]
+  [ "$(nf_sha256 "$chapter")" != "$before" ]
+}
+
+@test "a failed lifecycle rename leaves the original chapter byte-identical" {
+  nf_make_utf8_lifecycle_series
+  local chapter="${NF_NOVELS_DIR}/utf8-series/1-cafe/manuscript/chapter-01-resume.md"
+  local before
+  before="$(nf_sha256 "$chapter")"
+  nf_migration_parse_front_matter "$chapter"
+  mv() {
+    if [[ "$1" == "${chapter}.lifecycle."* && "$2" == "$chapter" ]]; then
+      return 1
+    fi
+    command mv "$@"
+  }
+
+  run nf_migration_write_status "$chapter" imported
+
+  [ "$status" -ne 0 ]
+  [ "$(nf_sha256 "$chapter")" = "$before" ]
+  [ -f "${chapter}.lifecycle.$$" ]
 }
 
 @test "the lifecycle migration reports and skips files without parseable front matter" {

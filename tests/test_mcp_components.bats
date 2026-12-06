@@ -110,21 +110,64 @@ teardown() {
   [ "$(cat "$log")" = $'system\nvalidator\nmcp\nkeys\nrepo\nwatcher\nservices\nverification\ncleanup\nmetadata\nfinish' ]
 }
 
-@test "the 0.5.0 migration removes every Mem0 install artifact" {
-  nf_load_upgrade_libs
+stage_mem0_install() {
   mkdir -p "${HOME}/.local/bin" "${HOME}/.config/novel-forge" "$NF_NOVELS_DIR"
   touch "${HOME}/.local/bin/mem0-mcp-server"
   printf 'export MEM0_API_KEY=secret\nexport KEEP=yes\n' > "$NF_SHELL_CONFIG"
   printf 'MEM0_API_KEY=secret\nHOME=%s\n' "$HOME" > "${HOME}/.config/novel-forge/env"
   printf '{"mcp":{"mem0":{"enabled":true},"author-server":{"enabled":true}}}\n' > "${NF_NOVELS_DIR}/opencode.json"
+}
+
+stub_uv_tool() {
+  mkdir -p "${NF_TEST_TMP}/bin"
+  cat > "${NF_TEST_TMP}/bin/uv" <<STUB
+#!/usr/bin/env bash
+if [[ "\$1" == tool && "\$2" == list ]]; then
+  printf '%s\n' "${1}"
+  exit 0
+fi
+if [[ "\$1" == tool && "\$2" == uninstall ]]; then
+  rm -f "${HOME}/.local/bin/mem0-mcp-server"
+  exit 0
+fi
+exit 1
+STUB
+  chmod +x "${NF_TEST_TMP}/bin/uv"
+  NF_UV="${NF_TEST_TMP}/bin/uv"
+}
+
+@test "the 0.5.0 migration withdraws Mem0 configuration and credentials" {
+  nf_load_upgrade_libs
+  stage_mem0_install
 
   run migrate_0_5_0_remove_mem0
 
   [ "$status" -eq 0 ]
-  [[ "$output" == *"nothing in Novel Forge called it"* ]]
-  [ ! -e "${HOME}/.local/bin/mem0-mcp-server" ]
   ! grep -q MEM0_API_KEY "$NF_SHELL_CONFIG"
   ! grep -q MEM0_API_KEY "${HOME}/.config/novel-forge/env"
+  grep -q KEEP "$NF_SHELL_CONFIG"
   [ "$(jq -r '.mcp | has("mem0")' "${NF_NOVELS_DIR}/opencode.json")" = false ]
   [ "$(jq -r '.mcp | has("author-server")' "${NF_NOVELS_DIR}/opencode.json")" = true ]
+}
+
+@test "the 0.5.0 migration uninstalls the Mem0 tool uv records as installed" {
+  nf_load_upgrade_libs
+  stage_mem0_install
+  stub_uv_tool 'mem0-mcp v0.2.1'
+
+  run migrate_0_5_0_remove_mem0
+
+  [ "$status" -eq 0 ]
+  [ ! -e "${HOME}/.local/bin/mem0-mcp-server" ]
+}
+
+@test "the 0.5.0 migration keeps a Mem0 binary no tool record claims" {
+  nf_load_upgrade_libs
+  stage_mem0_install
+  stub_uv_tool 'some-other-tool v1.0.0'
+
+  run migrate_0_5_0_remove_mem0
+
+  [ "$status" -eq 0 ]
+  [ -e "${HOME}/.local/bin/mem0-mcp-server" ]
 }
