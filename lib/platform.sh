@@ -259,6 +259,10 @@ nf_file_size() {
   stat -c%s "$1" 2>/dev/null || stat -f%z "$1" 2>/dev/null
 }
 
+nf_file_mode() {
+  stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"
+}
+
 # Job identifiers are generated, never derived from a dropped filename.
 # The output contains only lowercase hexadecimal characters and hyphens.
 nf_new_job_id() {
