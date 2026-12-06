@@ -182,6 +182,71 @@ make_installer_dir() {
   [ "$status" -ne 0 ]
 }
 
+@test "automatic same-version rerun invokes repair instead of returning early" {
+  mkdir -p "$NF_CONFIG_DIR"
+  printf 'framework_version=%s\n' "$NF_FRAMEWORK_VERSION" > "$NF_INSTALL_MARKER"
+
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="$NF_SETUP" NF_REPAIR_PROBE="${NF_TEST_TMP}/repair-ran" bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      run_repair() { : > "$NF_REPAIR_PROBE"; }
+      cmd_auto
+    '
+
+  [ "$status" -eq 0 ]
+  [ -f "${NF_TEST_TMP}/repair-ran" ]
+}
+
+@test "automatic same-version rerun propagates repair failure" {
+  mkdir -p "$NF_CONFIG_DIR"
+  printf 'framework_version=%s\n' "$NF_FRAMEWORK_VERSION" > "$NF_INSTALL_MARKER"
+
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="$NF_SETUP" bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      run_repair() { return 73; }
+      cmd_auto
+    '
+
+  [ "$status" -eq 73 ]
+}
+
+@test "repair called as a condition still stops on an inner deployment failure" {
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="$NF_SETUP" NF_SERVICE_PROBE="${NF_TEST_TMP}/services-ran" bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      run_preflight_checks() { :; }
+      resolve_optional_components() { :; }
+      install_system_deps() { :; }
+      install_mcp_servers() { :; }
+      configure_api_keys() { :; }
+      check_validator_install() { :; }
+      configure_git_identity() { :; }
+      git() { return 0; }
+      nf_deploy_file() { [[ "$3" == AGENTS.md ]] && return 66; return 0; }
+      nf_deploy_skills() { printf "7\n"; }
+      nf_region_boundary_enable_allowed() { :; }
+      nf_create_series_staging() { :; }
+      install_opencode_json() { :; }
+      install_watcher() { :; }
+      install_services() { : > "$NF_SERVICE_PROBE"; }
+      run_install_verification() { :; }
+      nf_cleanup_shell_secrets() { :; }
+      record_install_metadata() { :; }
+      if run_repair; then
+        exit 0
+      else
+        exit $?
+      fi
+    '
+
+  [ "$status" -ne 0 ]
+  [ ! -e "${NF_TEST_TMP}/services-ran" ]
+}
+
 @test "the installer directory guard rejects the home directory" {
   make_installer_dir "${HOME}"
   guard "${HOME}"
