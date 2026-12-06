@@ -56,7 +56,11 @@ shell_sources() {
     "${REPO_ROOT}/lib/confirm.sh" \
     "${REPO_ROOT}/lib/promotion.sh" \
     "${REPO_ROOT}/lib/untrusted.sh" \
+    "${REPO_ROOT}/lib/secrets.sh" \
+    "${REPO_ROOT}/lib/secret_validation.sh" \
+    "${REPO_ROOT}/lib/verification.sh" \
     "${REPO_ROOT}/tests/check-mcp-components.sh" \
+    "${REPO_ROOT}/tests/check-validator-rule-docs.sh" \
     "${REPO_ROOT}/pins.env" \
     "${REPO_ROOT}/tests/helpers/common.bash" \
     "${REPO_ROOT}/tests/helpers/fixtures.bash" \

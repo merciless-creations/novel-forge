@@ -98,13 +98,15 @@ teardown() {
     setup_novels_repo() { printf "repo\n" >> "$NF_STEP_LOG"; }
     install_watcher() { printf "watcher\n" >> "$NF_STEP_LOG"; }
     install_services() { printf "services\n" >> "$NF_STEP_LOG"; }
+    run_install_verification() { printf "verification\n" >> "$NF_STEP_LOG"; }
+    nf_cleanup_shell_secrets() { printf "cleanup\n" >> "$NF_STEP_LOG"; }
     record_install_metadata() { printf "metadata\n" >> "$NF_STEP_LOG"; }
     finish() { printf "finish\n" >> "$NF_STEP_LOG"; }
     fresh_install
   '
 
   [ "$status" -eq 0 ]
-  [ "$(cat "$log")" = $'system\nmcp\nkeys\nrepo\nwatcher\nservices\nmetadata\nfinish' ]
+  [ "$(cat "$log")" = $'system\nmcp\nkeys\nrepo\nwatcher\nservices\nverification\ncleanup\nmetadata\nfinish' ]
 }
 
 @test "the 0.5.0 migration removes every Mem0 install artifact" {
