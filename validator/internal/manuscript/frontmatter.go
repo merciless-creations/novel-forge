@@ -17,11 +17,12 @@ var requiredFields = []string{"title", "chapter", "story", "series", "part", "po
 
 func Parse(path string, data []byte, constraints map[string][]string) (Chapter, []Problem) {
 	chapter := Chapter{Path: path}
-	frontMatter, body, err := splitFrontMatter(data)
+	frontMatter, body, bodyLine, err := splitFrontMatter(data)
 	if err != nil {
 		return chapter, []Problem{{Rule: "frontmatter.malformed", Line: 1, Column: 1, Matched: filepath.Base(path), Message: err.Error()}}
 	}
 	chapter.Body = body
+	chapter.BodyLine = bodyLine
 	document, err := yamlmini.Parse(frontMatter)
 	if err != nil {
 		line := yamlErrorLine(err) + 1
@@ -39,18 +40,18 @@ func Parse(path string, data []byte, constraints map[string][]string) (Chapter, 
 	return chapter, problems
 }
 
-func splitFrontMatter(data []byte) ([]byte, string, error) {
+func splitFrontMatter(data []byte) ([]byte, string, int, error) {
 	normalized := strings.ReplaceAll(string(data), "\r\n", "\n")
 	lines := strings.Split(normalized, "\n")
 	if len(lines) == 0 || lines[0] != "---" {
-		return nil, "", fmt.Errorf("front matter must begin with ---")
+		return nil, "", 0, fmt.Errorf("front matter must begin with ---")
 	}
 	for index := 1; index < len(lines); index++ {
 		if lines[index] == "---" {
-			return []byte(strings.Join(lines[1:index], "\n")), strings.Join(lines[index+1:], "\n"), nil
+			return []byte(strings.Join(lines[1:index], "\n")), strings.Join(lines[index+1:], "\n"), index + 2, nil
 		}
 	}
-	return nil, "", fmt.Errorf("front matter has no closing --- delimiter")
+	return nil, "", 0, fmt.Errorf("front matter has no closing --- delimiter")
 }
 
 func validateFields(document *yamlmini.Node, constraints map[string][]string) []Problem {

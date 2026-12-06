@@ -30,3 +30,29 @@ func Test_LoadTerms_reads_character_names_locked_terms_and_variants(t *testing.T
 		t.Fatalf("Skyfire term = %#v", terms[2])
 	}
 }
+
+func Test_LoadCharacterNames_reads_names_aliases_and_titles_from_canon(t *testing.T) {
+	root, err := filepath.Abs("testdata")
+	if err != nil {
+		t.Fatalf("fixture root: %v", err)
+	}
+	manifest := series.Manifest{Root: root, References: []series.Reference{{
+		Key: "canon.characters", Relative: "canon/characters.md", Absolute: filepath.Join(root, "canon", "characters.md"),
+	}}}
+
+	names, available, err := canon.LoadCharacterNames(manifest)
+	if err != nil {
+		t.Fatalf("LoadCharacterNames(): %v", err)
+	}
+
+	if !available {
+		t.Fatal("canon names reported unavailable")
+	}
+	want := map[string]bool{"Mara Vale": true, "Mara": true, "Vale": true, "Ash": true, "M. Vale": true, "Captain": true}
+	for _, name := range names {
+		delete(want, name)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing names = %#v; loaded = %#v", want, names)
+	}
+}

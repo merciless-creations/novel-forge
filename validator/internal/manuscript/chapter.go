@@ -20,4 +20,5 @@ type Chapter struct {
 	DeclaredWordCount int
 	HasWordCount      bool
 	Body              string
+	BodyLine          int
 }
