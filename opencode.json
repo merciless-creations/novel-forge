@@ -16,16 +16,6 @@
       },
       "enabled": true
     },
-    "mem0": {
-      "type": "local",
-      "command": [
-        "mem0-mcp-server"
-      ],
-      "environment": {
-        "MEM0_API_KEY": "{env:MEM0_API_KEY}"
-      },
-      "enabled": true
-    },
     "ai-writers-workshop": {
       "type": "local",
       "command": [

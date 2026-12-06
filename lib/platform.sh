@@ -211,7 +211,7 @@ NF_SERVICE_MANAGER="$(detect_service_manager)"
 NF_MCP_DIR="${HOME}/.local/share/mcp-servers"
 NF_GRAPHITI_DIR="${NF_MCP_DIR}/graphiti"
 NF_WRITERS_WORKSHOP_DIR="${NF_MCP_DIR}/ai_writers_workshop"
-NF_MEM0_BIN="${HOME}/.local/bin/mem0-mcp-server"
+NF_FALKORDB_LABEL="com.novel-forge.component=falkordb"
 
 # Service file locations
 if [[ "$NF_SERVICE_MANAGER" == "systemd" ]]; then

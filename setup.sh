@@ -3,10 +3,10 @@
 #
 # This script sets up everything a non-technical novel author needs:
 #   1. System dependencies (Docker, pandoc, unzip, file watcher, notifications)
-#   2. FalkorDB (graph database for knowledge graph)
-#   3. uv (Python package manager)
-#   4. MCP servers (Graphiti, Mem0, AI Writers Workshop)
-#   5. API keys (OpenAI, Mem0)
+#   2. Optional FalkorDB + Graphiti knowledge graph
+#   3. Optional uv (Graphiti's Python package manager)
+#   4. Optional MCP servers (Graphiti, AI Writers Workshop)
+#   5. API keys (OpenAI, when Graphiti is selected)
 #   6. Git repository for the author's novels
 #   7. OpenCode configuration (opencode.json, AGENTS.md, skills, templates)
 #   8. Background services (watcher daemon + OpenCode web server)
@@ -19,6 +19,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NF_PAYLOAD_DIR="${SCRIPT_DIR}/templates"
+NF_COMPONENT_INVENTORY="${SCRIPT_DIR}/mcp-components.conf"
 # shellcheck source=pins.env
 source "${SCRIPT_DIR}/pins.env"
 source "${SCRIPT_DIR}/lib/platform.sh"
@@ -35,6 +36,22 @@ NF_OPENCODE_PORT="${NF_OPENCODE_PORT:-4096}"
 NF_DROPZONE="${NF_DROPZONE:-${HOME}/DropZone}"
 NF_NOVELS_DIR_EXPLICIT=false
 NF_ACTION=auto
+NF_WITH_GRAPHITI=false
+NF_WITH_WRITERS_WORKSHOP=false
+
+nf_component_classification() {
+  local wanted="$1"
+  local component classification rest
+
+  while IFS='|' read -r component classification rest; do
+    if [[ "$component" == "$wanted" ]]; then
+      printf '%s\n' "$classification"
+      return 0
+    fi
+  done < "${NF_COMPONENT_INVENTORY}"
+
+  return 1
+}
 
 usage() {
   echo "Usage: bash setup.sh [OPTIONS]"
@@ -51,6 +68,9 @@ usage() {
   echo "  --novels-dir DIR   Where to create/use your novels repo (default: ~/novels)"
   echo "  --port PORT        OpenCode web server port (default: 4096)"
   echo "  --dropzone DIR     Where to drop zip files (default: ~/DropZone)"
+  echo "  --with-graphiti    Install the experimental Graphiti memory component"
+  echo "  --with-ai-writers-workshop"
+  echo "                     Install the AI Writers Workshop reference component"
   echo "  --help, -h         Show this help message"
   echo ""
   echo "Installations made before version markers existed are found at the default"
@@ -71,6 +91,14 @@ while [[ $# -gt 0 ]]; do
     --dropzone)
       NF_DROPZONE="$2"
       shift 2
+      ;;
+    --with-graphiti)
+      NF_WITH_GRAPHITI=true
+      shift
+      ;;
+    --with-ai-writers-workshop)
+      NF_WITH_WRITERS_WORKSHOP=true
+      shift
       ;;
     --status)
       NF_ACTION=status
@@ -216,6 +244,72 @@ preflight() {
     exit 0
   fi
   echo ""
+}
+
+offer_optional_component() {
+  local component="$1"
+  local title="$2"
+  local provides="$3"
+  local requires="$4"
+  local limitation="$5"
+  local result_var="$6"
+  local classification
+
+  classification="$(nf_component_classification "$component")" || {
+    log_error "${component} is absent from ${NF_COMPONENT_INVENTORY}."
+    return 1
+  }
+  if [[ "$classification" != optional ]]; then
+    log_error "${component} is classified as ${classification}, not optional."
+    return 1
+  fi
+
+  echo ""
+  log_info "Optional component: ${title}"
+  log_info "Provides: ${provides}"
+  log_info "Requires: ${requires}"
+  log_warn "Limitation: ${limitation}"
+  if prompt_yes_no "Install ${title}?" n; then
+    printf -v "$result_var" '%s' true
+  else
+    printf -v "$result_var" '%s' false
+  fi
+}
+
+resolve_optional_components() {
+  if [[ -d "${NF_GRAPHITI_DIR}" ]]; then
+    NF_WITH_GRAPHITI=true
+    log_info "Keeping the existing Graphiti Memory MCP installation."
+  elif [[ "$NF_WITH_GRAPHITI" != true ]]; then
+    if [[ -t 0 ]]; then
+      offer_optional_component \
+        graphiti-memory \
+        "Graphiti Memory MCP" \
+        "cross-session editorial memory containing imported manuscript content" \
+        "Docker, FalkorDB, uv, and an OpenAI API key" \
+        "upstream documents this as an experimental reference implementation with no authentication, no authorization, and no prompt-injection protection" \
+        NF_WITH_GRAPHITI || return 1
+    else
+      log_info "Graphiti Memory MCP declined (non-interactive install; use --with-graphiti to select it)."
+    fi
+  fi
+
+  if [[ -d "${NF_WRITERS_WORKSHOP_DIR}" ]]; then
+    NF_WITH_WRITERS_WORKSHOP=true
+    log_info "Keeping the existing AI Writers Workshop MCP installation."
+  elif [[ "$NF_WITH_WRITERS_WORKSHOP" != true ]]; then
+    if [[ -t 0 ]]; then
+      offer_optional_component \
+        ai-writers-workshop \
+        "AI Writers Workshop MCP" \
+        "read-only narrative pattern, archetype, and plotline references" \
+        "Python 3 and a pinned repository checkout" \
+        "Novel Forge treats it as a first-party component, but its public maintenance is not established" \
+        NF_WITH_WRITERS_WORKSHOP || return 1
+    else
+      log_info "AI Writers Workshop MCP declined (non-interactive install; use --with-ai-writers-workshop to select it)."
+    fi
+  fi
 }
 
 # ─── Step 1: System Dependencies ───────────────────────────────────────────
@@ -379,26 +473,44 @@ create_falkordb_action() {
   docker run -d \
     --name falkordb \
     --restart unless-stopped \
-    -p 6379:6379 \
+    --label "${NF_FALKORDB_LABEL}" \
+    --mount source=novel-forge-falkordb-data,target=/var/lib/falkordb/data \
+    -p 127.0.0.1:6379:6379 \
     "${NF_FALKORDB_IMAGE}"
 }
 
+framework_falkordb_container() {
+  docker ps -a \
+    --filter "label=${NF_FALKORDB_LABEL}" \
+    --format '{{.ID}}' | awk 'NR == 1 { print; exit }'
+}
+
 check_falkordb_running() {
-  if ! docker ps --format '{{.Names}}' | grep -q '^falkordb$'; then
+  local container
+
+  container="$(framework_falkordb_container)"
+  if [[ -z "$container" ]] ||
+     ! docker ps --filter "id=${container}" --format '{{.ID}}' | grep -q .; then
     log_error "FalkorDB is not running after installation."
-    log_error "Run 'docker logs falkordb', correct the reported error, then re-run setup."
+    log_error "Inspect the container carrying label ${NF_FALKORDB_LABEL}, then re-run setup."
     return 1
   fi
 }
 
 set_falkordb_restart_policy_action() {
-  docker update --restart unless-stopped falkordb
+  local container
+  container="$(framework_falkordb_container)"
+  [[ -n "$container" ]] || return 1
+  docker update --restart unless-stopped "$container"
 }
 
 check_falkordb_restart_policy() {
   local policy
 
-  policy="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' falkordb)" || return 1
+  local container
+  container="$(framework_falkordb_container)"
+  [[ -n "$container" ]] || return 1
+  policy="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$container")" || return 1
   if [[ "$policy" != "unless-stopped" ]]; then
     log_error "FalkorDB restart policy is '${policy:-unset}', not 'unless-stopped'."
     log_error "Run 'docker update --restart unless-stopped falkordb', then re-run setup."
@@ -438,7 +550,9 @@ install_docker_falkordb() {
   check_docker_running || return 1
   log_ok "Docker running"
 
-  if ! docker ps -a --format '{{.Names}}' | grep -q '^falkordb$'; then
+  local container
+  container="$(framework_falkordb_container)"
+  if [[ -z "$container" ]]; then
     log_info "Creating FalkorDB container..."
     resolve_falkordb_image || return 1
     create_falkordb_action || {
@@ -449,9 +563,9 @@ install_docker_falkordb() {
     check_falkordb_running || return 1
     check_falkordb_restart_policy || return 1
     log_ok "FalkorDB container created and running"
-  elif ! docker ps --format '{{.Names}}' | grep -q '^falkordb$'; then
+  elif ! docker ps --filter "id=${container}" --format '{{.ID}}' | grep -q .; then
     log_info "Starting existing FalkorDB container..."
-    docker start falkordb || {
+    docker start "$container" || {
       log_error "FalkorDB could not be started."
       log_error "Run 'docker logs falkordb', correct the reported error, then re-run setup."
       return 1
@@ -601,39 +715,6 @@ install_graphiti_component() {
   log_ok "Graphiti Memory MCP installed"
 }
 
-install_mem0_action() {
-  NF_INSTALL_STRATEGY=""
-  if "${NF_UV}" tool install "${NF_MEM0_PACKAGE}@${NF_MEM0_VERSION}"; then
-    NF_INSTALL_STRATEGY="uv tool install"
-    return 0
-  fi
-
-  log_warn "Mem0 uv tool installation failed; trying user pip installation."
-  if python3 -m pip install --user "${NF_MEM0_PACKAGE}==${NF_MEM0_VERSION}"; then
-    NF_INSTALL_STRATEGY="python3 -m pip --user"
-    return 0
-  fi
-  log_error "Mem0 MCP failed with both package installation strategies."
-  log_error "Review the package errors above, correct Python or network access, then re-run setup."
-  return 1
-}
-
-check_mem0_install() {
-  if [[ ! -x "${NF_MEM0_BIN}" ]] && ! command -v mem0-mcp-server > /dev/null 2>&1; then
-    log_error "Mem0 MCP executable was not found after installation."
-    log_error "Ensure ${HOME}/.local/bin is writable and on PATH, then re-run setup."
-    return 1
-  fi
-}
-
-install_mem0_component() {
-  log_info "Installing Mem0 MCP server..."
-  install_mem0_action || return 1
-  check_mem0_install || return 1
-  log_info "Mem0 installation strategy: ${NF_INSTALL_STRATEGY}"
-  log_ok "Mem0 MCP installed"
-}
-
 check_writers_workshop_install() {
   check_pinned_repo "AI Writers Workshop MCP" "${NF_WRITERS_WORKSHOP_DIR}" \
     "${NF_WRITERS_WORKSHOP_REF}" || return 1
@@ -655,27 +736,30 @@ install_writers_workshop_component() {
 install_mcp_servers() {
   log_info "Step 4/8: Installing MCP servers..."
 
-  mkdir -p "${NF_MCP_DIR}"
-
-  if [[ ! -d "${NF_GRAPHITI_DIR}" ]]; then
-    install_graphiti_component || return 1
-  else
-    check_graphiti_install || return 1
-    log_ok "Graphiti Memory MCP already installed"
+  if [[ "$NF_WITH_GRAPHITI" == true || "$NF_WITH_WRITERS_WORKSHOP" == true ]]; then
+    mkdir -p "${NF_MCP_DIR}"
   fi
 
-  if [[ ! -f "${NF_MEM0_BIN}" ]] && ! command -v mem0-mcp-server &>/dev/null; then
-    install_mem0_component || return 1
+  if [[ "$NF_WITH_GRAPHITI" == true ]]; then
+    if [[ ! -d "${NF_GRAPHITI_DIR}" ]]; then
+      install_graphiti_component || return 1
+    else
+      check_graphiti_install || return 1
+      log_ok "Graphiti Memory MCP already installed"
+    fi
   else
-    check_mem0_install || return 1
-    log_ok "Mem0 MCP already installed"
+    log_info "Graphiti Memory MCP declined"
   fi
 
-  if [[ ! -d "${NF_WRITERS_WORKSHOP_DIR}" ]]; then
-    install_writers_workshop_component || return 1
+  if [[ "$NF_WITH_WRITERS_WORKSHOP" == true ]]; then
+    if [[ ! -d "${NF_WRITERS_WORKSHOP_DIR}" ]]; then
+      install_writers_workshop_component || return 1
+    else
+      check_writers_workshop_install || return 1
+      log_ok "AI Writers Workshop MCP already installed"
+    fi
   else
-    check_writers_workshop_install || return 1
-    log_ok "AI Writers Workshop MCP already installed"
+    log_info "AI Writers Workshop MCP declined"
   fi
 
   echo ""
@@ -686,14 +770,13 @@ install_mcp_servers() {
 configure_api_keys() {
   log_info "Step 5/8: Configuring API keys..."
   echo ""
-  log_info "Novel Forge needs API keys for its AI features."
+  log_info "Optional AI components may need provider credentials."
   log_info "These will be stored in your shell config: ${NF_SHELL_CONFIG}"
   echo ""
 
   local need_reload=false
 
-  # OpenAI API Key
-  if [[ -z "${OPENAI_API_KEY:-}" ]]; then
+  if [[ "$NF_WITH_GRAPHITI" == true && -z "${OPENAI_API_KEY:-}" ]]; then
     log_info "An OpenAI API key is required for the knowledge graph."
     log_info "Get one at: https://platform.openai.com/api-keys"
     echo ""
@@ -712,34 +795,8 @@ configure_api_keys() {
     else
       log_warn "Skipped OpenAI API key — knowledge graph features will not work"
     fi
-  else
+  elif [[ "$NF_WITH_GRAPHITI" == true ]]; then
     log_ok "OpenAI API key already set"
-  fi
-
-  # Mem0 API Key
-  if [[ -z "${MEM0_API_KEY:-}" ]]; then
-    echo ""
-    log_info "A Mem0 API key is needed for memory features."
-    log_info "Get one at: https://app.mem0.ai/dashboard/api-keys"
-    echo ""
-    local mem0_key
-    prompt_secret "Enter your Mem0 API key (m0-...)" mem0_key
-
-    if [[ -n "$mem0_key" ]]; then
-      # Only add the header if we didn't just add it
-      if [[ "$need_reload" != true ]]; then
-        echo "" >> "${NF_SHELL_CONFIG}"
-        echo "# Novel Forge API keys" >> "${NF_SHELL_CONFIG}"
-      fi
-      echo "export MEM0_API_KEY=\"${mem0_key}\"" >> "${NF_SHELL_CONFIG}"
-      export MEM0_API_KEY="$mem0_key"
-      need_reload=true
-      log_ok "Mem0 API key saved"
-    else
-      log_warn "Skipped Mem0 API key — memory features will not work"
-    fi
-  else
-    log_ok "Mem0 API key already set"
   fi
 
   if [[ "$need_reload" == true ]]; then
@@ -766,7 +823,6 @@ generate_env_file() {
     echo "# Novel Forge service environment — auto-generated by setup.sh"
     echo "# Do not edit manually; re-run setup.sh to regenerate."
     [[ -n "${OPENAI_API_KEY:-}" ]] && echo "OPENAI_API_KEY=${OPENAI_API_KEY}"
-    [[ -n "${MEM0_API_KEY:-}" ]] && echo "MEM0_API_KEY=${MEM0_API_KEY}"
     echo "HOME=${HOME}"
     echo "PATH=${HOME}/.opencode/bin:${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin"
   } > "$env_file"
@@ -936,16 +992,6 @@ install_opencode_json() {
       "environment": {
         "OPENAI_API_KEY": "{env:OPENAI_API_KEY}",
         "FALKORDB_URI": "redis://localhost:6379"
-      },
-      "enabled": true
-    },
-    "mem0": {
-      "type": "local",
-      "command": [
-        "${NF_MEM0_BIN}"
-      ],
-      "environment": {
-        "MEM0_API_KEY": "{env:MEM0_API_KEY}"
       },
       "enabled": true
     },
@@ -1230,9 +1276,12 @@ record_install_metadata() {
 
 fresh_install() {
   preflight
+  resolve_optional_components
   install_system_deps
-  install_docker_falkordb
-  install_uv
+  if [[ "$NF_WITH_GRAPHITI" == true ]]; then
+    install_docker_falkordb
+    install_uv
+  fi
   install_mcp_servers
   configure_api_keys
   setup_novels_repo

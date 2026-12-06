@@ -13,6 +13,7 @@ NF_MIGRATIONS=(
   "0.2.0:migrate_0_2_0_adopt_install_marker"
   "0.3.0:migrate_0_3_0_transactional_inbox"
   "0.4.0:migrate_0_4_0_deploy_every_skill"
+  "0.5.0:migrate_0_5_0_trim_mcp_provisioning"
 )
 
 migrate_0_2_0_adopt_install_marker() {
@@ -222,4 +223,185 @@ migrate_0_4_0_deploy_every_skill() {
   nf_deploy_file "${payload}/AGENTS.md" "$novels" "AGENTS.md" || return 1
   nf_deploy_file "${payload}/AI Prompt.md" "$novels" "AI Prompt.md" || return 1
   nf_deploy_skills "$payload" "$novels" > /dev/null || return 1
+}
+
+migrate_remove_mem0_credential() {
+  local file="$1"
+
+  [[ -f "$file" ]] || return 0
+  if grep -qE '^(export )?MEM0_API_KEY=' "$file"; then
+    sed_i '/^export MEM0_API_KEY=/d' "$file" || return 1
+    sed_i '/^MEM0_API_KEY=/d' "$file" || return 1
+    printf 'removed\n'
+  fi
+}
+
+migrate_remove_mem0_config() {
+  local config="$1"
+  local tmp
+
+  [[ -f "$config" ]] || return 0
+  if ! jq -e . "$config" > /dev/null 2>&1; then
+    log_error "Cannot remove Mem0 from invalid JSON at ${config}."
+    return 1
+  fi
+  if ! jq -e '.mcp | type == "object" and has("mem0")' "$config" > /dev/null; then
+    return 0
+  fi
+
+  tmp="${config}.mem0-removal.$$"
+  jq 'del(.mcp.mem0)' "$config" > "$tmp" || {
+    rm -f "$tmp"
+    return 1
+  }
+  cp "$tmp" "$config" || {
+    rm -f "$tmp"
+    return 1
+  }
+  rm -f "$tmp"
+  printf 'removed\n'
+}
+
+migrate_0_5_0_remove_mem0() {
+  local novels="${NF_NOVELS_DIR:-${HOME}/novels}"
+  local removed=false
+  local result
+
+  if [[ -e "${HOME}/.local/bin/mem0-mcp-server" ]]; then
+    rm -f "${HOME}/.local/bin/mem0-mcp-server" || return 1
+    removed=true
+  fi
+  result="$(migrate_remove_mem0_config "${novels}/opencode.json")" || return 1
+  if [[ "$result" == removed ]]; then
+    removed=true
+  fi
+  result="$(migrate_remove_mem0_credential "${NF_SHELL_CONFIG}")" || return 1
+  if [[ "$result" == removed ]]; then
+    removed=true
+  fi
+  result="$(migrate_remove_mem0_credential "${HOME}/.config/novel-forge/env")" || return 1
+  if [[ "$result" == removed ]]; then
+    removed=true
+  fi
+
+  if [[ "$removed" == true ]]; then
+    log_info "Removed Mem0 binary, configuration, and stored credential because nothing in Novel Forge called it."
+  fi
+}
+
+migrate_falkordb_container() {
+  local container
+
+  container="$(docker ps -aq --filter "label=${NF_FALKORDB_LABEL}" | awk 'NR == 1 { print; exit }')"
+  if [[ -z "$container" ]]; then
+    container="$(docker ps -aq --filter 'name=^/falkordb$' | awk 'NR == 1 { print; exit }')"
+  fi
+  printf '%s\n' "$container"
+}
+
+migrate_0_5_0_rebind_falkordb() {
+  local container host_ip labeled
+  local mount_type volume_name mount_source mount_spec
+  local old_name backup_name new_container
+  local snapshot seed_name
+
+  [[ -n "${NF_FALKORDB_IMAGE:-}" ]] || return 0
+  command -v docker > /dev/null 2>&1 || return 0
+
+  container="$(migrate_falkordb_container)" || return 1
+  [[ -n "$container" ]] || return 0
+
+  host_ip="$(docker inspect --format '{{(index (index .HostConfig.PortBindings "6379/tcp") 0).HostIp}}' "$container")" || return 1
+  labeled="$(docker inspect --format '{{index .Config.Labels "com.novel-forge.component"}}' "$container")" || return 1
+  if [[ "$host_ip" == "127.0.0.1" && "$labeled" == "falkordb" ]]; then
+    return 0
+  fi
+
+  mount_type="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/falkordb/data"}}{{.Type}}{{end}}{{end}}' "$container")" || return 1
+  volume_name="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/falkordb/data"}}{{.Name}}{{end}}{{end}}' "$container")" || return 1
+  mount_source="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/falkordb/data"}}{{.Source}}{{end}}{{end}}' "$container")" || return 1
+
+  case "$mount_type" in
+    volume)
+      [[ -n "$volume_name" ]] || return 1
+      mount_spec="source=${volume_name},target=/var/lib/falkordb/data"
+      ;;
+    bind)
+      [[ -n "$mount_source" ]] || return 1
+      mount_spec="type=bind,source=${mount_source},target=/var/lib/falkordb/data"
+      ;;
+    *)
+      snapshot="${NF_CONFIG_DIR:?}/migrations/falkordb-0.5.0.$$"
+      volume_name="novel-forge-falkordb-data"
+      seed_name="novel-forge-falkordb-seed-$$"
+      mkdir -p "$snapshot" || return 1
+      docker cp "${container}:/var/lib/falkordb/data/." "$snapshot" || return 1
+      docker volume create "$volume_name" > /dev/null || return 1
+      docker create \
+        --name "$seed_name" \
+        --mount "source=${volume_name},target=/var/lib/falkordb/data" \
+        "${NF_FALKORDB_IMAGE}" > /dev/null || return 1
+      if ! docker cp "${snapshot}/." "${seed_name}:/var/lib/falkordb/data"; then
+        docker rm "$seed_name" > /dev/null || true
+        return 1
+      fi
+      docker rm "$seed_name" > /dev/null || return 1
+      rm -rf -- "$snapshot"
+      mount_spec="source=${volume_name},target=/var/lib/falkordb/data"
+      ;;
+  esac
+
+  old_name="$(docker inspect --format '{{.Name}}' "$container")" || return 1
+  old_name="${old_name#/}"
+  backup_name="${old_name}-pre-0-5-0"
+
+  docker stop "$container" > /dev/null || return 1
+  docker rename "$container" "$backup_name" || {
+    docker start "$container" > /dev/null || true
+    return 1
+  }
+
+  if ! new_container="$(docker run -d \
+    --name falkordb \
+    --restart unless-stopped \
+    --label "${NF_FALKORDB_LABEL}" \
+    --mount "$mount_spec" \
+    -p 127.0.0.1:6379:6379 \
+    "${NF_FALKORDB_IMAGE}")"; then
+    docker rename "$backup_name" "$old_name" || return 1
+    docker start "$old_name" > /dev/null || return 1
+    return 1
+  fi
+
+  if ! docker ps --filter "id=${new_container}" --format '{{.ID}}' | grep -q .; then
+    docker rm -f "$new_container" > /dev/null || true
+    docker rename "$backup_name" "$old_name" || return 1
+    docker start "$old_name" > /dev/null || return 1
+    return 1
+  fi
+
+  docker rm "$backup_name" > /dev/null || return 1
+  log_info "Rebound FalkorDB to loopback. Remote access is no longer possible because the unauthenticated store is local-only."
+}
+
+migrate_0_5_0_deploy_optional_mcp_instructions() {
+  local novels="${NF_NOVELS_DIR:-${HOME}/novels}"
+  local payload="${NF_PAYLOAD_DIR:-}"
+
+  [[ -d "$novels" ]] || return 0
+  if [[ -z "$payload" || ! -d "${payload}/skills" ]]; then
+    echo "migrate_0_5_0: no payload directory at '${payload}/skills'" >&2
+    return 1
+  fi
+
+  nf_deploy_reset
+  nf_deploy_file "${payload}/AGENTS.md" "$novels" "AGENTS.md" || return 1
+  nf_deploy_file "${payload}/skills/story-memory/SKILL.md" "$novels" ".opencode/skills/story-memory/SKILL.md" || return 1
+  nf_deploy_file "${payload}/skills/narrative-workshop/SKILL.md" "$novels" ".opencode/skills/narrative-workshop/SKILL.md" || return 1
+}
+
+migrate_0_5_0_trim_mcp_provisioning() {
+  migrate_0_5_0_remove_mem0 || return 1
+  migrate_0_5_0_rebind_falkordb || return 1
+  migrate_0_5_0_deploy_optional_mcp_instructions
 }
