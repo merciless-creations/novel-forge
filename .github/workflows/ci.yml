@@ -67,6 +67,11 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install bats-core
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.4"
+          cache: false
+
       - name: Report shell versions
         run: |
           bash --version | head -1
@@ -87,6 +92,18 @@ jobs:
 
       - name: Unit tests
         run: ./tests/run-tests.sh unit
+
+  container:
+    name: End-to-end install
+    runs-on: ubuntu-latest
+    # Linux only: the target drives systemd user units, which is the step the
+    # sandboxed unit suites cannot reach. macOS launchd has no equivalent
+    # disposable image, so that half stays covered by the bats suites.
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the installer in a throwaway image
+        run: ./tests/run-tests.sh container
 
   validator:
     name: Validator (${{ matrix.os }})

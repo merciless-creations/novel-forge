@@ -9,6 +9,7 @@
 #   ./tests/run-tests.sh            # lint + unit tests
 #   ./tests/run-tests.sh lint       # static analysis only
 #   ./tests/run-tests.sh unit       # bats suites only
+#   ./tests/run-tests.sh container  # end-to-end install in a throwaway image
 
 set -euo pipefail
 
@@ -61,9 +62,11 @@ shell_sources() {
     "${REPO_ROOT}/lib/verification.sh" \
     "${REPO_ROOT}/tests/check-mcp-components.sh" \
     "${REPO_ROOT}/tests/check-validator-rule-docs.sh" \
+    "${REPO_ROOT}/tests/container-install.sh" \
     "${REPO_ROOT}/pins.env" \
     "${REPO_ROOT}/tests/helpers/common.bash" \
     "${REPO_ROOT}/tests/helpers/fixtures.bash" \
+    "${REPO_ROOT}/tests/helpers/canon.bash" \
     "${REPO_ROOT}/tests/run-tests.sh"
 }
 
@@ -157,6 +160,7 @@ run_unit() {
   heading "Unit tests"
 
   require_tool bats "apt-get install bats  |  brew install bats-core" || return 1
+  require_tool go "https://go.dev/dl/  (the promotion gate suite builds the validator)" || return 1
 
   local -a suites=()
   local suite
@@ -185,6 +189,11 @@ run_unit() {
   return $status
 }
 
+run_container() {
+  heading "Container install"
+  "${REPO_ROOT}/tests/container-install.sh"
+}
+
 main() {
   local target="${1:-all}"
   local status=0
@@ -193,18 +202,25 @@ main() {
     lint) run_lint || status=1 ;;
     checks) run_checks || status=1 ;;
     unit) run_unit || status=1 ;;
+    container) run_container || status=1 ;;
     all)
       run_lint || status=1
       run_checks || status=1
       run_unit || status=1
       ;;
     -h | --help)
-      say "Usage: ${BASH_SOURCE[0]##*/} [all|lint|checks|unit]"
+      say "Usage: ${BASH_SOURCE[0]##*/} [all|lint|checks|unit|container]"
+      say ""
+      say "  all        lint, repository checks, and unit suites (default)"
+      say "  container  end-to-end install in a disposable Linux image"
+      say ""
+      say "The container target is excluded from 'all' because it needs"
+      say "Docker, privileged containers, and network access."
       return 0
       ;;
     *)
       fail "unknown target: ${target}"
-      say "       valid targets: all, lint, checks, unit"
+      say "       valid targets: all, lint, checks, unit, container"
       return 1
       ;;
   esac

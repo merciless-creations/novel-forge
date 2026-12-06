@@ -130,6 +130,30 @@ bash setup.sh --repair    # Re-run every install step over an existing install
 
 Your manuscripts, canon files, and git history are never touched by an upgrade. If a migration fails, setup stops at that step, names what was applied and what was not, and leaves the recorded version at the last step that completed — so re-running resumes from there.
 
+### Secrets
+
+Novel Forge stores optional provider credentials only in `~/.config/novel-forge/env`. The directory is mode `700` and the file is mode `600`. systemd reads it with `EnvironmentFile`; launchd starts the service through a small shell wrapper that exports the same file before OpenCode starts. Setup removes legacy shell-profile copies after service loading is verified. Uninstall preserves this secret store because credentials are user data.
+
+### Uninstall
+
+Preview and confirm removal interactively:
+
+```bash
+bash setup.sh --uninstall
+```
+
+The default removes Novel Forge services, validator and watcher binaries, optional MCP checkouts, the labeled FalkorDB container, and the install marker. It preserves the novels repository and the secret store. To remove the novels repository and all author content too, request that destructive target explicitly; it is listed before the same confirmation prompt:
+
+```bash
+bash setup.sh --uninstall --remove-novels
+```
+
+Uninstall is safe to rerun and skips components that are already absent.
+
+### Dependency pins
+
+External refs, images, installer versions, and validator artifact checksums live in `pins.env`. To bump one, resolve an immutable upstream version or commit, update its pin, rebuild all validator targets when applicable, update every platform checksum, and run `./tests/run-tests.sh`. Never replace a pin with a floating branch or tag.
+
 ### What an Upgrade Does to Files You Edited
 
 The forge records a checksum for every file it installs. On the next upgrade it compares each file against that record:
@@ -563,20 +587,31 @@ Novel Forge is open source. Issues and pull requests welcome:
 
 ### Running the Tests
 
-Development prerequisites: [ShellCheck](https://www.shellcheck.net/) and [Bats](https://github.com/bats-core/bats-core).
+Development prerequisites: [ShellCheck](https://www.shellcheck.net/), [Bats](https://github.com/bats-core/bats-core), and [Go](https://go.dev/dl/). Go is needed because the promotion-gate suite builds the manuscript validator from source and runs the real binary against a golden series.
 
 ```bash
-sudo apt install shellcheck bats     # Debian/Ubuntu
-brew install shellcheck bats-core    # macOS
+sudo apt install shellcheck bats golang-go   # Debian/Ubuntu
+brew install shellcheck bats-core go         # macOS
 ```
 
 ```bash
-./tests/run-tests.sh         # Static analysis and unit tests
-./tests/run-tests.sh lint    # ShellCheck and bash -n only
-./tests/run-tests.sh unit    # Bats suites only
+./tests/run-tests.sh            # Lint, repository checks, and unit tests
+./tests/run-tests.sh lint       # ShellCheck and bash -n only
+./tests/run-tests.sh checks     # Repository shape checks only
+./tests/run-tests.sh unit       # Bats suites only
+./tests/run-tests.sh container  # Full install in a disposable Linux container
 ```
 
-Every suite runs against a sandboxed `HOME`, so no test can reach a real installation. The same targets run in CI on Linux and macOS.
+Every suite runs against a sandboxed `HOME`, so no test can reach a real installation. The `container` target is excluded from the default run because it needs Docker, privileged containers, and network access; it is the only target that performs a real end-to-end install, and it does so inside a throwaway image.
+
+The validator has its own suite:
+
+```bash
+cd validator && make test     # go vet, race detector, shuffled order
+cd validator && make build    # Cross-compile every release target
+```
+
+All of these run in CI on Linux and macOS, except the container install, which is Linux-only.
 
 ## License
 
