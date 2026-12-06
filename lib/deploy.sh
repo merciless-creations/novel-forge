@@ -251,6 +251,9 @@ nf_merge_config() {
           ((.mcp // {}) | with_entries(select(.key as $k | ($owned | index($k)) | not)))
           + (($g.mcp // {}) | with_entries(select(.key as $k | ($owned | index($k)))))
         )
+      | if ($g.permissions // null) != null
+        then .permissions = $g.permissions
+        else . end
     ' > "$out"
 }
 

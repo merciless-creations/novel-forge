@@ -5,6 +5,8 @@
 NF_VERIFICATION_TIMEOUT="${NF_VERIFICATION_TIMEOUT:-20}"
 NF_REVIEW_FIXTURE="${NF_REVIEW_FIXTURE:-${SCRIPT_DIR}/fixtures/review/chapter.md}"
 export NF_REVIEW_STATUS="not-run"
+NF_GRAPHITI_VERIFICATION_STATE="${NF_GRAPHITI_VERIFICATION_STATE:-not-run}"
+NF_WRITERS_WORKSHOP_VERIFICATION_STATE="${NF_WRITERS_WORKSHOP_VERIFICATION_STATE:-not-run}"
 
 nf_load_service_environment() {
   local env_file="${NF_SECRET_FILE:-${HOME}/.config/novel-forge/env}"
@@ -35,7 +37,9 @@ nf_disable_mcp_server() {
 
   [[ -f "$config" ]] || return 0
   staged="${config}.verification.$$"
-  if ! jq --arg server "$server" '.mcp[$server].enabled = false' "$config" > "$staged"; then
+  if ! jq --arg server "$server" \
+      '.mcp[$server].enabled = false | .mcp[$server].environment.NOVEL_FORGE_DISABLED_REASON = "health verification failed"' \
+      "$config" > "$staged"; then
     rm -f "$staged"
     return 1
   fi
@@ -87,6 +91,7 @@ EOF
 
 nf_verify_graphiti() {
   if [[ "$NF_WITH_GRAPHITI" != true ]]; then
+    NF_GRAPHITI_VERIFICATION_STATE="skipped"
     log_info "Graphiti Memory MCP verification skipped (not selected)"
     return 0
   fi
@@ -94,22 +99,27 @@ nf_verify_graphiti() {
   if nf_mcp_health_check "Graphiti Memory" \
        "${NF_GRAPHITI_DIR}/mcp_server/.venv/bin/python" \
        "${NF_GRAPHITI_DIR}/mcp_server/main.py" --transport stdio --group-id novels; then
+    NF_GRAPHITI_VERIFICATION_STATE="verified"
     return 0
   fi
+  NF_GRAPHITI_VERIFICATION_STATE="failed"
   nf_disable_mcp_server graphiti-memory
   return 1
 }
 
 nf_verify_writers_workshop() {
   if [[ "$NF_WITH_WRITERS_WORKSHOP" != true ]]; then
+    NF_WRITERS_WORKSHOP_VERIFICATION_STATE="skipped"
     log_info "AI Writers Workshop MCP verification skipped (not selected)"
     return 0
   fi
 
   if nf_mcp_health_check "AI Writers Workshop" \
        python3 "${NF_WRITERS_WORKSHOP_DIR}/mcp_server/server.py"; then
+    NF_WRITERS_WORKSHOP_VERIFICATION_STATE="verified"
     return 0
   fi
+  NF_WRITERS_WORKSHOP_VERIFICATION_STATE="failed"
   nf_disable_mcp_server ai-writers-workshop
   return 1
 }
@@ -248,13 +258,40 @@ nf_verify_review() {
 }
 
 run_install_verification() {
-  local failed=0 review_status=0
+  local failed=0 review_status=0 status
 
   log_info "Verifying installed services and editorial review capability..."
-  nf_verify_managed_services || failed=1
-  nf_verify_graphiti || failed=1
-  nf_verify_writers_workshop || failed=1
+  if nf_verify_managed_services; then
+    status=verified
+  else
+    status=failed
+    failed=1
+  fi
+  log_info "Verification summary: managed-services=${status}"
+
+  if nf_verify_graphiti; then
+    status="$NF_GRAPHITI_VERIFICATION_STATE"
+  else
+    status=failed
+    failed=1
+  fi
+  log_info "Verification summary: graphiti-memory=${status}"
+
+  if nf_verify_writers_workshop; then
+    status="$NF_WRITERS_WORKSHOP_VERIFICATION_STATE"
+  else
+    status=failed
+    failed=1
+  fi
+  log_info "Verification summary: ai-writers-workshop=${status}"
+
   nf_verify_review || review_status=$?
   [[ $review_status -eq 1 ]] && failed=1
+  case "$review_status" in
+    0) status=verified ;;
+    1) status=failed ;;
+    2) status=unverified ;;
+  esac
+  log_info "Verification summary: editorial-review=${status}"
   [[ $failed -eq 0 ]]
 }
