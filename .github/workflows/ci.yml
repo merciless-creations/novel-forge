@@ -87,3 +87,54 @@ jobs:
 
       - name: Unit tests
         run: ./tests/run-tests.sh unit
+
+  validator:
+    name: Validator (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      # Pinned for the same reason as ShellCheck: a runner image bump must not
+      # turn an unrelated pull request red. Both operating systems run the
+      # suite because the validator walks an author's series directory, and a
+      # case-insensitive filesystem is where that behaviour diverges.
+      # The module has no dependencies, so there is no download to cache.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.4"
+          cache: false
+
+      - name: Report Go version
+        run: go version
+
+      - name: Check formatting
+        working-directory: validator
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "gofmt would rewrite:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Vet
+        working-directory: validator
+        run: go vet ./...
+
+      - name: Test
+        working-directory: validator
+        run: make test
+
+      - name: Cross-compile every release target
+        if: runner.os == 'Linux'
+        working-directory: validator
+        run: |
+          set -euo pipefail
+          make build VERSION="ci-${GITHUB_SHA}"
+          ls -l dist/
+          test "$(find dist -type f | wc -l)" -eq 4
