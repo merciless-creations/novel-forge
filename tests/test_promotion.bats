@@ -1,4 +1,5 @@
 #!/usr/bin/env bats
+# allow: SIZE_OK — promotion transaction scenarios share one isolated repository fixture.
 
 load 'helpers/common'
 
@@ -55,6 +56,18 @@ make_artefact() {
     "$target" "files/content.md" "$prior" "accepted" "$supersedes" "$finding_id" > "${artefact}/manifest.tsv"
 }
 
+add_artefact_file() {
+  local identifier="$1"
+  local source="$2"
+  local target="$3"
+  local body="$4"
+  local artefact="${NF_SERIES_DIR}/.forge/staging/artefacts/${identifier}"
+
+  printf '%s\n' '---' 'status: proposed' '---' "$body" > "${artefact}/files/${source}"
+  printf '%s\t%s\t%s\t%s\t\t\n' \
+    "$target" "files/${source}" "proposed" "accepted" >> "${artefact}/manifest.tsv"
+}
+
 validate_and_confirm() {
   local identifier="$1"
 
@@ -73,7 +86,8 @@ promote_artefact() {
 
 @test "an unvalidated artefact fails before confirmation and leaves canon unchanged" {
   make_artefact "unvalidated" "canon/new.md" "candidate"
-  local before="$(git -C "$NF_SERIES_DIR" status --short)"
+  local before
+  before="$(git -C "$NF_SERIES_DIR" status --short)"
 
   if nf_promote "$NF_SERIES_DIR" "unvalidated" "fabricated"; then
     false
@@ -111,33 +125,90 @@ promote_artefact() {
   grep -q '^status: accepted$' "${NF_SERIES_DIR}/canon/timeline.md"
 }
 
-@test "startup recovery restores interrupted canon content and clears its transaction" {
-  printf '%s\n' "before" > "${NF_SERIES_DIR}/canon/fact.md"
-  local transaction="${NF_SERIES_DIR}/.forge/transactions/interrupted"
-  mkdir -p "${transaction}/backup/canon"
-  printf '%s\n' "before" > "${transaction}/backup/canon/fact.md"
-  printf '%s\n' "canon/fact.md" > "${transaction}/applied.paths"
-  printf '%s\n' "applying" > "${transaction}/phase"
-  printf '%s\n' "partial" > "${NF_SERIES_DIR}/canon/fact.md"
+@test "the next promotion automatically recovers a process killed after its first canon write" {
+  make_artefact "interrupted" "canon/first.md" "first"
+  add_artefact_file "interrupted" "second.md" "canon/second.md" "second"
+  add_artefact_file "interrupted" "third.md" "canon/third.md" "third"
+  validate_and_confirm "interrupted"
+  local interrupted_token="$PROMOTION_TOKEN"
+  local marker="${NF_TEST_TMP}/first-installed"
+  local runner="${NF_TEST_TMP}/run-promotion.sh"
+  local log="${NF_TEST_TMP}/interrupted.log"
+  local pid spins=0 transaction=""
 
-  nf_promotion_recover "$NF_SERIES_DIR"
+  cat > "$runner" <<'RUNNER'
+#!/usr/bin/env bash
+set -uo pipefail
+source "$NF_REPO_ROOT/lib/platform.sh"
+source "$NF_REPO_ROOT/lib/lifecycle.sh"
+source "$NF_REPO_ROOT/lib/findings.sh"
+source "$NF_REPO_ROOT/lib/ledger.sh"
+source "$NF_REPO_ROOT/lib/confirm.sh"
+source "$NF_REPO_ROOT/lib/promotion.sh"
+mv() {
+  local final argument
+  for argument in "$@"; do final="$argument"; done
+  if [[ "$final" == "$NF_SERIES_DIR/canon/first.md" ]]; then
+    command mv "$@" || return 1
+    : > "$NF_INTERRUPT_MARKER"
+    while [[ ! -e "${NF_INTERRUPT_MARKER}.release" ]]; do :; done
+    return 0
+  fi
+  command mv "$@"
+}
+nf_promote "$NF_SERIES_DIR" interrupted "$NF_INTERRUPT_TOKEN"
+RUNNER
+  chmod +x "$runner"
 
-  [ "$(< "${NF_SERIES_DIR}/canon/fact.md")" = "before" ]
-  [ ! -e "$transaction" ]
+  env HOME="$HOME" NF_SERIES_DIR="$NF_SERIES_DIR" \
+    NF_CONFIRM_STATE_DIR="$NF_CONFIRM_STATE_DIR" NF_CONFIRM_NOW_EPOCH="$NF_CONFIRM_NOW_EPOCH" \
+    NF_PROMOTION_STATE_DIR="$NF_PROMOTION_STATE_DIR" NF_VALIDATOR_BIN="$NF_VALIDATOR_BIN" \
+    NF_INTERRUPT_MARKER="$marker" NF_INTERRUPT_TOKEN="$interrupted_token" \
+    NF_REPO_ROOT="$NF_REPO_ROOT" "$runner" > "$log" 2>&1 &
+  pid=$!
+
+  while kill -0 "$pid" 2> /dev/null && [ "$spins" -lt 20000 ]; do
+    if [ -f "$marker" ]; then
+      transaction="$(find "${NF_SERIES_DIR}/.forge/transactions" -mindepth 1 -maxdepth 1 -type d -print -quit)"
+      [ -n "$transaction" ] && [ "$(< "${transaction}/phase")" = "applying" ] && break
+    fi
+    spins=$((spins + 1))
+  done
+
+  kill -9 "$pid" 2> /dev/null || true
+  wait "$pid" 2> /dev/null || true
+  if [ -z "$transaction" ] || [ ! -f "$marker" ]; then
+    printf 'never observed the first installed file; runner log:\n%s\n' "$(< "$log")" >&2
+    return 1
+  fi
+  [ -f "${NF_SERIES_DIR}/canon/first.md" ]
+  [ ! -e "${NF_SERIES_DIR}/canon/second.md" ]
+  [ ! -e "${NF_SERIES_DIR}/canon/third.md" ]
+
+  make_artefact "after-crash" "canon/after-crash.md" "recovery trigger"
+  promote_artefact "after-crash"
+
+  [ ! -e "${NF_SERIES_DIR}/canon/first.md" ]
+  [ ! -e "${NF_SERIES_DIR}/canon/second.md" ]
+  [ ! -e "${NF_SERIES_DIR}/canon/third.md" ]
+  [ -f "${NF_SERIES_DIR}/canon/after-crash.md" ]
+  [ -d "${NF_SERIES_DIR}/.forge/recovered/$(basename "$transaction")" ]
+  [ -z "$(find "${NF_SERIES_DIR}/.forge/transactions" -mindepth 1 -maxdepth 1 -type d -print -quit)" ]
 }
 
 @test "promotion creates exactly one scoped commit and leaves unrelated edits uncommitted" {
   printf '%s\n' "author edit" > "${NF_SERIES_DIR}/README.md"
   make_artefact "scoped" "canon/scoped.md" "promoted"
-  local before="$(git -C "$NF_SERIES_DIR" rev-list --count HEAD)"
-  local committed_paths expected_paths subject
+  local before committed_paths expected_paths subject
+  before="$(git -C "$NF_SERIES_DIR" rev-list --count HEAD)"
 
   promote_artefact "scoped"
   committed_paths="$(git -C "$NF_SERIES_DIR" show --format='' --name-only HEAD | LC_ALL=C sort)"
   expected_paths="$(printf '%s\n' \
     ".forge/lifecycle.jsonl" \
+    ".forge/lifecycle.seal" \
     ".forge/promotions/${PROMOTED_TRANSACTION}.jsonl" \
-    "canon/scoped.md")"
+    "canon/scoped.md" | LC_ALL=C sort)"
   subject="$(git -C "$NF_SERIES_DIR" log -1 --format='%s')"
 
   [ "$(git -C "$NF_SERIES_DIR" rev-list --count HEAD)" -eq $((before + 1)) ]
@@ -150,7 +221,8 @@ promote_artefact() {
   make_artefact "rollback" "canon/rollback.md" "candidate"
   printf '%s\n' '#!/bin/sh' 'exit 1' > "${NF_SERIES_DIR}/.git/hooks/pre-commit"
   chmod +x "${NF_SERIES_DIR}/.git/hooks/pre-commit"
-  local before="$(git -C "$NF_SERIES_DIR" rev-parse HEAD)"
+  local before
+  before="$(git -C "$NF_SERIES_DIR" rev-parse HEAD)"
   validate_and_confirm "rollback"
 
   run nf_promote "$NF_SERIES_DIR" "rollback" "$PROMOTION_TOKEN"
@@ -159,6 +231,37 @@ promote_artefact() {
   [ ! -e "${NF_SERIES_DIR}/canon/rollback.md" ]
   [ -z "$(git -C "$NF_SERIES_DIR" diff --cached)" ]
   [ "$(git -C "$NF_SERIES_DIR" rev-parse HEAD)" = "$before" ]
+}
+
+@test "a rollback failure reports the surviving repository state and recovery transaction" {
+  make_artefact "rollback-failure" "canon/rollback-failure.md" "candidate"
+  printf '%s\n' '#!/bin/sh' 'exit 1' > "${NF_SERIES_DIR}/.git/hooks/pre-commit"
+  chmod +x "${NF_SERIES_DIR}/.git/hooks/pre-commit"
+  validate_and_confirm "rollback-failure"
+  local transaction
+  mv() {
+    local source="$1"
+    local final argument
+    for argument in "$@"; do final="$argument"; done
+    if [[ "$source" == "${NF_SERIES_DIR}/canon/rollback-failure.md" &&
+          "$final" == *"/rolled-back/canon/rollback-failure.md" ]]; then
+      return 1
+    fi
+    command mv "$@"
+  }
+
+  if nf_promote "$NF_SERIES_DIR" "rollback-failure" "$PROMOTION_TOKEN"; then
+    false
+  fi
+  transaction="${NF_SERIES_DIR}/.forge/transactions/${NF_PROMOTION_TRANSACTION_ID}"
+
+  [ "$NF_PROMOTION_FAIL_REASON" = "rollback_failed" ]
+  [ "$NF_PROMOTION_REPOSITORY_STATE" = \
+    "complete post-promotion file set without a completed promotion commit" ]
+  [[ "$NF_PROMOTION_FAIL_DETAIL" == *"$NF_PROMOTION_REPOSITORY_STATE"* ]]
+  [[ "$NF_PROMOTION_FAIL_DETAIL" == *"$transaction"* ]]
+  [ -f "${NF_SERIES_DIR}/canon/rollback-failure.md" ]
+  [ -d "$transaction" ]
 }
 
 @test "promotion supersedes the prior accepted document with a forward link" {
@@ -210,7 +313,8 @@ promote_artefact() {
   make_artefact "revertable" "canon/revert.md" "after"
   promote_artefact "revertable"
   local transaction="$PROMOTED_TRANSACTION"
-  local ledger_lines="$(wc -l < "${NF_SERIES_DIR}/.forge/lifecycle.jsonl")"
+  local ledger_lines
+  ledger_lines="$(wc -l < "${NF_SERIES_DIR}/.forge/lifecycle.jsonl")"
 
   nf_promotion_revert "$NF_SERIES_DIR" "$transaction"
 
