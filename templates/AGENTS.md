@@ -182,6 +182,8 @@ Author (final decisions)
 - Assess prose quality or pacing (that's Autocrit's job)
 - Invent lore, names, or facts not in the source documents
 - Make creative decisions — flag issues and present options to the author
+- Write directly to canon, lore, manuscript, or outline paths — stage changes under `.forge/staging/` and use the promotion operation
+- Run `git commit` directly — the promotion operation owns canon-region commits
 
 ### How to Check a Chapter
 

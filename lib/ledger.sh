@@ -117,6 +117,23 @@ nf_ledger_append() {
   printf '%s\n' "$line" >> "$ledger"
 }
 
+nf_ledger_append_rejected() {
+  local series_dir="$1"
+  local document_path="$2"
+  local actor="$3"
+  local reason="$4"
+  local ledger="${series_dir}/.forge/lifecycle.jsonl"
+  local timestamp
+
+  nf_ledger_init_series "$series_dir" || return 1
+  timestamp="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  printf '{"path":"%s","content_hash":"","prior_state":"","new_state":"","timestamp":"%s","actor":"%s","confirmation_ref":"","transaction_id":"","source_artefact":"","superseded_by":"","outcome":"rejected","reason":"%s","supported_operation":"promotion"}\n' \
+    "$(nf_ledger_json_escape "$document_path")" \
+    "$timestamp" \
+    "$(nf_ledger_json_escape "$actor")" \
+    "$(nf_ledger_json_escape "$reason")" >> "$ledger"
+}
+
 nf_ledger_latest_for_path() {
   local series_dir="$1"
   local document_path="$2"
@@ -130,6 +147,7 @@ nf_ledger_latest_for_path() {
   [[ -r "$ledger" ]] || return 1
 
   while IFS= read -r line; do
+    [[ "$(nf_ledger_json_value "$line" outcome 2>/dev/null || true)" != "rejected" ]] || continue
     path="$(nf_ledger_json_value "$line" path)" || continue
     [[ "$path" == "$document_path" ]] && latest="$line"
   done < "$ledger"

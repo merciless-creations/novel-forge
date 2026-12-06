@@ -17,6 +17,19 @@ NF_TRANSITION_REQUIRES_CONFIRMATION=0
 NF_AUTHORITY_RESULT=""
 NF_AUTHORITY_REASON=""
 
+nf_canon_region_paths() {
+  local series_dir="$1"
+  local directory relative
+
+  [[ -d "$series_dir" ]] || return 1
+  [[ -d "${series_dir}/canon" ]] && printf '%s\n' "canon/"
+  [[ -d "${series_dir}/lore" ]] && printf '%s\n' "lore/"
+  while IFS= read -r -d '' directory; do
+    relative="${directory#"${series_dir}/"}"
+    printf '%s/\n' "${relative%/}"
+  done < <(find "$series_dir" -type d \( -name manuscript -o -name outline \) -print0)
+}
+
 nf_lifecycle_state_known() {
   local candidate="$1"
   local state

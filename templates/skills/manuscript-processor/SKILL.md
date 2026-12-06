@@ -300,7 +300,8 @@ Using the author's answers and the templates from `.novel-forge/templates/`:
 4. Create `canon/locks.yaml` from `locks.yaml.tmpl`
 5. Create `canon/timeline.md` from `timeline.md.tmpl`
 6. Create `lore/` directory (empty, for future use)
-7. Create the book directory: `<series-slug>/1-<book-slug>/manuscript/`
+7. Create `.forge/staging/` for proposed edits and review artefacts
+8. Create the book directory: `<series-slug>/1-<book-slug>/manuscript/`
 
 **Slug generation:** "The Crimson Archive" → `the-crimson-archive`
 
