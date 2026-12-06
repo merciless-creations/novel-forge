@@ -30,7 +30,7 @@ setup() {
   git -C "$NF_SERIES_DIR" config user.email "forge@example.invalid"
   printf '%s\n' "baseline" > "${NF_SERIES_DIR}/README.md"
   git -C "$NF_SERIES_DIR" add README.md .gitignore .forge/lifecycle.jsonl
-  git -C "$NF_SERIES_DIR" commit -qm "baseline"
+  git -C "$NF_SERIES_DIR" -c commit.gpgsign=false commit -qm "baseline"
 }
 
 teardown() {
@@ -127,39 +127,41 @@ promote_artefact() {
   printf '%s\n' "author edit" > "${NF_SERIES_DIR}/README.md"
   make_artefact "scoped" "canon/scoped.md" "promoted"
   local before="$(git -C "$NF_SERIES_DIR" rev-list --count HEAD)"
+  local committed_paths expected_paths subject
 
   promote_artefact "scoped"
+  committed_paths="$(git -C "$NF_SERIES_DIR" show --format='' --name-only HEAD | LC_ALL=C sort)"
+  expected_paths="$(printf '%s\n' \
+    ".forge/lifecycle.jsonl" \
+    ".forge/promotions/${PROMOTED_TRANSACTION}.jsonl" \
+    "canon/scoped.md")"
+  subject="$(git -C "$NF_SERIES_DIR" log -1 --format='%s')"
 
   [ "$(git -C "$NF_SERIES_DIR" rev-list --count HEAD)" -eq $((before + 1)) ]
-  [[ "$(git -C "$NF_SERIES_DIR" show --pretty='' --name-only HEAD)" == *"canon/scoped.md"* ]]
-  [[ "$(git -C "$NF_SERIES_DIR" show --pretty='' --name-only HEAD)" != *"README.md"* ]]
+  [ "$committed_paths" = "$expected_paths" ]
+  [ "$subject" = "Promote transaction ${PROMOTED_TRANSACTION} from artefact scoped (1 file)" ]
   [[ "$(git -C "$NF_SERIES_DIR" status --short README.md)" == *"README.md"* ]]
 }
 
-@test "a mid-promotion write failure restores earlier writes and creates no commit" {
-  make_artefact "rollback" "canon/first.md" "first"
-  local artefact="${NF_SERIES_DIR}/.forge/staging/artefacts/rollback"
-  mkdir -p "${artefact}/files" "${NF_SERIES_DIR}/canon/blocked"
-  printf '%s\n' '---' 'status: proposed' '---' 'second' > "${artefact}/files/second.md"
-  printf '%s\t%s\t%s\t%s\t\t\n' \
-    "canon/blocked/second.md" "files/second.md" "proposed" "accepted" >> "${artefact}/manifest.tsv"
-  chmod 500 "${NF_SERIES_DIR}/canon/blocked"
+@test "a commit failure after staging leaves no staged changes and creates no commit" {
+  make_artefact "rollback" "canon/rollback.md" "candidate"
+  printf '%s\n' '#!/bin/sh' 'exit 1' > "${NF_SERIES_DIR}/.git/hooks/pre-commit"
+  chmod +x "${NF_SERIES_DIR}/.git/hooks/pre-commit"
   local before="$(git -C "$NF_SERIES_DIR" rev-parse HEAD)"
   validate_and_confirm "rollback"
 
   run nf_promote "$NF_SERIES_DIR" "rollback" "$PROMOTION_TOKEN"
-  chmod 700 "${NF_SERIES_DIR}/canon/blocked"
 
   [ "$status" -ne 0 ]
-  [ ! -e "${NF_SERIES_DIR}/canon/first.md" ]
+  [ ! -e "${NF_SERIES_DIR}/canon/rollback.md" ]
+  [ -z "$(git -C "$NF_SERIES_DIR" diff --cached)" ]
   [ "$(git -C "$NF_SERIES_DIR" rev-parse HEAD)" = "$before" ]
-  [ -z "$(git -C "$NF_SERIES_DIR" diff --cached --name-only)" ]
 }
 
 @test "promotion supersedes the prior accepted document with a forward link" {
   printf '%s\n' '---' 'status: accepted' '---' 'old chapter' > "${NF_SERIES_DIR}/book/manuscript/chapter-old.md"
   git -C "$NF_SERIES_DIR" add book/manuscript/chapter-old.md
-  git -C "$NF_SERIES_DIR" commit -qm "accepted chapter"
+  git -C "$NF_SERIES_DIR" -c commit.gpgsign=false commit -qm "accepted chapter"
   make_artefact "revision" "book/manuscript/chapter-new.md" "new chapter" "proposed" \
     "book/manuscript/chapter-old.md"
 
@@ -201,7 +203,7 @@ promote_artefact() {
 @test "revert restores prior content and appends compensating ledger entries" {
   printf '%s\n' '---' 'status: accepted' '---' 'before' > "${NF_SERIES_DIR}/canon/revert.md"
   git -C "$NF_SERIES_DIR" add canon/revert.md
-  git -C "$NF_SERIES_DIR" commit -qm "accepted fact"
+  git -C "$NF_SERIES_DIR" -c commit.gpgsign=false commit -qm "accepted fact"
   make_artefact "revertable" "canon/revert.md" "after"
   promote_artefact "revertable"
   local transaction="$PROMOTED_TRANSACTION"

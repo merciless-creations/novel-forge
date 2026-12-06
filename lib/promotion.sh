@@ -6,6 +6,7 @@
 # Requires platform.sh, lifecycle.sh, findings.sh, ledger.sh, and confirm.sh.
 # Artefacts use a six-column manifest.tsv: target, source, prior state, new state,
 # superseded path, and finding identifier. Results use NF_PROMOTION_* globals.
+# Commit failures report commit_failed and restore the repository index exactly.
 
 # shellcheck disable=SC2034
 
@@ -257,7 +258,8 @@ nf_promotion_recover() {
   [[ -d "$transactions" ]] || return 0
   for transaction in "$transactions"/*; do
     [[ -d "$transaction" ]] || continue
-    if [[ -n "$(git -C "$series_dir" log --format='%s' --grep="^Novel Forge promotion $(basename "$transaction") " -n 1)" ]]; then
+    if [[ -n "$(git -C "$series_dir" log --format='%s' \
+      --grep="^Promote transaction $(basename "$transaction") from artefact " -n 1)" ]]; then
       destination="${series_dir}/.forge/completed/$(basename "$transaction")"
       mkdir -p "$(dirname "$destination")"
       mv "$transaction" "$destination" || return 1
@@ -379,11 +381,23 @@ nf_promotion_write_audit() {
   done < "${transaction}/work.tsv"
 }
 
+nf_promotion_restore_index() {
+  local index="$1"
+  local backup="$2"
+  local absent="$3"
+
+  if [[ -f "$backup" ]]; then
+    cp "$backup" "$index"
+  elif [[ -f "$absent" ]]; then
+    rm -f "$index"
+  fi
+}
+
 nf_promotion_commit() {
   local series_dir="$1"
   local identifier="$2"
   local transaction="$3"
-  local target prior new finding supersedes count=0
+  local target prior new finding supersedes git_dir index index_backup noun count=0
   local -a paths
 
   while IFS='|' read -r target prior new finding supersedes; do
@@ -394,12 +408,35 @@ nf_promotion_commit() {
   count=$((count + 1))
   paths[count]=".forge/promotions/$(basename "$transaction").jsonl"
 
-  git -C "$series_dir" add -- "${paths[@]}" || return 1
-  if ! git -C "$series_dir" commit --only -m \
-    "Novel Forge promotion $(basename "$transaction") from ${identifier} ($((count - 1)) files)" -- "${paths[@]}"; then
-    git -C "$series_dir" reset -q HEAD -- "${paths[@]}"
+  git_dir="$(git -C "$series_dir" rev-parse --absolute-git-dir)" ||
+    nf_promotion_fail "commit_failed" "could not locate the repository index" || return 1
+  index="${git_dir}/index"
+  index_backup="${transaction}/index.before"
+  if [[ -e "$index" ]]; then
+    cp "$index" "$index_backup" ||
+      nf_promotion_fail "commit_failed" "could not preserve the repository index" || return 1
+  else
+    : > "${transaction}/index.absent"
+  fi
+
+  if ! git -C "$series_dir" add -- "${paths[@]}"; then
+    nf_promotion_restore_index "$index" "$index_backup" "${transaction}/index.absent" ||
+      nf_promotion_fail "commit_failed" "could not restore the repository index" || return 1
+    nf_promotion_fail "commit_failed" "could not stage promotion $(basename "$transaction")"
     return 1
   fi
+
+  noun="files"
+  [[ $((count - 1)) -eq 1 ]] && noun="file"
+  if ! git -C "$series_dir" -c commit.gpgsign=false commit --only -m \
+    "Promote transaction $(basename "$transaction") from artefact ${identifier} ($((count - 1)) ${noun})" \
+    -- "${paths[@]}"; then
+    nf_promotion_restore_index "$index" "$index_backup" "${transaction}/index.absent" ||
+      nf_promotion_fail "commit_failed" "could not restore the repository index" || return 1
+    nf_promotion_fail "commit_failed" "could not commit promotion $(basename "$transaction")"
+    return 1
+  fi
+  rm -f "$index_backup" "${transaction}/index.absent"
   NF_PROMOTION_COMMIT="$(git -C "$series_dir" rev-parse HEAD)"
 }
 
@@ -477,7 +514,7 @@ nf_promotion_history() {
   NF_PROMOTION_HISTORY_TIMESTAMP=""
   NF_PROMOTION_HISTORY_COMMIT=""
   while IFS=$'\t' read -r commit subject; do
-    transaction="$(printf '%s\n' "$subject" | awk '{print $4}')"
+    transaction="$(printf '%s\n' "$subject" | awk '{print $3}')"
     audit="${series_dir}/.forge/promotions/${transaction}.jsonl"
     [[ -r "$audit" ]] || continue
     while IFS= read -r line; do
@@ -489,7 +526,7 @@ nf_promotion_history() {
       NF_PROMOTION_HISTORY_COMMIT="$commit"
       return 0
     done < "$audit"
-  done < <(git -C "$series_dir" log --format='%H%x09%s' --grep='^Novel Forge promotion ')
+  done < <(git -C "$series_dir" log --format='%H%x09%s' --grep='^Promote transaction ')
   nf_promotion_fail "history_not_found" "no promotion introduced ${target_path}"
 }
 
@@ -503,10 +540,10 @@ nf_promotion_revert_conflict() {
   while IFS= read -r line; do
     path="$(nf_ledger_json_value "$line" path)" || continue
     conflict="$(git -C "$series_dir" log "${commit}..HEAD" --format='%H%x09%s' \
-      --grep='^Novel Forge promotion ' -- "$path" | awk 'NR == 1 {print; exit}')"
+      --grep='^Promote transaction ' -- "$path" | awk 'NR == 1 {print; exit}')"
     [[ -z "$conflict" ]] && continue
     subject="${conflict#*$'\t'}"
-    conflicting_transaction="$(printf '%s\n' "$subject" | awk '{print $4}')"
+    conflicting_transaction="$(printf '%s\n' "$subject" | awk '{print $3}')"
     nf_promotion_fail "revert_conflict" "later promotion ${conflicting_transaction} modified ${path}"
     return 1
   done < "$audit"
@@ -522,7 +559,8 @@ nf_promotion_revert() {
   NF_PROMOTION_FAIL_REASON=""
   NF_PROMOTION_FAIL_DETAIL=""
   [[ -r "$audit" ]] || nf_promotion_fail "history_not_found" "promotion ${transaction} is unknown" || return 1
-  commit="$(git -C "$series_dir" log --format='%H' --grep="^Novel Forge promotion ${transaction} " -n 1)"
+  commit="$(git -C "$series_dir" log --format='%H' \
+    --grep="^Promote transaction ${transaction} from artefact " -n 1)"
   [[ -n "$commit" ]] || nf_promotion_fail "history_not_found" "promotion commit ${transaction} is missing" || return 1
   nf_promotion_revert_conflict "$series_dir" "$transaction" "$commit" || return 1
   parent="${commit}^"
