@@ -128,7 +128,7 @@ bash setup.sh --upgrade   # Upgrade only; skip the install steps
 bash setup.sh --repair    # Re-run every install step over an existing install
 ```
 
-Your manuscripts, canon files, and git history are never touched by an upgrade. If a migration fails, setup stops at that step, names what was applied and what was not, and leaves the recorded version at the last step that completed — so re-running resumes from there.
+An upgrade never rewrites your prose and never rewrites git history. One migration does insert a `status:` field into chapter front matter, so the forge can tell an imported draft from accepted canon; it names every file it touched and changes nothing else in them, down to the byte. If a migration fails, setup stops at that step, names what was applied and what was not, and leaves the recorded version at the last step that completed — so re-running resumes from there.
 
 ### Secrets
 
@@ -156,13 +156,15 @@ External refs, images, installer versions, and validator artifact checksums live
 
 ### What an Upgrade Does to Files You Edited
 
-The forge records a checksum for every file it installs. On the next upgrade it compares each file against that record:
+The forge records a checksum for the instruction files and skills it installs — the files you are most likely to have customised. On the next upgrade it compares each one against that record:
 
 - **Unchanged** — replaced silently. Nothing of yours is at stake.
 - **Edited by you** — your version is copied to `~/novels/.novel-forge/backups/` under a name that cannot collide with an earlier backup, and the path is printed in the upgrade summary. **Your changes are not merged forward.** Re-apply anything you still want.
 - **Installed before checksums existed** — treated as edited, so your first upgrade may produce backups of files you never touched. That is the safe direction to be wrong in.
 
 `opencode.json` is handled differently because you may have added your own entries. The forge updates only the servers it installed and leaves everything else alone. If the file cannot be parsed, it is backed up and replaced, and the summary says so.
+
+Framework internals under `~/novels/.novel-forge/` — the watcher, the libraries, and the new-series templates — are replaced outright on every upgrade without a checksum or a backup. They are machine files, not yours to edit; if you need to change how the forge behaves, change the instruction files or open an issue.
 
 ### Custom Options
 
@@ -439,7 +441,7 @@ If no container is returned, Graphiti was not provisioned. Re-run setup with `--
 Your OpenAI key has no billing/credits. A **free ChatGPT account does not include API access** — the API is pay-as-you-go and separate.
 
 1. Add a payment method or prepay credits at [platform.openai.com/billing](https://platform.openai.com/account/billing) (a one-time $5 lasts months).
-2. Confirm the key is set: `echo $OPENAI_API_KEY` (should start with `sk-`).
+2. Confirm the key is stored: `grep OPENAI_API_KEY ~/.config/novel-forge/env` (the value should start with `sk-`). The forge deliberately keeps keys out of your interactive shell, so `echo $OPENAI_API_KEY` printing nothing is normal and not a fault.
 3. Restart the OpenCode service so it picks up the key.
 
 The graph uses only the cheapest models (`gpt-4o-mini` + `text-embedding-3-small`), so cost is fractions of a cent per session. Everything else in the forge works without this key — you only lose cross-session memory.
@@ -572,7 +574,7 @@ bash /tmp/novel-forge-installer/setup.sh --dropzone ~/Desktop/Manuscripts
 #### If Something Goes Wrong
 
 - **Docker not installed**: The setup script installs it, but on macOS the user may need to manually install Docker Desktop from https://docker.com
-- **API key issues**: The user can re-run the relevant section — keys are stored in `~/.bashrc` (Linux) or `~/.zshrc` (macOS)
+- **API key issues**: Keys live only in `~/.config/novel-forge/env` (mode `600`), never in the user's shell profile. Re-run `bash setup.sh --repair` to re-prompt, or edit that file directly and restart the services.
 - **Permission errors**: The user may need to run `sudo` for Docker-related steps. The setup script will prompt when needed.
 
 <!-- END LLM-READABLE INSTALL INSTRUCTIONS -->

@@ -44,6 +44,7 @@ require_tool() {
 shell_sources() {
   printf '%s\n' \
     "${REPO_ROOT}/setup.sh" \
+    "${REPO_ROOT}/bin/novel-forge" \
     "${REPO_ROOT}/lib/platform.sh" \
     "${REPO_ROOT}/lib/notify.sh" \
     "${REPO_ROOT}/lib/version.sh" \
