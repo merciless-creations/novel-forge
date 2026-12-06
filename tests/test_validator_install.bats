@@ -143,10 +143,11 @@ stage_real_series() {
 @test "promotion refuses an explicit request to skip validation" {
   load_promotion_gate
 
-  if nf_promote "${NF_NOVELS_DIR}/series" missing fabricated --skip-validation; then
+  if nf_promote "$NF_SERIES_DIR" missing fabricated --skip-validation; then
     false
   fi
   [ "$NF_PROMOTION_FAIL_REASON" = validation_required ]
+  [ ! -e "${NF_SERIES_DIR}/.forge/promotion.lock" ]
 }
 
 @test "the real validator permits a clean staged chapter through the gate" {
