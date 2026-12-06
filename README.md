@@ -78,12 +78,11 @@ Drop your chapters in a folder. The forge does the rest.
 
 ### Prerequisites
 
-You need **two things** before setup:
+You need **one thing** before setup:
 
 1. **[OpenCode](https://opencode.ai)** — the AI runtime
-2. **[OpenAI API key](https://platform.openai.com/api-keys)** — powers the knowledge-graph memory
 
-Optional: **[Mem0 API key](https://app.mem0.ai/dashboard/api-keys)** — gives the AI long-term memory (has a free tier)
+An **[OpenAI API key](https://platform.openai.com/api-keys)** is required only if you explicitly opt in to the experimental Graphiti memory component.
 
 > #### 💳 About the OpenAI key — it must be a *paid* (billing-enabled) key, but it costs pennies
 >
@@ -103,7 +102,14 @@ cd novel-forge
 bash setup.sh
 ```
 
-The wizard handles everything else: Docker, pandoc, file watcher, knowledge graph, background services.
+The wizard handles the core pipeline and offers optional MCP components separately. Optional components default to declined.
+
+### Optional MCP Components
+
+- **Graphiti Memory MCP** provides cross-session editorial memory containing imported manuscript content. It requires Docker, FalkorDB, uv, and an OpenAI API key. Upstream documents it as an experimental reference implementation with no authentication, no authorization, and no prompt-injection protection.
+- **AI Writers Workshop MCP** provides read-only narrative pattern, archetype, and plotline references. It requires Python 3 and a pinned repository checkout. Novel Forge treats it as a first-party component, but its public maintenance is not established.
+
+For automation, select these deliberately with `--with-graphiti` and `--with-ai-writers-workshop`. A non-interactive run without those flags declines both.
 
 ### Updating an Existing Install
 
@@ -223,7 +229,7 @@ After processing, the AI presents findings by severity:
 | ⚠️ **WARNING** | Looks suspicious. Worth checking. | Character's eye color changed |
 | 📝 **NOTE** | Minor observation. Take or leave. | Unusual word frequency spike |
 
-Discuss any finding right there in the chat. The AI remembers your entire canon.
+Discuss any finding right there in the chat. Canon remains in your repository files; optional Graphiti adds cross-session editorial recall when selected.
 
 ---
 
@@ -394,10 +400,13 @@ launchctl list | grep novel-forge
 <details>
 <summary><strong>"FalkorDB not running"</strong></summary>
 
-The knowledge graph database needs Docker:
+The optional knowledge graph database is identified by a Novel Forge label:
 ```bash
-docker start falkordb
+container_id="$(docker ps -aq --filter label=com.novel-forge.component=falkordb)"
+if [ -n "$container_id" ]; then docker start "$container_id"; fi
 ```
+
+If no container is returned, Graphiti was not provisioned. Re-run setup with `--repair --with-graphiti` to opt in. Do not start a same-named container without the Novel Forge label.
 </details>
 
 <details>
@@ -476,8 +485,8 @@ git clone https://github.com/merciless-creations/novel-forge.git /tmp/novel-forg
 
 # Run the interactive setup wizard
 # IMPORTANT: This script is interactive — it will prompt the user for:
-#   - OpenAI API key
-#   - Mem0 API key (optional)
+#   - Optional Graphiti and AI Writers Workshop component choices
+#   - OpenAI API key only when Graphiti is selected
 #   - Git identity (name and email) if not already configured
 #   - Confirmation at the end to delete the installer
 #
@@ -508,7 +517,7 @@ ls ~/novels/AGENTS.md && echo "Novels repo: OK" || echo "Novels repo: MISSING"
 ls ~/DropZone/ && echo "DropZone: OK" || echo "DropZone: MISSING"
 
 # Check FalkorDB
-docker ps --filter name=falkordb --format '{{.Names}}: {{.Status}}' || echo "FalkorDB: NOT RUNNING"
+docker ps --filter label=com.novel-forge.component=falkordb --format '{{.Names}}: {{.Status}}' || echo "FalkorDB: NOT PROVISIONED"
 ```
 
 #### Step 4: Report to User
