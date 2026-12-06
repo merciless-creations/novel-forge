@@ -1052,6 +1052,16 @@ configure_git_identity() {
       fi
     fi
 
+    if ! git -C "$novels_dir" config --get user.name > /dev/null; then
+      git -C "$novels_dir" config user.name "Novel Forge Author"
+      log_warn "No name given; using 'Novel Forge Author' for this repository."
+    fi
+    if ! git -C "$novels_dir" config --get user.email > /dev/null; then
+      git -C "$novels_dir" config user.email "author@novel-forge.local"
+      log_warn "No email given; using 'author@novel-forge.local' for this repository."
+    fi
+    log_info "Change it later with: git -C ${novels_dir} config user.name 'Your Name'"
+
     log_ok "Git identity configured"
   fi
 }
@@ -1289,6 +1299,11 @@ install_systemd_services() {
   # Substitute user-specific values
   sed_i "s|WorkingDirectory=%h/novels|WorkingDirectory=${NF_NOVELS_DIR}|" "$opencode_unit"
   sed_i "s|--port 4096|--port ${NF_OPENCODE_PORT}|" "$opencode_unit"
+  if [[ "$NF_OPENCODE" != "%h/.opencode/bin/opencode" ]]; then
+    sed_i "s|%h/.opencode/bin/opencode|${NF_OPENCODE}|g" "$opencode_unit"
+    sed_i "s|Environment=PATH=%h/.opencode/bin:|Environment=PATH=$(dirname "${NF_OPENCODE}"):|" \
+      "$opencode_unit"
+  fi
   log_ok "OpenCode systemd unit written"
 
   # Reload and enable
