@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/merciless-creations/novel-forge/validator/internal/yamlmini"
 )
@@ -61,7 +62,9 @@ func LoadManifest(root string) (Manifest, error) {
 		return Manifest{}, err
 	}
 	if style, found := document.Field("style"); found && style.Kind == yamlmini.Scalar && style.Value != "null" && style.Value != "" {
-		manifest.addReference("style", style.Value, root, style.Line)
+		if err := manifest.addReference("style", style.Value, root, style.Line); err != nil {
+			return Manifest{}, err
+		}
 	}
 	if err := manifest.parseBooks(document); err != nil {
 		return Manifest{}, err
@@ -89,7 +92,9 @@ func (m *Manifest) addMappingReferences(document *yamlmini.Node, field, base str
 		if err != nil {
 			return fmt.Errorf("parse manifest %s.%s: %w", field, key, err)
 		}
-		m.addReference(field+"."+key, value, base, child.Line)
+		if err := m.addReference(field+"."+key, value, base, child.Line); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -105,10 +110,23 @@ func (m *Manifest) parseBooks(document *yamlmini.Node) error {
 			return fmt.Errorf("parse manifest books[%d]: %w", index, err)
 		}
 		m.Books = append(m.Books, book)
-		if book.Outline != "" && book.Outline != "null" {
-			m.addReference(fmt.Sprintf("books[%d].outline", index), filepath.ToSlash(filepath.Join(book.Path, book.Outline)), m.Root, item.Line)
+		if err := validateManifestRelative(book.Path); err != nil {
+			return fmt.Errorf("manifest entry books[%d].path %q: %w", index, book.Path, err)
 		}
-		m.addReference(fmt.Sprintf("books[%d].manuscript", index), filepath.ToSlash(filepath.Join(book.Path, book.Manuscript)), m.Root, item.Line)
+		if err := validateManifestRelative(book.Manuscript); err != nil {
+			return fmt.Errorf("manifest entry books[%d].manuscript %q: %w", index, book.Manuscript, err)
+		}
+		if book.Outline != "" && book.Outline != "null" {
+			if err := validateManifestRelative(book.Outline); err != nil {
+				return fmt.Errorf("manifest entry books[%d].outline %q: %w", index, book.Outline, err)
+			}
+			if err := m.addReference(fmt.Sprintf("books[%d].outline", index), filepath.ToSlash(filepath.Join(book.Path, book.Outline)), m.Root, item.Line); err != nil {
+				return err
+			}
+		}
+		if err := m.addReference(fmt.Sprintf("books[%d].manuscript", index), filepath.ToSlash(filepath.Join(book.Path, book.Manuscript)), m.Root, item.Line); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -147,9 +165,89 @@ func parseBook(node *yamlmini.Node) (Book, error) {
 	return book, nil
 }
 
-func (m *Manifest) addReference(key, relative, base string, line int) {
+func (m *Manifest) addReference(key, relative, base string, line int) error {
+	absolute, err := resolveManifestPath(base, relative)
+	if err != nil {
+		return fmt.Errorf("manifest entry %s %q: %w", key, relative, err)
+	}
 	m.References = append(m.References, Reference{
 		Key: key, Relative: filepath.ToSlash(filepath.Clean(relative)),
-		Absolute: filepath.Clean(filepath.Join(base, filepath.FromSlash(relative))), Line: line,
+		Absolute: absolute, Line: line,
 	})
+	return nil
+}
+
+func resolveManifestPath(root, relative string) (string, error) {
+	if err := validateManifestRelative(relative); err != nil {
+		return "", err
+	}
+	absoluteRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("resolve series root: %w", err)
+	}
+	candidate := filepath.Clean(filepath.Join(absoluteRoot, filepath.FromSlash(relative)))
+	if !pathContainedBy(absoluteRoot, candidate) {
+		return "", fmt.Errorf("path escapes series root")
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(absoluteRoot)
+	if err != nil {
+		return "", fmt.Errorf("resolve series root links: %w", err)
+	}
+	resolvedCandidate, err := resolveExistingManifestPrefix(absoluteRoot, candidate)
+	if err != nil {
+		return "", err
+	}
+	if !pathContainedBy(resolvedRoot, resolvedCandidate) {
+		return "", fmt.Errorf("path escapes series root through a symbolic link")
+	}
+	return candidate, nil
+}
+
+func validateManifestRelative(relative string) error {
+	local := filepath.FromSlash(relative)
+	if filepath.IsAbs(local) {
+		return fmt.Errorf("absolute paths are not allowed")
+	}
+	for _, component := range strings.FieldsFunc(relative, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if component == ".." {
+			return fmt.Errorf("parent traversal is not allowed")
+		}
+	}
+	return nil
+}
+
+func resolveExistingManifestPrefix(root, candidate string) (string, error) {
+	relative, err := filepath.Rel(root, candidate)
+	if err != nil {
+		return "", fmt.Errorf("resolve manifest path: %w", err)
+	}
+	current := root
+	parts := strings.Split(relative, string(filepath.Separator))
+	for index, part := range parts {
+		next := filepath.Join(current, part)
+		if _, err := os.Lstat(next); err != nil {
+			if !os.IsNotExist(err) {
+				return "", fmt.Errorf("inspect manifest path: %w", err)
+			}
+			resolved, resolveErr := filepath.EvalSymlinks(current)
+			if resolveErr != nil {
+				return "", fmt.Errorf("resolve manifest path links: %w", resolveErr)
+			}
+			return filepath.Join(append([]string{resolved}, parts[index:]...)...), nil
+		}
+		current = next
+	}
+	resolved, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return "", fmt.Errorf("resolve manifest path links: %w", err)
+	}
+	return resolved, nil
+}
+
+func pathContainedBy(root, candidate string) bool {
+	relative, err := filepath.Rel(root, candidate)
+	if err != nil || filepath.IsAbs(relative) || relative == ".." {
+		return false
+	}
+	return !strings.HasPrefix(relative, ".."+string(filepath.Separator))
 }

@@ -1,8 +1,11 @@
 package series_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/merciless-creations/novel-forge/validator/internal/series"
@@ -50,6 +53,73 @@ func Test_LoadManifest_resolves_declared_paths_and_books(t *testing.T) {
 	}
 	if missing := series.MissingReferences(manifest); len(missing) != 0 {
 		t.Fatalf("missing references = %#v", missing)
+	}
+}
+
+func Test_LoadManifest_confines_declared_paths_to_series_root(t *testing.T) {
+	tests := []struct {
+		name      string
+		reference func(root, outside string) string
+		prepare   func(t *testing.T, root, outside string)
+		wantError bool
+	}{
+		{
+			name:      "parent traversal",
+			reference: func(_, _ string) string { return "../outside.md" },
+			wantError: true,
+		},
+		{
+			name:      "absolute path",
+			reference: func(_, outside string) string { return filepath.Join(outside, "secret.md") },
+			wantError: true,
+		},
+		{
+			name:      "symbolic link escaping root",
+			reference: func(_, _ string) string { return "escape/secret.md" },
+			prepare: func(t *testing.T, root, outside string) {
+				t.Helper()
+				if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
+					t.Skipf("create symbolic link: %v", err)
+				}
+			},
+			wantError: true,
+		},
+		{
+			name:      "nested path",
+			reference: func(_, _ string) string { return "canon/people/characters.md" },
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			outside := t.TempDir()
+			if test.prepare != nil {
+				test.prepare(t, root, outside)
+			}
+			reference := test.reference(root, outside)
+			manifest := fmt.Sprintf("series:\n  name: Paths\ncanon:\n  characters: %s\nbooks:\n  - number: 1\n    title: Book\n    path: book\n    manuscript: manuscript\n", strconv.Quote(reference))
+			if err := os.WriteFile(filepath.Join(root, "SERIES.yaml"), []byte(manifest), 0o600); err != nil {
+				t.Fatalf("write manifest: %v", err)
+			}
+
+			loaded, err := series.LoadManifest(root)
+
+			if test.wantError {
+				if err == nil {
+					t.Fatalf("LoadManifest() succeeded for %q", reference)
+				}
+				if !strings.Contains(err.Error(), "canon.characters") || !strings.Contains(err.Error(), reference) {
+					t.Fatalf("error %q does not name canon.characters entry %q", err, reference)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("LoadManifest(): %v", err)
+			}
+			if loaded.References[1].Absolute != filepath.Join(root, filepath.FromSlash(reference)) {
+				t.Fatalf("nested reference = %q", loaded.References[1].Absolute)
+			}
+		})
 	}
 }
 
@@ -169,5 +239,31 @@ func Test_Inspect_stops_series_checks_when_manifest_is_malformed(t *testing.T) {
 
 	if inspection.Ready || len(inspection.Problems) != 1 || inspection.Problems[0].Rule != "manifest.malformed" {
 		t.Fatalf("inspection = %#v", inspection)
+	}
+}
+
+func TestUndeclaredManuscriptDirsIgnoresForgeScratch(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{
+		"book/manuscript",
+		".forge/staging/artefacts/job-7/book/manuscript",
+		".forge/transactions/abc/validate/book/manuscript",
+		".git/book/manuscript",
+		"strays/manuscript",
+	} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatalf("create %s: %v", dir, err)
+		}
+	}
+
+	found, err := series.UndeclaredManuscriptDirs(series.Manifest{
+		Root:  root,
+		Books: []series.Book{{Path: "book", Manuscript: "manuscript/"}},
+	})
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	if len(found) != 1 || found[0] != "strays/manuscript" {
+		t.Fatalf("want only strays/manuscript, got %v", found)
 	}
 }

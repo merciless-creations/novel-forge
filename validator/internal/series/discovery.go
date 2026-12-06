@@ -44,6 +44,13 @@ func MissingReferences(manifest Manifest) []Reference {
 	return missing
 }
 
+// .forge holds the forge's own staging, transaction and recovery trees, which
+// contain copies of manuscript directories. Walking it reports the forge's
+// scratch space back to the author as series defects.
+func isInternalDir(name string) bool {
+	return name == ".forge" || name == ".git"
+}
+
 func UndeclaredManuscriptDirs(manifest Manifest) ([]string, error) {
 	declared := make(map[string]bool, len(manifest.Books))
 	for _, book := range manifest.Books {
@@ -53,6 +60,9 @@ func UndeclaredManuscriptDirs(manifest Manifest) ([]string, error) {
 	err := filepath.WalkDir(manifest.Root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
+		}
+		if entry.IsDir() && isInternalDir(entry.Name()) {
+			return fs.SkipDir
 		}
 		if entry.IsDir() && entry.Name() == "manuscript" && !declared[filepath.Clean(path)] {
 			relative, err := filepath.Rel(manifest.Root, path)
