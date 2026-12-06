@@ -84,7 +84,7 @@ teardown() {
   [ "$(marker_get region_boundary)" = "0.7.0" ]
 }
 
-@test "generated configuration allows canon reads and denies canon edits and agent commits" {
+@test "generated configuration protects canon control and audit paths for future series" {
   marker_set document_lifecycle_migration 0.6.0
   run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
     NF_TEST_SETUP="${NF_REPO_ROOT}/setup.sh" bash -c '
@@ -94,12 +94,44 @@ teardown() {
     '
 
   [ "$status" -eq 0 ]
-  jq -e '.permissions[] | select(.action == "read" and .resource == "ember-sea/canon/*" and .effect == "allow")' \
+  jq -e '.permissions[] | select(.action == "read" and .resource == "*/canon/*" and .effect == "allow")' \
     "${NF_NOVELS_DIR}/opencode.json" > /dev/null
-  jq -e '.permissions[] | select(.action == "edit" and .resource == "ember-sea/canon/*" and .effect == "deny")' \
+  jq -e '.permissions[] | select(.action == "edit" and .resource == "*/canon/*" and .effect == "deny")' \
+    "${NF_NOVELS_DIR}/opencode.json" > /dev/null
+  jq -e '.permissions[] | select(.action == "edit" and .resource == "*/SERIES.yaml" and .effect == "deny")' \
+    "${NF_NOVELS_DIR}/opencode.json" > /dev/null
+  jq -e '.permissions[] | select(.action == "edit" and .resource == "*/.forge/promotions/*" and .effect == "deny")' \
     "${NF_NOVELS_DIR}/opencode.json" > /dev/null
   jq -e '.permissions[] | select(.action == "shell" and .resource == "git commit *" and .effect == "deny")' \
     "${NF_NOVELS_DIR}/opencode.json" > /dev/null
+}
+
+@test "generated configuration denies common shell write paths into protected regions" {
+  marker_set document_lifecycle_migration 0.6.0
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="${NF_REPO_ROOT}/setup.sh" bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      install_opencode_json
+    '
+
+  [ "$status" -eq 0 ]
+  local pattern
+  for pattern in \
+    'cp * */canon/*' \
+    'mv * */lore/*' \
+    'tee **/SERIES.yaml*' \
+    'sed -i **/canon/**' \
+    'dd *of=*/canon/**' \
+    'install * */canon/*' \
+    'rsync * */canon/*' \
+    'truncate **/.forge/promotions/**' \
+    'python3 **/canon/**' \
+    '* > */canon/**'; do
+    jq -e --arg pattern "$pattern" \
+      '.permissions[] | select(.action == "shell" and .resource == $pattern and .effect == "deny")' \
+      "${NF_NOVELS_DIR}/opencode.json" > /dev/null
+  done
 }
 
 @test "generated configuration leaves the breaking boundary disabled before lifecycle migration" {
@@ -113,4 +145,24 @@ teardown() {
 
   [ "$status" -eq 0 ]
   [ "$(jq '[.permissions[] | select(.effect == "deny")] | length' "${NF_NOVELS_DIR}/opencode.json")" -eq 0 ]
+}
+
+@test "boundary hardening migration updates existing installs without duplicating permissions" {
+  marker_set document_lifecycle_migration 0.6.0
+  marker_set framework_version 0.7.0
+  printf 'author ignore rule\n' > "${NF_NOVELS_DIR}/.gitignore"
+
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="${NF_REPO_ROOT}/setup.sh" bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      migrate_0_8_0_installer_boundary_hardening
+      migrate_0_8_0_installer_boundary_hardening
+    '
+
+  [ "$status" -eq 0 ]
+  [ "$(marker_get installer_boundary_hardening)" = "0.8.0" ]
+  grep -q ' \.gitignore$' "${NF_NOVELS_DIR}/.novel-forge/deployed.manifest"
+  [ "$(jq '[.permissions[] | select(.action == "edit" and .resource == "*/SERIES.yaml" and .effect == "deny")] | length' \
+    "${NF_NOVELS_DIR}/opencode.json")" -eq 1 ]
 }

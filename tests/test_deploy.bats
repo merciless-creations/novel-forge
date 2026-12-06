@@ -75,6 +75,49 @@ deployed_skill_count() {
   [ "$(nf_manifest_lookup "$NF_TARGET" AGENTS.md)" = "$(nf_sha256 "${NF_TARGET}/AGENTS.md")" ]
 }
 
+@test "repository scaffolding records checksums for gitignore and every template" {
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_TARGET" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="${NF_REPO_ROOT}/setup.sh" bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      nf_deploy_reset
+      nf_deploy_repository_scaffolding
+    '
+
+  [ "$status" -eq 0 ]
+  [ -n "$(nf_manifest_lookup "$NF_TARGET" .gitignore)" ]
+  local tmpl rel
+  for tmpl in "${NF_PAYLOAD}"/*.tmpl; do
+    rel=".novel-forge/templates/$(basename "$tmpl")"
+    [ "$(nf_manifest_lookup "$NF_TARGET" "$rel")" = "$(nf_sha256 "${NF_TARGET}/${rel}")" ]
+  done
+}
+
+@test "repository scaffolding backs up author edits before replacing them" {
+  env HOME="$HOME" NF_NOVELS_DIR="$NF_TARGET" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="${NF_REPO_ROOT}/setup.sh" bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      nf_deploy_repository_scaffolding
+    '
+  printf '\nauthor gitignore rule\n' >> "${NF_TARGET}/.gitignore"
+  printf '\nauthor template rule\n' >> "${NF_TARGET}/.novel-forge/templates/SERIES.yaml.tmpl"
+
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_TARGET" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="${NF_REPO_ROOT}/setup.sh" bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      nf_deploy_reset
+      nf_deploy_repository_scaffolding
+    '
+
+  [ "$status" -eq 0 ]
+  grep -rl 'author gitignore rule' "${NF_TARGET}/.novel-forge/backups" > /dev/null
+  grep -rl 'author template rule' "${NF_TARGET}/.novel-forge/backups" > /dev/null
+  ! grep -q 'author gitignore rule' "${NF_TARGET}/.gitignore"
+  ! grep -q 'author template rule' "${NF_TARGET}/.novel-forge/templates/SERIES.yaml.tmpl"
+}
+
 @test "redeploying the same file writes nothing and backs up nothing" {
   nf_deploy_file "${NF_PAYLOAD}/AGENTS.md" "$NF_TARGET" "AGENTS.md"
   nf_deploy_reset

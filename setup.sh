@@ -46,6 +46,8 @@ NF_REMOVE_NOVELS=false
 NF_GRAPHITI_INSTALL_STATE=declined
 NF_WRITERS_WORKSHOP_INSTALL_STATE=declined
 NF_GRAPHITI_CREDENTIAL_STATE=missing
+NF_GRAPHITI_CREATED=false
+NF_WRITERS_WORKSHOP_CREATED=false
 
 nf_component_classification() {
   local wanted="$1"
@@ -831,6 +833,7 @@ install_graphiti_component() {
     "${NF_GRAPHITI_REF}" "${NF_GRAPHITI_DIR}" || return 1
   install_graphiti_dependencies_action || return 1
   check_graphiti_install || return 1
+  NF_GRAPHITI_CREATED=true
   log_info "Graphiti installation strategy: ${NF_INSTALL_STRATEGY}"
   log_ok "Graphiti Memory MCP installed"
 }
@@ -850,6 +853,7 @@ install_writers_workshop_component() {
   clone_pinned_repo_action "AI Writers Workshop MCP" "${NF_WRITERS_WORKSHOP_REPO}" \
     "${NF_WRITERS_WORKSHOP_REF}" "${NF_WRITERS_WORKSHOP_DIR}" || return 1
   check_writers_workshop_install || return 1
+  NF_WRITERS_WORKSHOP_CREATED=true
   log_ok "AI Writers Workshop MCP installed"
 }
 
@@ -923,30 +927,42 @@ generate_env_file() {
 
 # ─── Step 6: Novels Repository ─────────────────────────────────────────────
 
+nf_deploy_repository_scaffolding() {
+  local payload="${NF_PAYLOAD_DIR}"
+  local tmpl
+
+  nf_deploy_file "${SCRIPT_DIR}/.gitignore" "${NF_NOVELS_DIR}" ".gitignore" || return 1
+  for tmpl in "${payload}"/*.tmpl; do
+    [[ -f "$tmpl" ]] || continue
+    nf_deploy_file "$tmpl" "${NF_NOVELS_DIR}" \
+      ".novel-forge/templates/$(basename "$tmpl")" || return 1
+  done
+}
+
 setup_novels_repo() {
   log_info "Step 6/8: Setting up your novels repository..."
 
   # Create the novels directory and initialize git
   if [[ ! -d "${NF_NOVELS_DIR}" ]]; then
-    mkdir -p "${NF_NOVELS_DIR}"
-    git -C "${NF_NOVELS_DIR}" init
+    mkdir -p "${NF_NOVELS_DIR}" || return 1
+    git -C "${NF_NOVELS_DIR}" init || return 1
     log_ok "Created novels repository at ${NF_NOVELS_DIR}"
   elif [[ ! -d "${NF_NOVELS_DIR}/.git" ]]; then
-    git -C "${NF_NOVELS_DIR}" init
+    git -C "${NF_NOVELS_DIR}" init || return 1
     log_ok "Initialized git in existing ${NF_NOVELS_DIR}"
   else
     log_ok "Novels repository exists at ${NF_NOVELS_DIR}"
   fi
 
   # Ensure git identity is configured before any commits
-  configure_git_identity
+  configure_git_identity || return 1
 
   # Create DropZone
-  mkdir -p "${NF_DROPZONE}"
+  mkdir -p "${NF_DROPZONE}" || return 1
   log_ok "DropZone created at ${NF_DROPZONE}"
 
   # Create .inbox
-  mkdir -p "${NF_NOVELS_DIR}/.inbox"
+  mkdir -p "${NF_NOVELS_DIR}/.inbox" || return 1
 
   # Copy framework files into the novels repo
   log_info "Installing Novel Forge framework files..."
@@ -954,11 +970,11 @@ setup_novels_repo() {
   local payload="${NF_PAYLOAD_DIR}"
   local skill_count
 
-  nf_deploy_reset
-  nf_deploy_file "${payload}/AGENTS.md" "${NF_NOVELS_DIR}" "AGENTS.md"
-  nf_deploy_file "${payload}/AI Prompt.md" "${NF_NOVELS_DIR}" "AI Prompt.md"
+  nf_deploy_reset || return 1
+  nf_deploy_file "${payload}/AGENTS.md" "${NF_NOVELS_DIR}" "AGENTS.md" || return 1
+  nf_deploy_file "${payload}/AI Prompt.md" "${NF_NOVELS_DIR}" "AI Prompt.md" || return 1
 
-  skill_count="$(nf_deploy_skills "$payload" "${NF_NOVELS_DIR}")"
+  skill_count="$(nf_deploy_skills "$payload" "${NF_NOVELS_DIR}")" || return 1
   log_ok "  ${skill_count} skills"
 
   if ! nf_region_boundary_enable_allowed; then
@@ -967,35 +983,25 @@ setup_novels_repo() {
   nf_create_series_staging || return 1
 
   # opencode.json (generated with user-specific paths)
-  install_opencode_json
+  install_opencode_json || return 1
   log_ok "  opencode.json"
 
-  # .gitignore
-  if [[ ! -f "${NF_NOVELS_DIR}/.gitignore" ]]; then
-    cp "${SCRIPT_DIR}/.gitignore" "${NF_NOVELS_DIR}/.gitignore"
-    log_ok "  .gitignore"
-  fi
-
-  local tmpl
-  mkdir -p "${NF_NOVELS_DIR}/.novel-forge/templates"
-  for tmpl in "${payload}"/*.tmpl; do
-    [[ -f "$tmpl" ]] || continue
-    cp "$tmpl" "${NF_NOVELS_DIR}/.novel-forge/templates/"
-  done
+  nf_deploy_repository_scaffolding || return 1
+  log_ok "  .gitignore"
   log_ok "  templates"
 
   nf_deploy_summary
 
   # Initial commit
   if ! git -C "${NF_NOVELS_DIR}" log --oneline -1 &>/dev/null; then
-    git -C "${NF_NOVELS_DIR}" add -A
+    git -C "${NF_NOVELS_DIR}" add -A || return 1
     git -C "${NF_NOVELS_DIR}" commit -m "Initialize Novel Forge framework
 
 - AGENTS.md: Editorial continuity system rules
 - AI Prompt.md: Prose style rules
 - opencode.json: MCP server configuration
 - Skills: continuity-checker, prose-auditor, world-bible, manuscript-processor
-- Templates: SERIES.yaml, characters.md, locks.yaml, timeline.md"
+- Templates: SERIES.yaml, characters.md, locks.yaml, timeline.md" || return 1
     log_ok "Initial commit created"
   fi
 
@@ -1078,33 +1084,87 @@ nf_append_permission_rule() {
     '{action:$action,resource:$resource,effect:$effect}' >> "$destination"
 }
 
+nf_append_shell_write_denials() {
+  local destination="$1"
+  local resource="$2"
+
+  # Emitted with one jq invocation rather than one per pattern. This list is
+  # written for every protected resource, and a process per rule measured at
+  # eleven seconds for a single configuration pass on a two-core machine,
+  # paid again by every test that drives an install or a migration.
+  jq -nc --arg r "$resource" '
+    [
+      "cp * \($r)",
+      "mv * \($r)",
+      "tee *\($r)*",
+      "sed -i *\($r)*",
+      "sed -i* *\($r)*",
+      "dd *of=\($r)*",
+      "install * \($r)",
+      "rsync * \($r)",
+      "truncate *\($r)*",
+      "touch *\($r)*",
+      "rm *\($r)*",
+      "rmdir *\($r)*",
+      "mkdir *\($r)*",
+      "ln *\($r)*",
+      "chmod *\($r)*",
+      "chown *\($r)*",
+      "python *\($r)*",
+      "python3 *\($r)*",
+      "perl *\($r)*",
+      "ruby *\($r)*",
+      "node *\($r)*",
+      "bash -c *\($r)*",
+      "sh -c *\($r)*",
+      "*> \($r)*",
+      "*>> \($r)*",
+      "* > \($r)*",
+      "* >> \($r)*"
+    ][] | {action: "shell", resource: ., effect: "deny"}
+  ' >> "$destination"
+}
+
 nf_add_generated_permissions() {
   local generated="$1"
   local rules="${generated}.permissions.jsonl"
   local permissions="${generated}.permissions.json"
   local merged="${generated}.with-permissions"
-  local series_file series relative region resource
+  local resource
 
   : > "$rules"
   if nf_region_boundary_enable_allowed; then
-    while IFS= read -r -d '' series_file; do
-      series="$(dirname "$series_file")"
-      relative="${series#"${NF_NOVELS_DIR}/"}"
-      while IFS= read -r region; do
-        [[ -n "$region" ]] || continue
-        region="${region%/}"
-        for resource in \
-          "${relative}/${region}/*" \
-          "${series}/${region}/*"; do
-          nf_append_permission_rule "$rules" read "$resource" allow || return 1
-          nf_append_permission_rule "$rules" edit "$resource" deny || return 1
-        done
-      done <<< "$(nf_canon_region_paths "$series")"
-    done < <(find "${NF_NOVELS_DIR}" -type f -name 'SERIES.yaml' -print0)
-
+    for resource in \
+      "*/canon/*" \
+      "*/lore/*" \
+      "*/manuscript/*" \
+      "*/outline/*" \
+      "*/SERIES.yaml" \
+      "*/.forge/promotions/*" \
+      "${NF_NOVELS_DIR}/*/canon/*" \
+      "${NF_NOVELS_DIR}/*/lore/*" \
+      "${NF_NOVELS_DIR}/*/manuscript/*" \
+      "${NF_NOVELS_DIR}/*/outline/*" \
+      "${NF_NOVELS_DIR}/*/SERIES.yaml" \
+      "${NF_NOVELS_DIR}/*/.forge/promotions/*"; do
+      nf_append_permission_rule "$rules" edit "$resource" deny || return 1
+      nf_append_shell_write_denials "$rules" "$resource" || return 1
+    done
     nf_append_permission_rule "$rules" shell "git commit" deny || return 1
     nf_append_permission_rule "$rules" shell "git commit *" deny || return 1
     nf_append_permission_rule "$rules" shell "git -C * commit *" deny || return 1
+
+    for resource in \
+      "*/canon/*" \
+      "*/lore/*" \
+      "*/manuscript/*" \
+      "*/outline/*" \
+      "${NF_NOVELS_DIR}/*/canon/*" \
+      "${NF_NOVELS_DIR}/*/lore/*" \
+      "${NF_NOVELS_DIR}/*/manuscript/*" \
+      "${NF_NOVELS_DIR}/*/outline/*"; do
+      nf_append_permission_rule "$rules" read "$resource" allow || return 1
+    done
   fi
 
   jq -s . "$rules" > "$permissions" || return 1
@@ -1112,6 +1172,26 @@ nf_add_generated_permissions() {
     '.permissions = $permissions[0]' "$generated" > "$merged" || return 1
   mv "$merged" "$generated"
   rm -f "$rules" "$permissions"
+}
+
+nf_dedupe_installed_permissions() {
+  local config="${NF_NOVELS_DIR}/opencode.json"
+  local staged="${config}.permissions.$$"
+  local sum
+
+  jq '.permissions = (reduce (.permissions // [])[] as $rule ([];
+    if any(.[]; . == $rule) then . else . + [$rule] end
+  ))' "$config" > "$staged" || {
+    rm -f "$staged"
+    return 1
+  }
+  if cmp -s "$staged" "$config"; then
+    rm -f "$staged"
+    return 0
+  fi
+  mv "$staged" "$config" || return 1
+  sum="$(nf_sha256 "$config")" || return 1
+  nf_manifest_record "$NF_NOVELS_DIR" opencode.json "$sum"
 }
 
 install_opencode_json() {
@@ -1142,9 +1222,9 @@ install_opencode_json() {
       workshop_enabled=true
     fi
   fi
-  mkdir -p "$(dirname "$generated")"
+  mkdir -p "$(dirname "$generated")" || return 1
 
-  cat > "$generated" << JSONEOF
+  cat > "$generated" << JSONEOF || return 1
 {
   "\$schema": "https://opencode.ai/config.json",
   "mcp": {
@@ -1207,6 +1287,7 @@ JSONEOF
   nf_add_generated_permissions "$generated" || return 1
 
   nf_deploy_config "$generated" "${NF_NOVELS_DIR}" "opencode.json" || return 1
+  nf_dedupe_installed_permissions || return 1
   rm -f "$generated"
 }
 
@@ -1217,10 +1298,10 @@ install_watcher() {
 
   local watcher_bin="${HOME}/.local/bin/novel-forge-watcher"
   local author_bin="${HOME}/.local/bin/novel-forge"
-  mkdir -p "${HOME}/.local/bin"
+  mkdir -p "${HOME}/.local/bin" || return 1
 
   # Create a wrapper script that sets the environment and runs the watcher
-  cat > "$watcher_bin" << WATCHEREOF
+  cat > "$watcher_bin" << WATCHEREOF || return 1
 #!/usr/bin/env bash
 # Novel Forge watcher — auto-generated by setup.sh
 # Do not edit; re-run setup.sh to regenerate.
@@ -1232,9 +1313,10 @@ export PATH="${HOME}/.opencode/bin:${HOME}/.local/bin:\${PATH}"
 
 exec bash "${NF_NOVELS_DIR}/.novel-forge/watcher.sh"
 WATCHEREOF
-  chmod +x "$watcher_bin"
+  [[ -f "$watcher_bin" ]] || return 1
+  chmod +x "$watcher_bin" || return 1
 
-  cat > "$author_bin" << CLIEOF
+  cat > "$author_bin" << CLIEOF || return 1
 #!/usr/bin/env bash
 # Novel Forge author commands — auto-generated by setup.sh
 # Do not edit; re-run setup.sh to regenerate.
@@ -1250,28 +1332,29 @@ export PATH="${HOME}/.local/bin:\${PATH}"
 
 exec bash "${NF_NOVELS_DIR}/.novel-forge/novel-forge" "\$@"
 CLIEOF
-  chmod +x "$author_bin"
+  [[ -f "$author_bin" ]] || return 1
+  chmod +x "$author_bin" || return 1
 
-  mkdir -p "${NF_NOVELS_DIR}/.novel-forge"
-  cp "${SCRIPT_DIR}/lib/watcher.sh" "${NF_NOVELS_DIR}/.novel-forge/watcher.sh"
-  cp "${SCRIPT_DIR}/lib/platform.sh" "${NF_NOVELS_DIR}/.novel-forge/platform.sh"
-  cp "${SCRIPT_DIR}/lib/notify.sh" "${NF_NOVELS_DIR}/.novel-forge/notify.sh"
-  cp "${SCRIPT_DIR}/lib/intake.sh" "${NF_NOVELS_DIR}/.novel-forge/intake.sh"
-  cp "${SCRIPT_DIR}/lib/promotion.sh" "${NF_NOVELS_DIR}/.novel-forge/promotion.sh"
-  cp "${SCRIPT_DIR}/lib/confirm.sh" "${NF_NOVELS_DIR}/.novel-forge/confirm.sh"
-  cp "${SCRIPT_DIR}/lib/untrusted.sh" "${NF_NOVELS_DIR}/.novel-forge/untrusted.sh"
-  cp "${SCRIPT_DIR}/lib/ledger.sh" "${NF_NOVELS_DIR}/.novel-forge/ledger.sh"
-  cp "${SCRIPT_DIR}/lib/findings.sh" "${NF_NOVELS_DIR}/.novel-forge/findings.sh"
-  cp "${SCRIPT_DIR}/lib/lifecycle.sh" "${NF_NOVELS_DIR}/.novel-forge/lifecycle.sh"
-  cp "${SCRIPT_DIR}/bin/novel-forge" "${NF_NOVELS_DIR}/.novel-forge/novel-forge"
-  chmod +x "${NF_NOVELS_DIR}/.novel-forge/novel-forge"
+  mkdir -p "${NF_NOVELS_DIR}/.novel-forge" || return 1
+  cp "${SCRIPT_DIR}/lib/watcher.sh" "${NF_NOVELS_DIR}/.novel-forge/watcher.sh" || return 1
+  cp "${SCRIPT_DIR}/lib/platform.sh" "${NF_NOVELS_DIR}/.novel-forge/platform.sh" || return 1
+  cp "${SCRIPT_DIR}/lib/notify.sh" "${NF_NOVELS_DIR}/.novel-forge/notify.sh" || return 1
+  cp "${SCRIPT_DIR}/lib/intake.sh" "${NF_NOVELS_DIR}/.novel-forge/intake.sh" || return 1
+  cp "${SCRIPT_DIR}/lib/promotion.sh" "${NF_NOVELS_DIR}/.novel-forge/promotion.sh" || return 1
+  cp "${SCRIPT_DIR}/lib/confirm.sh" "${NF_NOVELS_DIR}/.novel-forge/confirm.sh" || return 1
+  cp "${SCRIPT_DIR}/lib/untrusted.sh" "${NF_NOVELS_DIR}/.novel-forge/untrusted.sh" || return 1
+  cp "${SCRIPT_DIR}/lib/ledger.sh" "${NF_NOVELS_DIR}/.novel-forge/ledger.sh" || return 1
+  cp "${SCRIPT_DIR}/lib/findings.sh" "${NF_NOVELS_DIR}/.novel-forge/findings.sh" || return 1
+  cp "${SCRIPT_DIR}/lib/lifecycle.sh" "${NF_NOVELS_DIR}/.novel-forge/lifecycle.sh" || return 1
+  cp "${SCRIPT_DIR}/bin/novel-forge" "${NF_NOVELS_DIR}/.novel-forge/novel-forge" || return 1
+  chmod +x "${NF_NOVELS_DIR}/.novel-forge/novel-forge" || return 1
 
   local dep installed
   for dep in platform notify intake lifecycle findings untrusted ledger confirm promotion; do
     sed_i "s|source \"\${SCRIPT_DIR}/${dep}.sh\"|source \"${NF_NOVELS_DIR}/.novel-forge/${dep}.sh\"|" \
-      "${NF_NOVELS_DIR}/.novel-forge/watcher.sh"
+      "${NF_NOVELS_DIR}/.novel-forge/watcher.sh" || return 1
     sed_i "s|source \"\${SCRIPT_DIR}/${dep}.sh\"|source \"${NF_NOVELS_DIR}/.novel-forge/${dep}.sh\"|" \
-      "${NF_NOVELS_DIR}/.novel-forge/novel-forge"
+      "${NF_NOVELS_DIR}/.novel-forge/novel-forge" || return 1
   done
 
   for installed in watcher.sh novel-forge; do
@@ -1290,7 +1373,7 @@ CLIEOF
     "${NF_INBOX_READY_DIR}" \
     "${NF_INBOX_QUARANTINE_DIR}" \
     "${NF_ARCHIVE_DIR}" \
-    "$(dirname "${NF_LOCK_PATH}")"
+    "$(dirname "${NF_LOCK_PATH}")" || return 1
 
   log_ok "Watcher installed at ${watcher_bin}"
   log_ok "Author command installed at ${author_bin}"
@@ -1507,7 +1590,13 @@ report_install_state() {
 }
 
 record_install_metadata() {
-  marker_record_install "${NF_FRAMEWORK_VERSION}"
+  local preserve_installed_at="${1:-false}"
+
+  if [[ "$preserve_installed_at" == true ]] && marker_exists; then
+    marker_set "framework_version" "${NF_FRAMEWORK_VERSION}"
+  else
+    marker_record_install "${NF_FRAMEWORK_VERSION}"
+  fi
   nf_deploy_summary
   marker_set "novels_dir" "${NF_NOVELS_DIR}"
   marker_set "dropzone" "${NF_DROPZONE}"
@@ -1518,6 +1607,12 @@ record_install_metadata() {
   marker_set "pin_uv" "${NF_UV_VERSION}"
   marker_set "pin_docker_installer" "${NF_DOCKER_INSTALL_REF}"
   marker_set "pin_validator" "${NF_VALIDATOR_VERSION}"
+  if [[ "$NF_GRAPHITI_CREATED" == true ]]; then
+    marker_set "owned_graphiti_dir" "${NF_GRAPHITI_DIR}"
+  fi
+  if [[ "$NF_WRITERS_WORKSHOP_CREATED" == true ]]; then
+    marker_set "owned_writers_workshop_dir" "${NF_WRITERS_WORKSHOP_DIR}"
+  fi
   marker_unset "failed_migration"
 }
 
@@ -1541,7 +1636,7 @@ fresh_install() {
   fi
   install_opencode_json
   nf_cleanup_shell_secrets
-  record_install_metadata
+  record_install_metadata || return 1
   finish
 }
 
@@ -1580,6 +1675,52 @@ run_upgrade() {
   nf_deploy_summary
 }
 
+nf_repository_framework_needs_repair() {
+  local source relative skill tmpl
+
+  for source in "${NF_PAYLOAD_DIR}/AGENTS.md" "${NF_PAYLOAD_DIR}/AI Prompt.md"; do
+    relative="$(basename "$source")"
+    [[ -f "${NF_NOVELS_DIR}/${relative}" ]] || return 0
+    cmp -s "$source" "${NF_NOVELS_DIR}/${relative}" || return 0
+  done
+  [[ -f "${NF_NOVELS_DIR}/opencode.json" ]] || return 0
+  [[ -f "${NF_NOVELS_DIR}/.gitignore" ]] || return 0
+  cmp -s "${SCRIPT_DIR}/.gitignore" "${NF_NOVELS_DIR}/.gitignore" || return 0
+
+  for skill in "${NF_PAYLOAD_DIR}"/skills/*/SKILL.md; do
+    [[ -f "$skill" ]] || continue
+    relative=".opencode/skills/$(basename "$(dirname "$skill")")/SKILL.md"
+    [[ -f "${NF_NOVELS_DIR}/${relative}" ]] || return 0
+    cmp -s "$skill" "${NF_NOVELS_DIR}/${relative}" || return 0
+  done
+  for tmpl in "${NF_PAYLOAD_DIR}"/*.tmpl; do
+    [[ -f "$tmpl" ]] || continue
+    relative=".novel-forge/templates/$(basename "$tmpl")"
+    [[ -f "${NF_NOVELS_DIR}/${relative}" ]] || return 0
+    cmp -s "$tmpl" "${NF_NOVELS_DIR}/${relative}" || return 0
+  done
+  return 1
+}
+
+nf_watcher_install_needs_repair() {
+  local dep
+
+  [[ -x "${HOME}/.local/bin/novel-forge-watcher" ]] || return 0
+  [[ -x "${HOME}/.local/bin/novel-forge" ]] || return 0
+  [[ -f "${NF_NOVELS_DIR}/.novel-forge/watcher.sh" ]] || return 0
+  [[ -x "${NF_NOVELS_DIR}/.novel-forge/novel-forge" ]] || return 0
+  for dep in platform notify intake promotion confirm untrusted ledger findings lifecycle; do
+    [[ -f "${NF_NOVELS_DIR}/.novel-forge/${dep}.sh" ]] || return 0
+    cmp -s "${SCRIPT_DIR}/lib/${dep}.sh" \
+      "${NF_NOVELS_DIR}/.novel-forge/${dep}.sh" || return 0
+  done
+  bash -n "${NF_NOVELS_DIR}/.novel-forge/watcher.sh" || return 0
+  bash -n "${NF_NOVELS_DIR}/.novel-forge/novel-forge" || return 0
+  grep -q 'SCRIPT_DIR}/' "${NF_NOVELS_DIR}/.novel-forge/watcher.sh" && return 0
+  grep -q 'SCRIPT_DIR}/' "${NF_NOVELS_DIR}/.novel-forge/novel-forge" && return 0
+  return 1
+}
+
 run_repair() {
   local framework_missing=false watcher_missing=false
 
@@ -1600,15 +1741,12 @@ run_repair() {
     log_ok "Manuscript validator already verified"
   fi
 
-  [[ -f "${NF_NOVELS_DIR}/AGENTS.md" ]] || framework_missing=true
-  [[ -f "${NF_NOVELS_DIR}/opencode.json" ]] || framework_missing=true
-  [[ -d "${NF_NOVELS_DIR}/.opencode/skills" ]] || framework_missing=true
+  nf_repository_framework_needs_repair && framework_missing=true
   if [[ "$framework_missing" == true ]]; then
     setup_novels_repo || return 1
   fi
 
-  [[ -x "${HOME}/.local/bin/novel-forge-watcher" ]] || watcher_missing=true
-  [[ -f "${NF_NOVELS_DIR}/.novel-forge/watcher.sh" ]] || watcher_missing=true
+  nf_watcher_install_needs_repair && watcher_missing=true
   if [[ "$watcher_missing" == true ]]; then
     install_watcher || return 1
   fi
@@ -1617,7 +1755,7 @@ run_repair() {
   run_install_verification || return 1
   install_opencode_json || return 1
   nf_cleanup_shell_secrets || return 1
-  record_install_metadata
+  record_install_metadata true || return 1
   log_ok "Repair complete"
 }
 
@@ -1685,6 +1823,44 @@ uninstall_falkordb() {
   docker rm -f "$container" > /dev/null
 }
 
+uninstall_owned_directory() {
+  local marker_key="$1"
+  local path="$2"
+  local recorded
+
+  [[ -e "$path" ]] || return 0
+  recorded="$(marker_get "$marker_key")" || {
+    log_warn "Left ${path} in place because the install marker does not prove Novel Forge created it."
+    return 0
+  }
+  if [[ "${recorded%/}" != "${path%/}" ]]; then
+    log_warn "Left ${path} in place because its recorded ownership path is ${recorded}."
+    return 0
+  fi
+  rm -rf -- "$path" || return 1
+}
+
+uninstall_novels_repository() {
+  local recorded
+
+  [[ "$NF_REMOVE_NOVELS" == true ]] || return 0
+  recorded="$(marker_get novels_dir)" || {
+    log_warn "Left ${NF_NOVELS_DIR} in place because no installed novels path is recorded."
+    return 0
+  }
+  if [[ "${recorded%/}" != "${NF_NOVELS_DIR%/}" ]]; then
+    log_warn "Left ${NF_NOVELS_DIR} in place because the installer records ${recorded} as its novels repository."
+    return 0
+  fi
+  case "${NF_NOVELS_DIR%/}" in
+    ''|/|"${HOME%/}")
+      log_error "Refusing unsafe novels repository removal target: ${NF_NOVELS_DIR}"
+      return 1
+      ;;
+  esac
+  rm -rf -- "$NF_NOVELS_DIR" || return 1
+}
+
 uninstall_framework() {
   uninstall_list_targets
   if ! prompt_yes_no "Remove the listed Novel Forge components?" n; then
@@ -1695,18 +1871,10 @@ uninstall_framework() {
   uninstall_services || return 1
   uninstall_falkordb || return 1
   rm -f "${HOME}/.local/bin/novel-forge-watcher" "$NF_VALIDATOR_BIN" || return 1
-  rm -rf -- "$NF_GRAPHITI_DIR" "$NF_WRITERS_WORKSHOP_DIR" || return 1
+  uninstall_owned_directory owned_graphiti_dir "$NF_GRAPHITI_DIR" || return 1
+  uninstall_owned_directory owned_writers_workshop_dir "$NF_WRITERS_WORKSHOP_DIR" || return 1
+  uninstall_novels_repository || return 1
   rm -f "$NF_INSTALL_MARKER" || return 1
-
-  if [[ "$NF_REMOVE_NOVELS" == true ]]; then
-    case "${NF_NOVELS_DIR%/}" in
-      ''|/|"${HOME%/}")
-        log_error "Refusing unsafe novels repository removal target: ${NF_NOVELS_DIR}"
-        return 1
-        ;;
-    esac
-    rm -rf -- "$NF_NOVELS_DIR" || return 1
-  fi
   log_ok "Novel Forge framework components removed"
 }
 
@@ -1732,8 +1900,8 @@ cmd_auto() {
       run_upgrade "$state"
       ;;
     current)
-      log_ok "Already at version ${NF_FRAMEWORK_VERSION}. Nothing to do."
-      log_info "Use --repair to re-run install steps, or --status to inspect."
+      log_info "The installed version is current; verifying it and repairing any failed component."
+      run_repair
       ;;
     partial)
       log_warn "Some components are missing, listed above."
