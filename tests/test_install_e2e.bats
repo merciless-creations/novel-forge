@@ -1,0 +1,192 @@
+#!/usr/bin/env bats
+
+load 'helpers/common'
+
+setup() {
+  nf_sandbox_setup
+  NF_SETUP="${NF_REPO_ROOT}/setup.sh"
+  NF_E2E_HARNESS="${NF_REPO_ROOT}/tests/fixtures/install-e2e/harness.bash"
+  NF_FAKE_BIN="${NF_TEST_TMP}/bin"
+  mkdir -p "$NF_FAKE_BIN"
+  printf '%s\n' 'author-shell-setting=kept' > "${HOME}/.bashrc"
+}
+
+teardown() {
+  nf_sandbox_teardown
+}
+
+run_setup_flow() {
+  local platform="$1" review_mode="$2"
+  shift 2
+
+  run env HOME="$HOME" PATH="${NF_FAKE_BIN}:${PATH}" \
+    NF_OPENCODE="${NF_FAKE_BIN}/opencode" \
+    NF_E2E_BIN="$NF_FAKE_BIN" NF_E2E_PLATFORM="$platform" \
+    NF_E2E_REVIEW_MODE="$review_mode" NF_TEST_SETUP="$NF_SETUP" \
+    NF_TEST_HARNESS="$NF_E2E_HARNESS" bash -c '
+      set -- "$@"
+      source "$NF_TEST_SETUP"
+      source "$NF_TEST_HARNESS"
+      nf_e2e_prepare
+      main
+    ' _ "$@"
+}
+
+snapshot_install_state() {
+  local destination="$1" file
+
+  : > "$destination"
+  for file in \
+    "$NF_INSTALL_MARKER" \
+    "${NF_NOVELS_DIR}/opencode.json" \
+    "${HOME}/.config/novel-forge/env" \
+    "${HOME}/.bashrc"; do
+    printf '%s  %s\n' "$(sha256sum "$file" | awk '{print $1}')" "${file#"$HOME"/}" \
+      >> "$destination"
+  done
+  while IFS= read -r file; do
+    printf '%s  %s\n' "$(sha256sum "$file" | awk '{print $1}')" \
+      "${file#"$NF_NOVELS_DIR"/}" >> "$destination"
+  done < <(find "${NF_NOVELS_DIR}/.opencode/skills" -type f | sort)
+}
+
+@test "clean Linux install passes every selected health check and reviews the bundled fixture" {
+  run_setup_flow linux success
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"managed-services=verified"* ]]
+  [[ "$output" == *"graphiti-memory=skipped"* ]]
+  [[ "$output" == *"ai-writers-workshop=skipped"* ]]
+  [[ "$output" == *"editorial-review=verified"* ]]
+  [ "$(< "${HOME}/.e2e-review-fixture")" = "${NF_REPO_ROOT}/fixtures/review/chapter.md" ]
+  [ -f "$NF_INSTALL_MARKER" ]
+}
+
+@test "forced macOS rendering path installs launchd agents that load only the secret store" {
+  # This exercises the real macOS plist rendering path, not a running launchd session.
+  rm -f "${HOME}/.bashrc"
+  printf '%s\n' 'author-zsh-setting=kept' > "${HOME}/.zshrc"
+  mkdir -p "${HOME}/.config/novel-forge"
+  printf '%s\n' 'SERVICE_SECRET=mac-render-secret' > "${HOME}/.config/novel-forge/env"
+
+  run_setup_flow macos success
+
+  [ "$status" -eq 0 ]
+  local plist matches
+  for plist in \
+    "${HOME}/Library/LaunchAgents/com.novel-forge.opencode.plist" \
+    "${HOME}/Library/LaunchAgents/com.novel-forge.watcher.plist"; do
+    grep -q "${HOME}/.config/novel-forge/env" "$plist"
+    ! grep -q '.zshrc' "$plist"
+  done
+  [ "$(< "${HOME}/.zshrc")" = 'author-zsh-setting=kept' ]
+  matches="$(grep -rl 'mac-render-secret' "$HOME")"
+  [ "$matches" = "${HOME}/.config/novel-forge/env" ]
+}
+
+@test "selected MCP failure exits nonzero and leaves the server present disabled with a reason" {
+  export NF_E2E_MCP_MODE=failed
+
+  run_setup_flow linux success --with-ai-writers-workshop
+
+  [ "$status" -ne 0 ]
+  [ "$(jq -r '.mcp["ai-writers-workshop"].enabled' "${NF_NOVELS_DIR}/opencode.json")" = false ]
+  [ "$(jq -r '.mcp["ai-writers-workshop"].environment.NOVEL_FORGE_DISABLED_REASON' \
+      "${NF_NOVELS_DIR}/opencode.json")" = 'health verification failed' ]
+  [[ "$output" == *"ai-writers-workshop=failed"* ]]
+}
+
+@test "full install fails without a configured review provider and writes no success marker" {
+  run_setup_flow linux missing-provider
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no usable model provider configured"* ]]
+  [[ "$output" == *"opencode auth login"* ]]
+  [ ! -e "$NF_INSTALL_MARKER" ]
+}
+
+@test "running setup twice leaves checksummed state identical and creates no duplicate entries" {
+  mkdir -p "${HOME}/.config/novel-forge"
+  printf '%s\n' 'SERVICE_SECRET=idempotent-secret' > "${HOME}/.config/novel-forge/env"
+  export NF_E2E_MCP_MODE=healthy
+
+  run_setup_flow linux success --with-ai-writers-workshop
+  [ "$status" -eq 0 ]
+  snapshot_install_state "${NF_TEST_TMP}/first.sha256"
+
+  run_setup_flow linux success --with-ai-writers-workshop
+  [ "$status" -eq 0 ]
+  snapshot_install_state "${NF_TEST_TMP}/second.sha256"
+
+  cmp -s "${NF_TEST_TMP}/first.sha256" "${NF_TEST_TMP}/second.sha256"
+  [ -z "$(cut -d= -f1 "$NF_INSTALL_MARKER" | sort | uniq -d)" ]
+  [ "$(grep -c '^export ' "${HOME}/.bashrc" || true)" -eq 0 ]
+  [ "$(grep -c '"ai-writers-workshop"[[:space:]]*:' \
+      "${NF_NOVELS_DIR}/opencode.json")" -eq 1 ]
+}
+
+@test "forced legacy macOS rendering migration preserves active services and moves secrets before cleanup" {
+  # This exercises ordered macOS migration and launchd rendering, not a live launchd session.
+  rm -f "${HOME}/.bashrc"
+  printf '%s\n' 'keep-before' '# Novel Forge API keys' \
+    'export OPENAI_API_KEY="legacy-mac-secret"' 'keep-after' > "${HOME}/.zshrc"
+  nf_fake_legacy_install
+  printf '%s\n' '{"mcp":{}}' > "${NF_NOVELS_DIR}/opencode.json"
+  mkdir -p "${HOME}/Library/LaunchAgents" "${HOME}/.e2e-launchd"
+  printf '%s\n' 'legacy opencode plist' \
+    > "${HOME}/Library/LaunchAgents/com.novel-forge.opencode.plist"
+  printf '%s\n' 'legacy watcher plist' \
+    > "${HOME}/Library/LaunchAgents/com.novel-forge.watcher.plist"
+  touch "${HOME}/.e2e-launchd/com.novel-forge.opencode" \
+    "${HOME}/.e2e-launchd/com.novel-forge.watcher"
+
+  run_setup_flow macos success --upgrade
+
+  [ "$status" -eq 0 ]
+  [ "$(< "${HOME}/.zshrc")" = $'keep-before\nkeep-after' ]
+  [ "$(< "${HOME}/.config/novel-forge/env")" = 'OPENAI_API_KEY=legacy-mac-secret' ]
+  local service
+  for service in com.novel-forge.opencode com.novel-forge.watcher; do
+    grep -q "${HOME}/.config/novel-forge/env" \
+      "${HOME}/Library/LaunchAgents/${service}.plist"
+    [ -e "${HOME}/.e2e-launchd/${service}" ]
+    grep -q "unload .*${service}.plist" "${HOME}/.e2e-launchd.log"
+    grep -q "load .*${service}.plist" "${HOME}/.e2e-launchd.log"
+  done
+  [ "$(awk -F= '$1 == "framework_version" { print $2 }' "$NF_INSTALL_MARKER")" = '0.7.0' ]
+}
+
+@test "uninstall removes every external framework artefact while preserving manuscripts canon and git history" {
+  run_setup_flow linux success
+  [ "$status" -eq 0 ]
+  mkdir -p "${NF_NOVELS_DIR}/ember/canon" \
+    "${NF_NOVELS_DIR}/ember/1-book/manuscript" \
+    "${HOME}/.local/share/mcp-servers/graphiti" \
+    "${HOME}/.local/share/mcp-servers/ai_writers_workshop"
+  printf '%s\n' 'canon survives' > "${NF_NOVELS_DIR}/ember/canon/characters.md"
+  printf '%s\n' 'manuscript survives' \
+    > "${NF_NOVELS_DIR}/ember/1-book/manuscript/chapter.md"
+  git -C "$NF_NOVELS_DIR" add ember
+  git -C "$NF_NOVELS_DIR" commit -m 'Add author work' > /dev/null
+  local before_head before_history
+  before_head="$(git -C "$NF_NOVELS_DIR" rev-parse HEAD)"
+  before_history="$(git -C "$NF_NOVELS_DIR" log --format='%H %s')"
+  touch "${HOME}/.e2e-falkordb"
+
+  run_setup_flow linux success --uninstall
+
+  [ "$status" -eq 0 ]
+  [ -f "${NF_NOVELS_DIR}/ember/canon/characters.md" ]
+  [ -f "${NF_NOVELS_DIR}/ember/1-book/manuscript/chapter.md" ]
+  [ "$(git -C "$NF_NOVELS_DIR" rev-parse HEAD)" = "$before_head" ]
+  [ "$(git -C "$NF_NOVELS_DIR" log --format='%H %s')" = "$before_history" ]
+  [ ! -e "${HOME}/.config/systemd/user/novel-forge-watcher.service" ]
+  [ ! -e "${HOME}/.config/systemd/user/novel-forge-opencode.service" ]
+  [ ! -e "${HOME}/.local/bin/novel-forge-watcher" ]
+  [ ! -e "${HOME}/.local/bin/novel-forge-validator" ]
+  [ ! -e "${HOME}/.local/share/mcp-servers/graphiti" ]
+  [ ! -e "${HOME}/.local/share/mcp-servers/ai_writers_workshop" ]
+  [ ! -e "${HOME}/.e2e-falkordb" ]
+  [ ! -e "$NF_INSTALL_MARKER" ]
+  [ -f "${HOME}/.config/novel-forge/env" ]
+}
