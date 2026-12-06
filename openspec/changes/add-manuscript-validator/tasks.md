@@ -139,20 +139,20 @@
 
 ## 16. Documentation Generation
 
-- [ ] 16.1 Generate rule documentation from the rule table.
-- [ ] 16.2 Add a check that fails when documentation describes a rule no table entry matches.
-- [ ] 16.3 Make each rule record cite the editorial standard it enforces.
-- [ ] 16.4 Replace hand-written rule lists in repository documentation with generated output.
+- [x] 16.1 Generate rule documentation from the rule table.
+- [x] 16.2 Add a check that fails when documentation describes a rule no table entry matches.
+- [x] 16.3 Make each rule record cite the editorial standard it enforces.
+- [x] 16.4 Replace hand-written rule lists in repository documentation with generated output.
 
 ## 17. Skill Rewrites
 
-- [ ] 17.1 Rewrite `.opencode/skills/prose-auditor/SKILL.md` to invoke the validator and adjudicate candidates in context.
-- [ ] 17.2 Delete the regexes, term lists, and manual scanning methodology from that skill.
-- [ ] 17.3 Require the skill to state, per candidate, whether it is a defect in context and why.
-- [ ] 17.4 Require unadjudicated candidates to be labelled as such and never presented as confirmed defects.
-- [ ] 17.5 Rewrite `.opencode/skills/continuity-checker/SKILL.md` to consume validator output for front matter and lock-term checks and retain only semantic continuity work.
-- [ ] 17.6 Replace the non-expanding glob and the `globstar`-dependent example in `.opencode/skills/world-bible/SKILL.md` with validator-backed lookups.
-- [ ] 17.7 Update `AGENTS.md`'s chapter-checking procedure to begin with the deterministic pass and drop the steps the validator now performs.
+- [x] 17.1 Rewrite `.opencode/skills/prose-auditor/SKILL.md` to invoke the validator and adjudicate candidates in context.
+- [x] 17.2 Delete the regexes, term lists, and manual scanning methodology from that skill.
+- [x] 17.3 Require the skill to state, per candidate, whether it is a defect in context and why.
+- [x] 17.4 Require unadjudicated candidates to be labelled as such and never presented as confirmed defects.
+- [x] 17.5 Rewrite `.opencode/skills/continuity-checker/SKILL.md` to consume validator output for front matter and lock-term checks and retain only semantic continuity work.
+- [x] 17.6 Replace the non-expanding glob and the `globstar`-dependent example in `.opencode/skills/world-bible/SKILL.md` with validator-backed lookups.
+- [x] 17.7 Update `AGENTS.md`'s chapter-checking procedure to begin with the deterministic pass and drop the steps the validator now performs.
 
 ## 18. Installation And Gate Integration
 
@@ -165,13 +165,13 @@
 
 ## 19. Verification
 
-- [ ] 19.1 Run the validator on a machine with no OpenCode installed and confirm it completes.
-- [ ] 19.2 Run it with no network route and confirm no network call is attempted.
-- [ ] 19.3 Run it twice on unchanged inputs and confirm byte-identical structured output.
-- [ ] 19.4 Confirm no input file is modified by a run.
-- [ ] 19.5 Confirm output against the golden corpus matches the catalogue exactly.
-- [ ] 19.6 Confirm every published example violation is matched by its rule.
-- [ ] 19.7 Confirm no rule's term list contains a term outside its named category.
-- [ ] 19.8 Confirm the documentation divergence check passes on the repository and fails on a seeded divergence.
-- [ ] 19.9 Confirm a staged artefact with an invariant violation cannot be promoted.
-- [ ] 19.10 Measure candidate volume on a full real chapter and record whether adjudication cost is acceptable under the default profile.
+- [x] 19.1 Run the validator on a machine with no OpenCode installed and confirm it completes.
+- [x] 19.2 Run it with no network route and confirm no network call is attempted.
+- [x] 19.3 Run it twice on unchanged inputs and confirm byte-identical structured output.
+- [x] 19.4 Confirm no input file is modified by a run.
+- [x] 19.5 Confirm output against the golden corpus matches the catalogue exactly.
+- [x] 19.6 Confirm every published example violation is matched by its rule.
+- [x] 19.7 Confirm no rule's term list contains a term outside its named category.
+- [x] 19.8 Confirm the documentation divergence check passes on the repository and fails on a seeded divergence.
+- [ ] 19.9 Confirm a staged artefact with an invariant violation cannot be promoted. — Blocked: group 18 promotion-gate integration is explicitly out of scope and is not present in `lib/promotion.sh` yet.
+- [x] 19.10 Measure candidate volume on a full real chapter and record whether adjudication cost is acceptable under the default profile.
