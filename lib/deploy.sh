@@ -231,6 +231,8 @@ nf_deploy_summary() {
 # therefore rewrite or withdraw. Anything else in that file belongs to the
 # author and survives every deployment.
 NF_DEPLOY_OWNED_MCP='["graphiti-memory","ai-writers-workshop"]'
+NF_DEPLOY_OWNED_PERMISSION_REGIONS='["canon","lore","manuscript","outline"]'
+NF_DEPLOY_OWNED_PERMISSION_SHELL='["git commit","git commit *","git -C * commit *"]'
 
 nf_merge_config() {
   local generated="$1"
@@ -240,19 +242,37 @@ nf_merge_config() {
   jq -n \
     --slurpfile gen "$generated" \
     --slurpfile cur "$existing" \
-    --argjson owned "$NF_DEPLOY_OWNED_MCP" '
+    --argjson owned "$NF_DEPLOY_OWNED_MCP" \
+    --argjson owned_regions "$NF_DEPLOY_OWNED_PERMISSION_REGIONS" \
+    --argjson owned_shell "$NF_DEPLOY_OWNED_PERMISSION_SHELL" '
+      def framework_permission:
+        . as $rule
+        | (($rule.action == "shell"
+            and $rule.effect == "deny"
+            and (($owned_shell | index($rule.resource)) != null))
+           or (((($rule.action == "read" and $rule.effect == "allow")
+                 or ($rule.action == "edit" and $rule.effect == "deny")))
+               and (($owned_regions | any(. as $region
+                 | ($rule.resource | test("(^|/)" + $region + "/\\*$")))))
+              ));
       ($gen[0]) as $g
       | ($cur[0]) as $c
       | $c
-      | (if ($g["$schema"] // null) != null
-         then .["$schema"] = $g["$schema"]
+      | (if ($g | has("$schema"))
+         then if $g["$schema"] == null then del(.["$schema"])
+              else .["$schema"] = $g["$schema"] end
+         elif ((has("$schema")) and .["$schema"] == null)
+         then del(.["$schema"])
          else . end)
       | .mcp = (
           ((.mcp // {}) | with_entries(select(.key as $k | ($owned | index($k)) | not)))
           + (($g.mcp // {}) | with_entries(select(.key as $k | ($owned | index($k)))))
         )
-      | if ($g.permissions // null) != null
-        then .permissions = $g.permissions
+      | if ($g | has("permissions"))
+        then .permissions = (
+          ((.permissions // []) | map(select((framework_permission) | not)))
+          + ($g.permissions // [])
+        )
         else . end
     ' > "$out"
 }
