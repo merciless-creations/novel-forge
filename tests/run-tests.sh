@@ -50,6 +50,9 @@ shell_sources() {
     "${REPO_ROOT}/lib/intake.sh" \
     "${REPO_ROOT}/lib/deploy.sh" \
     "${REPO_ROOT}/lib/watcher.sh" \
+    "${REPO_ROOT}/lib/lifecycle.sh" \
+    "${REPO_ROOT}/lib/findings.sh" \
+    "${REPO_ROOT}/pins.env" \
     "${REPO_ROOT}/tests/helpers/common.bash" \
     "${REPO_ROOT}/tests/helpers/fixtures.bash" \
     "${REPO_ROOT}/tests/run-tests.sh"
