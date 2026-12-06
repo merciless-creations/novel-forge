@@ -223,14 +223,20 @@ nf_entry_is_unsafe() {
 
 nf_validate_archive() {
   local path="$1"
-  local entries totals count uncompressed compressed entry
+  local entries totals count uncompressed compressed entry listing
 
   NF_FAIL_REASON=""
+
+  # Captured whole rather than piped. A reader that stops at its first match
+  # closes the pipe, unzip dies of SIGPIPE, and under `set -o pipefail` the
+  # pipeline reports failure however the search actually went. For the symlink
+  # check below that inverts the result and admits the archive.
+  listing="$(unzip -Z "$path" 2>&1)" || true
 
   if ! entries="$(unzip -Z1 "$path" 2>/dev/null)"; then
     # An archive with no entries also exits non-zero. It is distinguishable
     # because its central directory parsed; a corrupt file never gets that far.
-    if unzip -Z "$path" 2>&1 | grep -q 'number of entries: 0'; then
+    if grep -q 'number of entries: 0' <<< "$listing"; then
       NF_FAIL_REASON="empty_archive"
     else
       NF_FAIL_REASON="unreadable_archive"
@@ -247,7 +253,7 @@ nf_validate_archive() {
 
   # The permission column of the long listing starts with 'l' for entries
   # stored as symbolic links. Header and totals lines never match this shape.
-  if unzip -Z "$path" 2>/dev/null | grep -qE '^l[rwxsStT-]{9}[[:space:]]'; then
+  if grep -qE '^l[rwxsStT-]{9}[[:space:]]' <<< "$listing"; then
     NF_FAIL_REASON="symlink_entry"
     return 1
   fi

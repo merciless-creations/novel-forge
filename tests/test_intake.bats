@@ -151,6 +151,18 @@ teardown() {
   [ "$(nf_ready_jobs | wc -l)" -eq 0 ]
 }
 
+@test "a symbolic link buried in a large archive is still rejected under pipefail" {
+  nf_drop_fixture symlink-buried "sneaky.zip"
+
+  set -o pipefail
+  NF_FAIL_REASON=""
+  nf_validate_archive "${NF_DROPZONE}/sneaky.zip" && status=accepted || status=rejected
+  set +o pipefail
+
+  [ "$status" = "rejected" ]
+  [ "$NF_FAIL_REASON" = "symlink_entry" ]
+}
+
 @test "an archive above the entry limit is rejected" {
   NF_MAX_ENTRIES=1
   nf_drop_fixture benign "book.zip"

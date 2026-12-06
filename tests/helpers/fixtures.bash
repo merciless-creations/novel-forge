@@ -53,6 +53,15 @@ elif kind == "symlink":
     with zipfile.ZipFile(out, "w") as z:
         z.writestr("chapter one.docx", "ok\n")
         z.writestr(symlink_info("link-to-secrets"), "/etc/passwd")
+elif kind == "symlink-buried":
+    # The symlink comes first and a long tail follows, so a reader that stops
+    # at the first match leaves unzip writing into a closed pipe. Shrinking
+    # the tail makes the archive small enough to be read whole and the test
+    # passes whether or not the guard works.
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(symlink_info("evil-link"), "../../../../etc/passwd")
+        for i in range(2500):
+            z.writestr("chapters/chapter-%05d.md" % i, "paragraph\n" * 5)
 elif kind == "bomb":
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("big.txt", "A" * 2_000_000)
