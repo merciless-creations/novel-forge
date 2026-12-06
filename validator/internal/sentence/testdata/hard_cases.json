@@ -1,0 +1,10 @@
+[
+  {"name":"abbreviations","text":"Mr. Vale met Dr. Shaw on St. James Street. Rain followed.","sentences":["Mr. Vale met Dr. Shaw on St. James Street.","Rain followed."]},
+  {"name":"initials","text":"J. R. Vale waited. Ash fell.","sentences":["J. R. Vale waited.","Ash fell."]},
+  {"name":"ellipses","text":"The ash drifted... Then the bell rang.","sentences":["The ash drifted...","Then the bell rang."]},
+  {"name":"decimal","text":"The gauge read 3.5 bars. Steam escaped.","sentences":["The gauge read 3.5 bars.","Steam escaped."]},
+  {"name":"dialogue-attribution","text":"\"Leave now!\" she said. Mara stayed.","sentences":["\"Leave now!\" she said.","Mara stayed."]},
+  {"name":"quoted-question-in-narration","text":"Mara asked, \"Will he come?\" before dusk. No answer came.","sentences":["Mara asked, \"Will he come?\" before dusk.","No answer came."]},
+  {"name":"em-dash-interruption","text":"The door—splintering under the blow—held. Silence returned.","sentences":["The door—splintering under the blow—held.","Silence returned."]},
+  {"name":"quoted-fragment","text":"The word \"never\" stayed with her. Dawn broke.","sentences":["The word \"never\" stayed with her.","Dawn broke."]}
+]
