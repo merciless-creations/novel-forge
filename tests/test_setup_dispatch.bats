@@ -247,6 +247,71 @@ make_installer_dir() {
   [ ! -e "${NF_TEST_TMP}/services-ran" ]
 }
 
+@test "repair detection rejects executable launchers whose recorded contents changed" {
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="$NF_SETUP" bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      mkdir -p "$NF_NOVELS_DIR"
+      install_watcher > /dev/null
+      printf "%s\n" "#!/bin/sh" "exit 0" > "$HOME/.local/bin/novel-forge-watcher"
+      printf "%s\n" "#!/bin/sh" "exit 0" > "$HOME/.local/bin/novel-forge"
+      chmod +x "$HOME/.local/bin/novel-forge-watcher" "$HOME/.local/bin/novel-forge"
+      nf_watcher_install_needs_repair || exit 81
+      install_watcher > /dev/null
+      grep -q "exec bash .*\.novel-forge/novel-forge" "$HOME/.local/bin/novel-forge"
+      grep -q "exec bash .*\.novel-forge/watcher.sh" "$HOME/.local/bin/novel-forge-watcher"
+    '
+
+  [ "$status" -eq 0 ]
+}
+
+@test "systemd setup called as a condition stops when daemon reload fails" {
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="$NF_SETUP" bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      NF_SERVICE_MANAGER=systemd
+      NF_SERVICE_DIR="$HOME/.config/systemd/user"
+      systemctl() {
+        [[ "$*" == "--user daemon-reload" ]] && return 74
+        return 0
+      }
+      if install_services; then
+        exit 0
+      else
+        exit $?
+      fi
+    '
+
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"Services enabled"* ]]
+}
+
+@test "metadata recording called as a condition stops at the first marker failure" {
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="$NF_SETUP" NF_MARKER_LOG="${NF_TEST_TMP}/marker-log" bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      nf_deploy_summary() { :; }
+      marker_exists() { return 1; }
+      marker_record_install() { printf "framework_version\n" >> "$NF_MARKER_LOG"; }
+      marker_set() {
+        printf "%s\n" "$1" >> "$NF_MARKER_LOG"
+        [[ "$1" != dropzone ]]
+      }
+      if record_install_metadata; then
+        exit 0
+      else
+        exit $?
+      fi
+    '
+
+  [ "$status" -eq 1 ]
+  grep -q '^dropzone$' "${NF_TEST_TMP}/marker-log"
+  ! grep -q '^pin_graphiti$' "${NF_TEST_TMP}/marker-log"
+}
+
 @test "the installer directory guard rejects the home directory" {
   make_installer_dir "${HOME}"
   guard "${HOME}"

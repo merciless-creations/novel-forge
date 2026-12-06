@@ -4,6 +4,8 @@ load 'helpers/common'
 
 setup() {
   nf_sandbox_setup
+  # shellcheck source=lib/platform.sh
+  source "${NF_REPO_ROOT}/lib/platform.sh"
   NF_SETUP="${NF_REPO_ROOT}/setup.sh"
   mkdir -p "${NF_NOVELS_DIR}" "${HOME}/.local/bin" \
     "${HOME}/.local/share/mcp-servers/graphiti" \
@@ -11,12 +13,20 @@ setup() {
     "${NF_CONFIG_DIR}"
   printf 'author manuscript\n' > "${NF_NOVELS_DIR}/chapter.md"
   printf 'secret=value\n' > "${NF_CONFIG_DIR}/env"
-  printf 'framework_version=0.7.0\nnovels_dir=%s\nowned_graphiti_dir=%s\nowned_writers_workshop_dir=%s\n' \
+  printf '%s\n' watcher > "${HOME}/.local/bin/novel-forge-watcher"
+  printf '%s\n' author > "${HOME}/.local/bin/novel-forge"
+  printf '%s\n' validator > "${HOME}/.local/bin/novel-forge-validator"
+  printf '%s\n' graphiti-token > \
+    "${HOME}/.local/share/mcp-servers/graphiti/.novel-forge-owner"
+  printf '%s\n' workshop-token > \
+    "${HOME}/.local/share/mcp-servers/ai_writers_workshop/.novel-forge-owner"
+  printf 'framework_version=0.7.0\nnovels_dir=%s\nowned_graphiti_dir=%s\nowned_graphiti_token=graphiti-token\nowned_writers_workshop_dir=%s\nowned_writers_workshop_token=workshop-token\nowned_watcher_launcher_sha256=%s\nowned_author_launcher_sha256=%s\nowned_validator_sha256=%s\n' \
     "$NF_NOVELS_DIR" \
     "${HOME}/.local/share/mcp-servers/graphiti" \
-    "${HOME}/.local/share/mcp-servers/ai_writers_workshop" > "$NF_INSTALL_MARKER"
-  touch "${HOME}/.local/bin/novel-forge-watcher" \
-    "${HOME}/.local/bin/novel-forge-validator"
+    "${HOME}/.local/share/mcp-servers/ai_writers_workshop" \
+    "$(nf_sha256 "${HOME}/.local/bin/novel-forge-watcher")" \
+    "$(nf_sha256 "${HOME}/.local/bin/novel-forge")" \
+    "$(nf_sha256 "${HOME}/.local/bin/novel-forge-validator")" > "$NF_INSTALL_MARKER"
 }
 
 teardown() {
@@ -46,6 +56,7 @@ run_uninstall() {
   [ -f "${NF_CONFIG_DIR}/env" ]
   [ ! -e "$NF_INSTALL_MARKER" ]
   [ ! -e "${HOME}/.local/bin/novel-forge-watcher" ]
+  [ ! -e "${HOME}/.local/bin/novel-forge" ]
   [ ! -e "${HOME}/.local/bin/novel-forge-validator" ]
   [ ! -e "${HOME}/.local/share/mcp-servers/graphiti" ]
   [[ "$output" == *"Preserved: ${NF_NOVELS_DIR}"* ]]
@@ -70,6 +81,27 @@ run_uninstall() {
   [ -d "${HOME}/.local/share/mcp-servers/ai_writers_workshop" ]
 }
 
+@test "uninstall preserves a managed path that was deleted and recreated without its ownership marker" {
+  rm -rf "${HOME}/.local/share/mcp-servers/graphiti"
+  mkdir -p "${HOME}/.local/share/mcp-servers/graphiti"
+  printf '%s\n' 'author replacement' > \
+    "${HOME}/.local/share/mcp-servers/graphiti/notes.txt"
+
+  run_uninstall false yes
+
+  [ "$status" -eq 0 ]
+  [ -f "${HOME}/.local/share/mcp-servers/graphiti/notes.txt" ]
+}
+
+@test "uninstall preserves a launcher whose contents no longer match the install record" {
+  printf '%s\n' '#!/bin/sh' 'exit 0' > "${HOME}/.local/bin/novel-forge"
+
+  run_uninstall false yes
+
+  [ "$status" -eq 0 ]
+  [ -f "${HOME}/.local/bin/novel-forge" ]
+}
+
 @test "remove novels preserves a path that is not the recorded repository" {
   printf 'framework_version=0.7.0\nnovels_dir=%s/recorded-novels\n' "$HOME" > "$NF_INSTALL_MARKER"
 
@@ -86,6 +118,7 @@ run_uninstall() {
   [ -f "${NF_NOVELS_DIR}/chapter.md" ]
   [ -e "$NF_INSTALL_MARKER" ]
   [ -e "${HOME}/.local/bin/novel-forge-watcher" ]
+  [ -e "${HOME}/.local/bin/novel-forge" ]
   [[ "$output" == *"Uninstall cancelled. Nothing was removed."* ]]
 }
 
@@ -133,6 +166,8 @@ run_uninstall() {
       run_preflight_checks() { :; }
       resolve_optional_components() { :; }
       install_system_deps() { :; }
+      install_docker_falkordb() { :; }
+      install_uv() { :; }
       install_mcp_servers() { :; }
       configure_api_keys() { :; }
       check_validator_install() { :; }

@@ -157,7 +157,8 @@ snapshot_install_state() {
     grep -q "unload .*${service}.plist" "${HOME}/.e2e-launchd.log"
     grep -q "load .*${service}.plist" "${HOME}/.e2e-launchd.log"
   done
-  [ "$(awk -F= '$1 == "framework_version" { print $2 }' "$NF_INSTALL_MARKER")" = '0.8.0' ]
+  [ "$(awk -F= '$1 == "framework_version" { print $2 }' "$NF_INSTALL_MARKER")" \
+    = "$(awk -F'"' '/^NF_FRAMEWORK_VERSION=/ { print $2 }' "${NF_REPO_ROOT}/lib/version.sh")" ]
 }
 
 @test "uninstall removes every external framework artefact while preserving manuscripts canon and git history" {
@@ -167,7 +168,11 @@ snapshot_install_state() {
     "${NF_NOVELS_DIR}/ember/1-book/manuscript" \
     "${HOME}/.local/share/mcp-servers/graphiti" \
     "${HOME}/.local/share/mcp-servers/ai_writers_workshop"
-  printf 'owned_graphiti_dir=%s\nowned_writers_workshop_dir=%s\n' \
+  printf '%s\n' graphiti-token > \
+    "${HOME}/.local/share/mcp-servers/graphiti/.novel-forge-owner"
+  printf '%s\n' workshop-token > \
+    "${HOME}/.local/share/mcp-servers/ai_writers_workshop/.novel-forge-owner"
+  printf 'owned_graphiti_dir=%s\nowned_graphiti_token=graphiti-token\nowned_writers_workshop_dir=%s\nowned_writers_workshop_token=workshop-token\n' \
     "${HOME}/.local/share/mcp-servers/graphiti" \
     "${HOME}/.local/share/mcp-servers/ai_writers_workshop" >> "$NF_INSTALL_MARKER"
   printf '%s\n' 'canon survives' > "${NF_NOVELS_DIR}/ember/canon/characters.md"
@@ -190,6 +195,7 @@ snapshot_install_state() {
   [ ! -e "${HOME}/.config/systemd/user/novel-forge-watcher.service" ]
   [ ! -e "${HOME}/.config/systemd/user/novel-forge-opencode.service" ]
   [ ! -e "${HOME}/.local/bin/novel-forge-watcher" ]
+  [ ! -e "${HOME}/.local/bin/novel-forge" ]
   [ ! -e "${HOME}/.local/bin/novel-forge-validator" ]
   [ ! -e "${HOME}/.local/share/mcp-servers/graphiti" ]
   [ ! -e "${HOME}/.local/share/mcp-servers/ai_writers_workshop" ]

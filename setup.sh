@@ -42,12 +42,16 @@ NF_NOVELS_DIR_EXPLICIT=false
 NF_ACTION=auto
 NF_WITH_GRAPHITI=false
 NF_WITH_WRITERS_WORKSHOP=false
+NF_WITH_GRAPHITI_EXPLICIT=false
+NF_WITH_WRITERS_WORKSHOP_EXPLICIT=false
 NF_REMOVE_NOVELS=false
 NF_GRAPHITI_INSTALL_STATE=declined
 NF_WRITERS_WORKSHOP_INSTALL_STATE=declined
 NF_GRAPHITI_CREDENTIAL_STATE=missing
 NF_GRAPHITI_CREATED=false
 NF_WRITERS_WORKSHOP_CREATED=false
+NF_GRAPHITI_OWNER_TOKEN=""
+NF_WRITERS_WORKSHOP_OWNER_TOKEN=""
 
 nf_component_classification() {
   local wanted="$1"
@@ -107,10 +111,12 @@ while [[ $# -gt 0 ]]; do
       ;;
     --with-graphiti)
       NF_WITH_GRAPHITI=true
+      NF_WITH_GRAPHITI_EXPLICIT=true
       shift
       ;;
     --with-ai-writers-workshop)
       NF_WITH_WRITERS_WORKSHOP=true
+      NF_WITH_WRITERS_WORKSHOP_EXPLICIT=true
       shift
       ;;
     --status)
@@ -342,6 +348,25 @@ resolve_optional_components() {
         NF_WITH_WRITERS_WORKSHOP || return 1
     else
       log_info "AI Writers Workshop MCP declined (non-interactive install; use --with-ai-writers-workshop to select it)."
+    fi
+  fi
+}
+
+restore_optional_component_selection() {
+  local recorded
+
+  if [[ "$NF_WITH_GRAPHITI_EXPLICIT" != true ]]; then
+    if recorded="$(marker_get with_graphiti)"; then
+      NF_WITH_GRAPHITI="$recorded"
+    elif marker_get owned_graphiti_dir > /dev/null; then
+      NF_WITH_GRAPHITI=true
+    fi
+  fi
+  if [[ "$NF_WITH_WRITERS_WORKSHOP_EXPLICIT" != true ]]; then
+    if recorded="$(marker_get with_writers_workshop)"; then
+      NF_WITH_WRITERS_WORKSHOP="$recorded"
+    elif marker_get owned_writers_workshop_dir > /dev/null; then
+      NF_WITH_WRITERS_WORKSHOP=true
     fi
   fi
 }
@@ -833,6 +858,8 @@ install_graphiti_component() {
     "${NF_GRAPHITI_REF}" "${NF_GRAPHITI_DIR}" || return 1
   install_graphiti_dependencies_action || return 1
   check_graphiti_install || return 1
+  NF_GRAPHITI_OWNER_TOKEN="novel-forge:${NF_FRAMEWORK_VERSION}:$(date -u '+%Y%m%dT%H%M%SZ'):$$"
+  printf '%s\n' "$NF_GRAPHITI_OWNER_TOKEN" > "${NF_GRAPHITI_DIR}/.novel-forge-owner" || return 1
   NF_GRAPHITI_CREATED=true
   log_info "Graphiti installation strategy: ${NF_INSTALL_STRATEGY}"
   log_ok "Graphiti Memory MCP installed"
@@ -853,6 +880,9 @@ install_writers_workshop_component() {
   clone_pinned_repo_action "AI Writers Workshop MCP" "${NF_WRITERS_WORKSHOP_REPO}" \
     "${NF_WRITERS_WORKSHOP_REF}" "${NF_WRITERS_WORKSHOP_DIR}" || return 1
   check_writers_workshop_install || return 1
+  NF_WRITERS_WORKSHOP_OWNER_TOKEN="novel-forge:${NF_FRAMEWORK_VERSION}:$(date -u '+%Y%m%dT%H%M%SZ'):$$"
+  printf '%s\n' "$NF_WRITERS_WORKSHOP_OWNER_TOKEN" > \
+    "${NF_WRITERS_WORKSHOP_DIR}/.novel-forge-owner" || return 1
   NF_WRITERS_WORKSHOP_CREATED=true
   log_ok "AI Writers Workshop MCP installed"
 }
@@ -939,6 +969,14 @@ nf_deploy_repository_scaffolding() {
   done
 }
 
+nf_deploy_editorial_payload() {
+  local payload="${NF_PAYLOAD_DIR}"
+
+  nf_deploy_file "${payload}/AGENTS.md" "${NF_NOVELS_DIR}" "AGENTS.md" || return 1
+  nf_deploy_file "${payload}/AI Prompt.md" "${NF_NOVELS_DIR}" "AI Prompt.md" || return 1
+  nf_deploy_skills "$payload" "${NF_NOVELS_DIR}"
+}
+
 setup_novels_repo() {
   log_info "Step 6/8: Setting up your novels repository..."
 
@@ -971,10 +1009,7 @@ setup_novels_repo() {
   local skill_count
 
   nf_deploy_reset || return 1
-  nf_deploy_file "${payload}/AGENTS.md" "${NF_NOVELS_DIR}" "AGENTS.md" || return 1
-  nf_deploy_file "${payload}/AI Prompt.md" "${NF_NOVELS_DIR}" "AI Prompt.md" || return 1
-
-  skill_count="$(nf_deploy_skills "$payload" "${NF_NOVELS_DIR}")" || return 1
+  skill_count="$(nf_deploy_editorial_payload)" || return 1
   log_ok "  ${skill_count} skills"
 
   if ! nf_region_boundary_enable_allowed; then
@@ -1117,6 +1152,10 @@ nf_append_shell_write_denials() {
       "node *\($r)*",
       "bash -c *\($r)*",
       "sh -c *\($r)*",
+      "git restore * -- \($r)",
+      "git checkout * -- \($r)",
+      "patch \($r) *",
+      "tar * -C \($r | rtrimstr("/*"))",
       "*> \($r)*",
       "*>> \($r)*",
       "* > \($r)*",
@@ -1141,18 +1180,25 @@ nf_add_generated_permissions() {
       "*/outline/*" \
       "*/SERIES.yaml" \
       "*/.forge/promotions/*" \
+      "*/.forge/lifecycle.jsonl" \
+      "*/.forge/lifecycle.seal" \
       "${NF_NOVELS_DIR}/*/canon/*" \
       "${NF_NOVELS_DIR}/*/lore/*" \
       "${NF_NOVELS_DIR}/*/manuscript/*" \
       "${NF_NOVELS_DIR}/*/outline/*" \
       "${NF_NOVELS_DIR}/*/SERIES.yaml" \
-      "${NF_NOVELS_DIR}/*/.forge/promotions/*"; do
+      "${NF_NOVELS_DIR}/*/.forge/promotions/*" \
+      "${NF_NOVELS_DIR}/*/.forge/lifecycle.jsonl" \
+      "${NF_NOVELS_DIR}/*/.forge/lifecycle.seal"; do
       nf_append_permission_rule "$rules" edit "$resource" deny || return 1
       nf_append_shell_write_denials "$rules" "$resource" || return 1
     done
     nf_append_permission_rule "$rules" shell "git commit" deny || return 1
     nf_append_permission_rule "$rules" shell "git commit *" deny || return 1
     nf_append_permission_rule "$rules" shell "git -C * commit *" deny || return 1
+    nf_append_permission_rule "$rules" edit "*/.forge/staging/*" allow || return 1
+    nf_append_permission_rule "$rules" edit \
+      "${NF_NOVELS_DIR}/*/.forge/staging/*" allow || return 1
 
     for resource in \
       "*/canon/*" \
@@ -1334,6 +1380,8 @@ exec bash "${NF_NOVELS_DIR}/.novel-forge/novel-forge" "\$@"
 CLIEOF
   [[ -f "$author_bin" ]] || return 1
   chmod +x "$author_bin" || return 1
+  marker_set "owned_watcher_launcher_sha256" "$(nf_sha256 "$watcher_bin")" || return 1
+  marker_set "owned_author_launcher_sha256" "$(nf_sha256 "$author_bin")" || return 1
 
   mkdir -p "${NF_NOVELS_DIR}/.novel-forge" || return 1
   cp "${SCRIPT_DIR}/lib/watcher.sh" "${NF_NOVELS_DIR}/.novel-forge/watcher.sh" || return 1
@@ -1356,6 +1404,7 @@ CLIEOF
     sed_i "s|source \"\${SCRIPT_DIR}/${dep}.sh\"|source \"${NF_NOVELS_DIR}/.novel-forge/${dep}.sh\"|" \
       "${NF_NOVELS_DIR}/.novel-forge/novel-forge" || return 1
   done
+  chmod +x "${NF_NOVELS_DIR}/.novel-forge/novel-forge" || return 1
 
   for installed in watcher.sh novel-forge; do
     if grep -q 'SCRIPT_DIR}/' "${NF_NOVELS_DIR}/.novel-forge/${installed}"; then
@@ -1386,43 +1435,43 @@ install_services() {
   log_info "Step 8/8: Setting up background services..."
 
   if [[ "$NF_SERVICE_MANAGER" == "systemd" ]]; then
-    install_systemd_services
+    install_systemd_services || return 1
   elif [[ "$NF_SERVICE_MANAGER" == "launchd" ]]; then
-    install_launchd_services
+    install_launchd_services || return 1
   fi
 
   echo ""
 }
 
 install_systemd_services() {
-  mkdir -p "${NF_SERVICE_DIR}"
+  mkdir -p "${NF_SERVICE_DIR}" || return 1
 
   # Watcher service
   local watcher_unit="${NF_SERVICE_DIR}/novel-forge-watcher.service"
-  cp "${SCRIPT_DIR}/services/novel-forge-watcher.service" "$watcher_unit"
+  cp "${SCRIPT_DIR}/services/novel-forge-watcher.service" "$watcher_unit" || return 1
   # Substitute user-specific values
-  sed_i "s|NF_NOVELS_DIR=%h/novels|NF_NOVELS_DIR=${NF_NOVELS_DIR}|" "$watcher_unit"
-  sed_i "s|NF_DROPZONE=%h/DropZone|NF_DROPZONE=${NF_DROPZONE}|" "$watcher_unit"
-  sed_i "s|NF_OPENCODE_PORT=4096|NF_OPENCODE_PORT=${NF_OPENCODE_PORT}|" "$watcher_unit"
+  sed_i "s|NF_NOVELS_DIR=%h/novels|NF_NOVELS_DIR=${NF_NOVELS_DIR}|" "$watcher_unit" || return 1
+  sed_i "s|NF_DROPZONE=%h/DropZone|NF_DROPZONE=${NF_DROPZONE}|" "$watcher_unit" || return 1
+  sed_i "s|NF_OPENCODE_PORT=4096|NF_OPENCODE_PORT=${NF_OPENCODE_PORT}|" "$watcher_unit" || return 1
   log_ok "Watcher systemd unit written"
 
   # OpenCode service
   local opencode_unit="${NF_SERVICE_DIR}/novel-forge-opencode.service"
-  cp "${SCRIPT_DIR}/services/novel-forge-opencode.service" "$opencode_unit"
+  cp "${SCRIPT_DIR}/services/novel-forge-opencode.service" "$opencode_unit" || return 1
   # Substitute user-specific values
-  sed_i "s|WorkingDirectory=%h/novels|WorkingDirectory=${NF_NOVELS_DIR}|" "$opencode_unit"
-  sed_i "s|--port 4096|--port ${NF_OPENCODE_PORT}|" "$opencode_unit"
+  sed_i "s|WorkingDirectory=%h/novels|WorkingDirectory=${NF_NOVELS_DIR}|" "$opencode_unit" || return 1
+  sed_i "s|--port 4096|--port ${NF_OPENCODE_PORT}|" "$opencode_unit" || return 1
   if [[ "$NF_OPENCODE" != "%h/.opencode/bin/opencode" ]]; then
-    sed_i "s|%h/.opencode/bin/opencode|${NF_OPENCODE}|g" "$opencode_unit"
+    sed_i "s|%h/.opencode/bin/opencode|${NF_OPENCODE}|g" "$opencode_unit" || return 1
     sed_i "s|Environment=PATH=%h/.opencode/bin:|Environment=PATH=$(dirname "${NF_OPENCODE}"):|" \
-      "$opencode_unit"
+      "$opencode_unit" || return 1
   fi
   log_ok "OpenCode systemd unit written"
 
   # Reload and enable
-  systemctl --user daemon-reload
-  systemctl --user enable novel-forge-watcher.service
-  systemctl --user enable novel-forge-opencode.service
+  systemctl --user daemon-reload || return 1
+  systemctl --user enable novel-forge-watcher.service || return 1
+  systemctl --user enable novel-forge-opencode.service || return 1
   log_ok "Services enabled; verification will start and check them"
 }
 
@@ -1439,29 +1488,29 @@ install_launchd_services() {
 }
 
 write_launchd_service_files() {
-  mkdir -p "${NF_SERVICE_DIR}"
+  mkdir -p "${NF_SERVICE_DIR}" || return 1
 
   # Ensure log directory exists
-  mkdir -p "${HOME}/Library/Logs"
+  mkdir -p "${HOME}/Library/Logs" || return 1
 
   # Watcher plist — replace __HOME__ placeholder with actual home directory
   local watcher_plist="${NF_SERVICE_DIR}/com.novel-forge.watcher.plist"
-  sed "s|__HOME__|${HOME}|g" "${SCRIPT_DIR}/services/com.novel-forge.watcher.plist" > "$watcher_plist"
+  sed "s|__HOME__|${HOME}|g" "${SCRIPT_DIR}/services/com.novel-forge.watcher.plist" > "$watcher_plist" || return 1
   # Substitute user-specific values
-  sed_i "s|${HOME}/DropZone|${NF_DROPZONE}|g" "$watcher_plist"
-  sed_i "s|${HOME}/novels|${NF_NOVELS_DIR}|g" "$watcher_plist"
-  sed_i "s|<string>4096</string>|<string>${NF_OPENCODE_PORT}</string>|g" "$watcher_plist"
+  sed_i "s|${HOME}/DropZone|${NF_DROPZONE}|g" "$watcher_plist" || return 1
+  sed_i "s|${HOME}/novels|${NF_NOVELS_DIR}|g" "$watcher_plist" || return 1
+  sed_i "s|<string>4096</string>|<string>${NF_OPENCODE_PORT}</string>|g" "$watcher_plist" || return 1
   log_ok "Watcher launchd plist written"
 
   # OpenCode plist — replace __HOME__ placeholder with actual home directory
   local opencode_plist="${NF_SERVICE_DIR}/com.novel-forge.opencode.plist"
-  sed "s|__HOME__|${HOME}|g" "${SCRIPT_DIR}/services/com.novel-forge.opencode.plist" > "$opencode_plist"
+  sed "s|__HOME__|${HOME}|g" "${SCRIPT_DIR}/services/com.novel-forge.opencode.plist" > "$opencode_plist" || return 1
   # Substitute user-specific values
-  sed_i "s|${HOME}/novels|${NF_NOVELS_DIR}|g" "$opencode_plist"
-  sed_i "s|--port 4096|--port ${NF_OPENCODE_PORT}|g" "$opencode_plist"
+  sed_i "s|${HOME}/novels|${NF_NOVELS_DIR}|g" "$opencode_plist" || return 1
+  sed_i "s|--port 4096|--port ${NF_OPENCODE_PORT}|g" "$opencode_plist" || return 1
   # Replace opencode path if user has it installed elsewhere
   if [[ "$NF_OPENCODE" != "${HOME}/.opencode/bin/opencode" ]]; then
-    sed_i "s|${HOME}/.opencode/bin/opencode|${NF_OPENCODE}|g" "$opencode_plist"
+    sed_i "s|${HOME}/.opencode/bin/opencode|${NF_OPENCODE}|g" "$opencode_plist" || return 1
   fi
   log_ok "OpenCode launchd plist written"
 }
@@ -1591,29 +1640,48 @@ report_install_state() {
 
 record_install_metadata() {
   local preserve_installed_at="${1:-false}"
+  local path sum
 
   if [[ "$preserve_installed_at" == true ]] && marker_exists; then
-    marker_set "framework_version" "${NF_FRAMEWORK_VERSION}"
+    marker_set "framework_version" "${NF_FRAMEWORK_VERSION}" || return 1
   else
-    marker_record_install "${NF_FRAMEWORK_VERSION}"
+    marker_record_install "${NF_FRAMEWORK_VERSION}" || return 1
   fi
-  nf_deploy_summary
-  marker_set "novels_dir" "${NF_NOVELS_DIR}"
-  marker_set "dropzone" "${NF_DROPZONE}"
-  marker_set "opencode_port" "${NF_OPENCODE_PORT}"
-  marker_set "pin_graphiti" "${NF_GRAPHITI_REF}"
-  marker_set "pin_writers_workshop" "${NF_WRITERS_WORKSHOP_REF}"
-  marker_set "pin_falkordb" "${NF_FALKORDB_IMAGE}"
-  marker_set "pin_uv" "${NF_UV_VERSION}"
-  marker_set "pin_docker_installer" "${NF_DOCKER_INSTALL_REF}"
-  marker_set "pin_validator" "${NF_VALIDATOR_VERSION}"
+  nf_deploy_summary || return 1
+  marker_set "novels_dir" "${NF_NOVELS_DIR}" || return 1
+  marker_set "dropzone" "${NF_DROPZONE}" || return 1
+  marker_set "opencode_port" "${NF_OPENCODE_PORT}" || return 1
+  marker_set "with_graphiti" "${NF_WITH_GRAPHITI}" || return 1
+  marker_set "with_writers_workshop" "${NF_WITH_WRITERS_WORKSHOP}" || return 1
+  marker_set "pin_graphiti" "${NF_GRAPHITI_REF}" || return 1
+  marker_set "pin_writers_workshop" "${NF_WRITERS_WORKSHOP_REF}" || return 1
+  marker_set "pin_falkordb" "${NF_FALKORDB_IMAGE}" || return 1
+  marker_set "pin_uv" "${NF_UV_VERSION}" || return 1
+  marker_set "pin_docker_installer" "${NF_DOCKER_INSTALL_REF}" || return 1
+  marker_set "pin_validator" "${NF_VALIDATOR_VERSION}" || return 1
+  path="${HOME}/.local/bin/novel-forge-watcher"
+  if [[ -f "$path" ]]; then
+    sum="$(nf_sha256 "$path")" || return 1
+    marker_set "owned_watcher_launcher_sha256" "$sum" || return 1
+  fi
+  path="${HOME}/.local/bin/novel-forge"
+  if [[ -f "$path" ]]; then
+    sum="$(nf_sha256 "$path")" || return 1
+    marker_set "owned_author_launcher_sha256" "$sum" || return 1
+  fi
+  if [[ -f "$NF_VALIDATOR_BIN" ]]; then
+    sum="$(nf_sha256 "$NF_VALIDATOR_BIN")" || return 1
+    marker_set "owned_validator_sha256" "$sum" || return 1
+  fi
   if [[ "$NF_GRAPHITI_CREATED" == true ]]; then
-    marker_set "owned_graphiti_dir" "${NF_GRAPHITI_DIR}"
+    marker_set "owned_graphiti_dir" "${NF_GRAPHITI_DIR}" || return 1
+    marker_set "owned_graphiti_token" "${NF_GRAPHITI_OWNER_TOKEN}" || return 1
   fi
   if [[ "$NF_WRITERS_WORKSHOP_CREATED" == true ]]; then
-    marker_set "owned_writers_workshop_dir" "${NF_WRITERS_WORKSHOP_DIR}"
+    marker_set "owned_writers_workshop_dir" "${NF_WRITERS_WORKSHOP_DIR}" || return 1
+    marker_set "owned_writers_workshop_token" "${NF_WRITERS_WORKSHOP_OWNER_TOKEN}" || return 1
   fi
-  marker_unset "failed_migration"
+  marker_unset "failed_migration" || return 1
 }
 
 fresh_install() {
@@ -1643,6 +1711,7 @@ fresh_install() {
 run_upgrade() {
   local state="$1"
 
+  restore_optional_component_selection || return 1
   nf_migrate_launchd_secret_loading || {
     log_error "Upgrade stopped before shell configuration cleanup because launchd agents could not be rewritten."
     return 1
@@ -1703,10 +1772,16 @@ nf_repository_framework_needs_repair() {
 }
 
 nf_watcher_install_needs_repair() {
-  local dep
+  local dep recorded current
 
   [[ -x "${HOME}/.local/bin/novel-forge-watcher" ]] || return 0
   [[ -x "${HOME}/.local/bin/novel-forge" ]] || return 0
+  recorded="$(marker_get owned_watcher_launcher_sha256)" || return 0
+  current="$(nf_sha256 "${HOME}/.local/bin/novel-forge-watcher")" || return 0
+  [[ "$current" == "$recorded" ]] || return 0
+  recorded="$(marker_get owned_author_launcher_sha256)" || return 0
+  current="$(nf_sha256 "${HOME}/.local/bin/novel-forge")" || return 0
+  [[ "$current" == "$recorded" ]] || return 0
   [[ -f "${NF_NOVELS_DIR}/.novel-forge/watcher.sh" ]] || return 0
   [[ -x "${NF_NOVELS_DIR}/.novel-forge/novel-forge" ]] || return 0
   for dep in platform notify intake promotion confirm untrusted ledger findings lifecycle; do
@@ -1725,6 +1800,7 @@ run_repair() {
   local framework_missing=false watcher_missing=false
 
   log_info "Verifying components and repairing only what is missing or broken."
+  restore_optional_component_selection || return 1
   run_preflight_checks || return 1
   resolve_optional_components || return 1
   install_system_deps || return 1
@@ -1772,6 +1848,7 @@ uninstall_list_targets() {
       ;;
   esac
   log_info "  ${HOME}/.local/bin/novel-forge-watcher"
+  log_info "  ${HOME}/.local/bin/novel-forge"
   log_info "  ${HOME}/.local/bin/novel-forge-validator"
   log_info "  ${NF_GRAPHITI_DIR}"
   log_info "  ${NF_WRITERS_WORKSHOP_DIR}"
@@ -1825,8 +1902,9 @@ uninstall_falkordb() {
 
 uninstall_owned_directory() {
   local marker_key="$1"
-  local path="$2"
-  local recorded
+  local token_key="$2"
+  local path="$3"
+  local recorded token actual
 
   [[ -e "$path" ]] || return 0
   recorded="$(marker_get "$marker_key")" || {
@@ -1837,7 +1915,38 @@ uninstall_owned_directory() {
     log_warn "Left ${path} in place because its recorded ownership path is ${recorded}."
     return 0
   fi
+  token="$(marker_get "$token_key")" || {
+    log_warn "Left ${path} in place because the install marker has no ownership token for it."
+    return 0
+  }
+  [[ -f "${path}/.novel-forge-owner" ]] || {
+    log_warn "Left ${path} in place because its Novel Forge ownership marker is absent."
+    return 0
+  }
+  actual="$(< "${path}/.novel-forge-owner")"
+  if [[ "$actual" != "$token" ]]; then
+    log_warn "Left ${path} in place because its ownership marker does not match the install record."
+    return 0
+  fi
   rm -rf -- "$path" || return 1
+}
+
+uninstall_owned_file() {
+  local marker_key="$1"
+  local path="$2"
+  local recorded current
+
+  [[ -e "$path" ]] || return 0
+  recorded="$(marker_get "$marker_key")" || {
+    log_warn "Left ${path} in place because no installed checksum proves Novel Forge wrote it."
+    return 0
+  }
+  current="$(nf_sha256 "$path")" || return 1
+  if [[ "$current" != "$recorded" ]]; then
+    log_warn "Left ${path} in place because its contents differ from the Novel Forge install record."
+    return 0
+  fi
+  rm -f "$path" || return 1
 }
 
 uninstall_novels_repository() {
@@ -1870,9 +1979,15 @@ uninstall_framework() {
 
   uninstall_services || return 1
   uninstall_falkordb || return 1
-  rm -f "${HOME}/.local/bin/novel-forge-watcher" "$NF_VALIDATOR_BIN" || return 1
-  uninstall_owned_directory owned_graphiti_dir "$NF_GRAPHITI_DIR" || return 1
-  uninstall_owned_directory owned_writers_workshop_dir "$NF_WRITERS_WORKSHOP_DIR" || return 1
+  uninstall_owned_file owned_watcher_launcher_sha256 \
+    "${HOME}/.local/bin/novel-forge-watcher" || return 1
+  uninstall_owned_file owned_author_launcher_sha256 \
+    "${HOME}/.local/bin/novel-forge" || return 1
+  uninstall_owned_file owned_validator_sha256 "$NF_VALIDATOR_BIN" || return 1
+  uninstall_owned_directory owned_graphiti_dir owned_graphiti_token \
+    "$NF_GRAPHITI_DIR" || return 1
+  uninstall_owned_directory owned_writers_workshop_dir owned_writers_workshop_token \
+    "$NF_WRITERS_WORKSHOP_DIR" || return 1
   uninstall_novels_repository || return 1
   rm -f "$NF_INSTALL_MARKER" || return 1
   log_ok "Novel Forge framework components removed"
