@@ -14,6 +14,7 @@ NF_MIGRATIONS=(
   "0.3.0:migrate_0_3_0_transactional_inbox"
   "0.4.0:migrate_0_4_0_deploy_every_skill"
   "0.5.0:migrate_0_5_0_trim_mcp_provisioning"
+  "0.6.0:migrate_0_6_0_document_lifecycle"
 )
 
 migrate_0_2_0_adopt_install_marker() {
@@ -101,6 +102,260 @@ migrate_inbox_dir_to_job() {
   nf_write_manifest "$tmp_job" "migrated" "pre_transactional_inbox" "$entries" || return 1
 
   mv "$tmp_job" "${inbox}/ready/${job}" || return 1
+}
+
+# Load the lifecycle vocabulary and ledger writer only when this migration is
+# reached. Older migrations remain usable in the small dependency environment
+# they originally required.
+nf_migration_load_lifecycle_dependencies() {
+  local lib_dir
+
+  command -v nf_lifecycle_state_known > /dev/null 2>&1 &&
+    command -v nf_ledger_append > /dev/null 2>&1 && return 0
+
+  lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || return 1
+  # shellcheck source=lib/lifecycle.sh
+  source "${lib_dir}/lifecycle.sh" || return 1
+  # shellcheck source=lib/ledger.sh
+  source "${lib_dir}/ledger.sh"
+}
+
+NF_MIGRATION_FRONT_MATTER_RESULT=""
+NF_MIGRATION_FRONT_MATTER_STYLE=""
+NF_MIGRATION_FRONT_MATTER_STATUS=""
+NF_MIGRATION_FRONT_MATTER_OFFSET=0
+NF_MIGRATION_FRONT_MATTER_STATUS_OFFSET=0
+NF_MIGRATION_FRONT_MATTER_STATUS_LENGTH=0
+
+# Parse only the top-level shape needed by the migration. Unsupported or
+# ambiguous YAML is rejected rather than normalised by a serializer.
+nf_migration_parse_front_matter() {
+  local file="$1"
+  local metadata
+
+  NF_MIGRATION_FRONT_MATTER_RESULT="unparseable"
+  NF_MIGRATION_FRONT_MATTER_STYLE=""
+  NF_MIGRATION_FRONT_MATTER_STATUS=""
+  NF_MIGRATION_FRONT_MATTER_OFFSET=0
+  NF_MIGRATION_FRONT_MATTER_STATUS_OFFSET=0
+  NF_MIGRATION_FRONT_MATTER_STATUS_LENGTH=0
+
+  metadata="$(LC_ALL=C awk '
+    function logical_line(raw, value) {
+      value = raw
+      sub(/\r$/, "", value)
+      return value
+    }
+    NR == 1 {
+      line = logical_line($0)
+      if (line != "---") {
+        result = "no_front_matter"
+        finished = 1
+        exit
+      }
+      style = ($0 ~ /\r$/) ? "crlf" : "lf"
+      offset = length($0) + 1
+      next
+    }
+    !finished {
+      line = logical_line($0)
+      if (line == "---") {
+        close_offset = offset
+        closed = 1
+        finished = 1
+        next
+      }
+      if (line ~ /^status:[[:space:]]*/) {
+        status_count++
+        status_offset = offset
+        status_length = length($0) + 1
+        status = line
+        sub(/^status:[[:space:]]*/, "", status)
+        sub(/[[:space:]]+#.*$/, "", status)
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", status)
+        if ((status ~ /^".*"$/) || (status ~ /^\047.*\047$/)) {
+          status = substr(status, 2, length(status) - 2)
+        }
+      } else if (line !~ /^[[:space:]]*$/ &&
+                 line !~ /^[[:space:]]*#/ &&
+                 line !~ /^[[:space:]]+/ &&
+                 line !~ /^[A-Za-z_][A-Za-z0-9_-]*:[[:space:]]*/) {
+        invalid = 1
+      }
+      offset += length($0) + 1
+    }
+    END {
+      if (result == "no_front_matter") {
+        print "no_front_matter"
+      } else if (!closed || invalid || status_count > 1) {
+        print "unparseable"
+      } else {
+        if (status_count == 0) status = "__MISSING__"
+        printf "ok\t%s\t%d\t%s\t%d\t%d\n", style, close_offset, status, status_offset, status_length
+      }
+    }
+  ' "$file")" || return 1
+
+  case "$metadata" in
+    no_front_matter)
+      NF_MIGRATION_FRONT_MATTER_RESULT="no_front_matter"
+      return 0
+      ;;
+    unparseable)
+      return 0
+      ;;
+    ok$'\t'*)
+      IFS=$'\t' read -r \
+        NF_MIGRATION_FRONT_MATTER_RESULT \
+        NF_MIGRATION_FRONT_MATTER_STYLE \
+        NF_MIGRATION_FRONT_MATTER_OFFSET \
+        NF_MIGRATION_FRONT_MATTER_STATUS \
+        NF_MIGRATION_FRONT_MATTER_STATUS_OFFSET \
+        NF_MIGRATION_FRONT_MATTER_STATUS_LENGTH <<< "$metadata"
+      return 0
+      ;;
+  esac
+
+  return 1
+}
+
+nf_migration_write_status() {
+  local file="$1"
+  local status="$2"
+  local offset="$NF_MIGRATION_FRONT_MATTER_OFFSET"
+  local skip="$NF_MIGRATION_FRONT_MATTER_OFFSET"
+  local temporary="${file}.lifecycle.$$"
+  local ending=$'\n'
+
+  if [[ "$NF_MIGRATION_FRONT_MATTER_STYLE" == "crlf" ]]; then
+    ending=$'\r\n'
+  fi
+  if [[ "$NF_MIGRATION_FRONT_MATTER_STATUS" != "__MISSING__" ]]; then
+    offset="$NF_MIGRATION_FRONT_MATTER_STATUS_OFFSET"
+    skip=$((offset + NF_MIGRATION_FRONT_MATTER_STATUS_LENGTH))
+  fi
+
+  cp -p "$file" "$temporary" || return 1
+  (
+    dd if="$file" bs=1 count="$offset" 2> /dev/null || exit 1
+    printf 'status: %s%s' "$status" "$ending"
+    dd if="$file" bs=1 skip="$skip" 2> /dev/null || exit 1
+  ) > "$temporary" || return 1
+  mv "$temporary" "$file"
+}
+
+# Ledger input globals are the public cross-module interface consumed by
+# nf_ledger_append, which static analysis cannot follow through sourcing.
+# shellcheck disable=SC2034
+nf_migration_record_document() {
+  local series="$1"
+  local relative="$2"
+  local prior="$3"
+  local target="$4"
+  local file="${series}/${relative}"
+
+  if nf_ledger_latest_for_path "$series" "$relative" &&
+     [[ "$NF_LEDGER_LATEST_STATE" == "$target" ]]; then
+    return 0
+  fi
+
+  NF_LEDGER_DOCUMENT_PATH="$relative"
+  NF_LEDGER_CONTENT_HASH="$(nf_sha256 "$file")" || return 1
+  NF_LEDGER_PRIOR_STATE="$prior"
+  NF_LEDGER_NEW_STATE="$target"
+  NF_LEDGER_ACTOR="migration"
+  NF_LEDGER_CONFIRMATION_REF=""
+  NF_LEDGER_TRANSACTION_ID=""
+  NF_LEDGER_SOURCE_ARTEFACT=""
+  NF_LEDGER_SUPERSEDED_BY=""
+  nf_ledger_append "$series"
+}
+
+nf_migration_document_paths() {
+  local series="$1"
+
+  find "$series" -type f -name '*.md' \( \
+    -path "${series}/canon/*" -o \
+    -path "${series}/lore/*" -o \
+    -path '*/manuscript/*' -o \
+    -path '*/outline/*' \
+  \) -print0
+}
+
+migrate_0_6_0_document_lifecycle() {
+  local novels="${NF_NOVELS_DIR:-${HOME}/novels}"
+  local series_file series file relative prior target
+  local accepted=0 imported=0 skipped=0
+  local draft_mappings=""
+
+  nf_migration_load_lifecycle_dependencies || return 1
+
+  if [[ -d "$novels" ]]; then
+    while IFS= read -r -d '' series_file; do
+      series="$(dirname "$series_file")"
+      while IFS= read -r -d '' file; do
+        relative="${file#"${series}/"}"
+        nf_migration_parse_front_matter "$file" || return 1
+        case "$NF_MIGRATION_FRONT_MATTER_RESULT" in
+          no_front_matter)
+            printf 'skipped (no YAML front matter): %s\n' "$relative"
+            skipped=$((skipped + 1))
+            continue
+            ;;
+          unparseable)
+            printf 'skipped (unparseable YAML front matter): %s\n' "$relative"
+            skipped=$((skipped + 1))
+            continue
+            ;;
+        esac
+
+        case "$NF_MIGRATION_FRONT_MATTER_STATUS" in
+          __MISSING__)
+            prior="imported"
+            target="accepted"
+            nf_migration_write_status "$file" "$target" || return 1
+            accepted=$((accepted + 1))
+            ;;
+          draft)
+            prior="draft"
+            target="imported"
+            nf_migration_write_status "$file" "$target" || return 1
+            imported=$((imported + 1))
+            draft_mappings="${draft_mappings}${relative}"$'\n'
+            ;;
+          *)
+            target="$NF_MIGRATION_FRONT_MATTER_STATUS"
+            if ! nf_lifecycle_state_known "$target"; then
+              printf 'skipped (unknown lifecycle status %s): %s\n' "$target" "$relative"
+              skipped=$((skipped + 1))
+              continue
+            fi
+            prior="$target"
+            ;;
+        esac
+
+        nf_migration_record_document "$series" "$relative" "$prior" "$target" || return 1
+      done < <(nf_migration_document_paths "$series")
+    done < <(find "$novels" -type f -name 'SERIES.yaml' -print0)
+  fi
+
+  marker_set "document_lifecycle_migration" "0.6.0" || return 1
+  printf 'Document lifecycle migration: accepted=%d imported=%d skipped=%d\n' \
+    "$accepted" "$imported" "$skipped"
+  while IFS= read -r relative; do
+    [[ -n "$relative" ]] || continue
+    printf 'draft -> imported: %s\n' "$relative"
+  done <<< "$draft_mappings"
+}
+
+nf_region_boundary_enable_allowed() {
+  local completed=""
+
+  if ! completed="$(marker_get document_lifecycle_migration)" ||
+     [[ "$completed" != "0.6.0" ]]; then
+    echo "region boundary disabled: document lifecycle migration has not completed" >&2
+    return 1
+  fi
 }
 
 # ─── Dispatcher ─────────────────────────────────────────────────────────────

@@ -11,6 +11,64 @@ teardown() {
   nf_sandbox_teardown
 }
 
+nf_make_lifecycle_migration_series() {
+  local series="${NF_NOVELS_DIR}/ember-sea"
+
+  mkdir -p "${series}/1-ashes/manuscript" "${series}/canon" "${series}/lore"
+  printf '%s\n' 'name: Ember Sea' > "${series}/SERIES.yaml"
+  printf '%s\r\n' \
+    '---' \
+    'title: "The Salt Gate"' \
+    'chapter: 1' \
+    'story: "Ashes"' \
+    'series: "Ember Sea"' \
+    'part: 1' \
+    'pov: "Mara"' \
+    'word_count: 842' \
+    '---' > "${series}/1-ashes/manuscript/chapter-01-salt-gate.md"
+  printf '%s' 'The tide held its breath.' >> "${series}/1-ashes/manuscript/chapter-01-salt-gate.md"
+  printf '%s\n' \
+    '---' \
+    'title: The Bell Tower' \
+    'chapter: 2' \
+    'story: Ashes' \
+    'series: Ember Sea' \
+    'part: 1' \
+    'pov: Iven' \
+    'word_count: 917' \
+    'status: draft' \
+    '---' \
+    'The bell sounded once.' > "${series}/1-ashes/manuscript/chapter-02-bell-tower.md"
+  printf '%s\n' \
+    '---' \
+    'title: Characters' \
+    'story: Ashes' \
+    'series: Ember Sea' \
+    'part: canon' \
+    'pov: none' \
+    'word_count: 26' \
+    '---' \
+    '# Characters' > "${series}/canon/characters.md"
+  printf '%s\n' '# Loose research notes' > "${series}/lore/notes.md"
+  printf '%s\n' '---' 'title: [broken' '# Missing closing delimiter' \
+    > "${series}/canon/broken.md"
+}
+
+nf_hash_without_status() {
+  local source="$1"
+  local stripped="${NF_TEST_TMP}/status-stripped-$2"
+
+  python3 -c '
+import pathlib, sys
+source = pathlib.Path(sys.argv[1]).read_bytes()
+lines = source.splitlines(keepends=True)
+pathlib.Path(sys.argv[2]).write_bytes(b"".join(
+    line for line in lines if not line.startswith(b"status:")
+))
+' "$source" "$stripped"
+  nf_sha256 "$stripped"
+}
+
 @test "a legacy install upgrades to the current framework version" {
   nf_fake_legacy_install
 
@@ -258,4 +316,80 @@ teardown() {
   run migrate_0_4_0_deploy_every_skill
   [ "$status" -ne 0 ]
   [[ "$output" == *"no payload directory"* ]]
+}
+
+@test "the lifecycle migration assigns states and records migration ledger entries" {
+  nf_make_lifecycle_migration_series
+
+  run migrate_0_6_0_document_lifecycle
+  [ "$status" -eq 0 ]
+
+  local series="${NF_NOVELS_DIR}/ember-sea"
+  grep -q $'^status: accepted\r$' "${series}/1-ashes/manuscript/chapter-01-salt-gate.md"
+  grep -q '^status: imported$' "${series}/1-ashes/manuscript/chapter-02-bell-tower.md"
+  grep -q '^status: accepted$' "${series}/canon/characters.md"
+  [ "$(grep -c '"actor":"migration"' "${series}/.forge/lifecycle.jsonl")" -eq 3 ]
+  [[ "$output" == *"accepted=2 imported=1 skipped=2"* ]]
+  [[ "$output" == *"draft -> imported: 1-ashes/manuscript/chapter-02-bell-tower.md"* ]]
+}
+
+@test "the lifecycle migration preserves every byte except the status line" {
+  nf_make_lifecycle_migration_series
+  local first="${NF_NOVELS_DIR}/ember-sea/1-ashes/manuscript/chapter-01-salt-gate.md"
+  local second="${NF_NOVELS_DIR}/ember-sea/1-ashes/manuscript/chapter-02-bell-tower.md"
+  local first_before second_before
+  first_before="$(nf_hash_without_status "$first" first-before)"
+  second_before="$(nf_hash_without_status "$second" second-before)"
+
+  migrate_0_6_0_document_lifecycle
+
+  [ "$(nf_hash_without_status "$first" first-after)" = "$first_before" ]
+  [ "$(nf_hash_without_status "$second" second-after)" = "$second_before" ]
+}
+
+@test "the lifecycle migration reports and skips files without parseable front matter" {
+  nf_make_lifecycle_migration_series
+  local notes="${NF_NOVELS_DIR}/ember-sea/lore/notes.md"
+  local broken="${NF_NOVELS_DIR}/ember-sea/canon/broken.md"
+  local notes_before broken_before
+  notes_before="$(nf_sha256 "$notes")"
+  broken_before="$(nf_sha256 "$broken")"
+
+  run migrate_0_6_0_document_lifecycle
+  [ "$status" -eq 0 ]
+
+  [ "$(nf_sha256 "$notes")" = "$notes_before" ]
+  [ "$(nf_sha256 "$broken")" = "$broken_before" ]
+  [[ "$output" == *"skipped (no YAML front matter): lore/notes.md"* ]]
+  [[ "$output" == *"skipped (unparseable YAML front matter): canon/broken.md"* ]]
+}
+
+@test "the lifecycle migration is idempotent" {
+  nf_make_lifecycle_migration_series
+  local series="${NF_NOVELS_DIR}/ember-sea"
+  local chapter="${series}/1-ashes/manuscript/chapter-01-salt-gate.md"
+  local chapter_after_first ledger_after_first
+
+  migrate_0_6_0_document_lifecycle
+  chapter_after_first="$(nf_sha256 "$chapter")"
+  ledger_after_first="$(nf_sha256 "${series}/.forge/lifecycle.jsonl")"
+
+  run migrate_0_6_0_document_lifecycle
+  [ "$status" -eq 0 ]
+  [ "$(nf_sha256 "$chapter")" = "$chapter_after_first" ]
+  [ "$(nf_sha256 "${series}/.forge/lifecycle.jsonl")" = "$ledger_after_first" ]
+  [[ "$output" == *"accepted=0 imported=0 skipped=2"* ]]
+}
+
+@test "the region boundary gate requires lifecycle migration completion" {
+  run nf_region_boundary_enable_allowed
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"document lifecycle migration has not completed"* ]]
+
+  nf_make_lifecycle_migration_series
+  migrate_0_6_0_document_lifecycle
+
+  run nf_region_boundary_enable_allowed
+  [ "$status" -eq 0 ]
+  [ "$(marker_get document_lifecycle_migration)" = "0.6.0" ]
 }
