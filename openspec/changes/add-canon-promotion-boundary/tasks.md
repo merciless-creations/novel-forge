@@ -20,13 +20,13 @@
 
 ## 3. Region Separation
 
-- [ ] 3.1 Create `<series>/.forge/staging/` during series initialisation and in the upgrade path
-- [ ] 3.2 Enumerate the canon region path set: `canon/`, `lore/`, and every `manuscript/` and `outline/` directory under the series
-- [ ] 3.3 Add deny rules for canon-region writes to the generated `opencode.json` and allow rules for canon-region reads
-- [ ] 3.4 Verify the deny rules reject writes expressed as relative paths, absolute paths, symlinked paths, and paths containing `..`
-- [ ] 3.5 Add the independent in-code region check to the promotion operation so enforcement does not depend solely on configuration
-- [ ] 3.6 Make denied canon writes emit a message naming the promotion operation as the supported path
-- [ ] 3.7 Record rejected write attempts in the lifecycle ledger as rejected transitions
+- [x] 3.1 Create `<series>/.forge/staging/` during series initialisation and in the upgrade path
+- [x] 3.2 Enumerate the canon region path set: `canon/`, `lore/`, and every `manuscript/` and `outline/` directory under the series
+- [x] 3.3 Add deny rules for canon-region writes to the generated `opencode.json` and allow rules for canon-region reads
+- [x] 3.4 Verify the deny rules reject writes expressed as relative paths, absolute paths, symlinked paths, and paths containing `..`
+- [x] 3.5 Add the independent in-code region check to the promotion operation so enforcement does not depend solely on configuration
+- [x] 3.6 Make denied canon writes emit a message naming the promotion operation as the supported path
+- [x] 3.7 Record rejected write attempts in the lifecycle ledger as rejected transitions
 
 ## 4. Findings As Proposals
 
@@ -63,7 +63,7 @@
 - [x] 7.3 Verify unrelated working-tree changes remain uncommitted after a promotion
 - [x] 7.4 Verify a failed promotion leaves no staged changes and creates no commit
 - [x] 7.5 Remove the agent-initiated commit instructions from `.opencode/skills/manuscript-processor/SKILL.md`
-- [ ] 7.6 Add a git deny rule preventing agent-invoked commits and direct the agent to the promotion operation
+- [x] 7.6 Add a git deny rule preventing agent-invoked commits and direct the agent to the promotion operation
 
 ## 8. Untrusted Content Handling
 
@@ -91,13 +91,13 @@
 
 ## 11. Verification
 
-- [ ] 11.1 Build a golden fixture series containing documents in all four states, including a superseded chain and a dangling supersession
-- [ ] 11.2 Test the authority comparator against draft-versus-canon, accepted-versus-canon, and superseded-ignored cases
-- [ ] 11.3 Test every illegal transition is refused and every legal transition succeeds
-- [ ] 11.4 Test canon writes are denied through relative, absolute, symlinked, and traversal path forms
-- [ ] 11.5 Test token rejection for fabricated, reused, expired, and content-mismatched tokens
-- [ ] 11.6 Test promotion rollback by injecting a mid-transaction write failure and asserting byte-identical pre-promotion canon content
-- [ ] 11.7 Test interrupted promotion recovery by terminating the process mid-transaction
-- [ ] 11.8 Test that an injected directive inside a fixture chapter produces a finding and causes no canon mutation
-- [ ] 11.9 Test revert success and test revert refusal when a later promotion conflicts
-- [ ] 11.10 Test migration idempotence and content preservation against the golden fixture
+- [x] 11.1 Build a golden fixture series containing documents in all four states, including a superseded chain and a dangling supersession
+- [x] 11.2 Test the authority comparator against draft-versus-canon, accepted-versus-canon, and superseded-ignored cases
+- [x] 11.3 Test every illegal transition is refused and every legal transition succeeds
+- [x] 11.4 Test canon writes are denied through relative, absolute, symlinked, and traversal path forms
+- [x] 11.5 Test token rejection for fabricated, reused, expired, and content-mismatched tokens
+- [x] 11.6 Test promotion rollback by injecting a mid-transaction write failure and asserting byte-identical pre-promotion canon content
+- [x] 11.7 Test interrupted promotion recovery by terminating the process mid-transaction
+- [x] 11.8 Test that an injected directive inside a fixture chapter produces a finding and causes no canon mutation
+- [x] 11.9 Test revert success and test revert refusal when a later promotion conflicts
+- [x] 11.10 Test migration idempotence and content preservation against the golden fixture

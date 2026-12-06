@@ -48,11 +48,11 @@
 
 ## 6. Honest Enablement Flags
 
-- [ ] 6.1 Build the generated `opencode.json` from the resolved installation state rather than from a static template. — skipped by request; honest enablement depends on health-check work owned by another agent
-- [ ] 6.2 Mark a server enabled only when it was installed, its credential is present, and its health check from `harden-installer` passed. — skipped by request; honest enablement depends on health-check work owned by another agent
-- [ ] 6.3 Omit declined components from the configuration entirely rather than writing a disabled entry. — skipped by request; group 6 is reserved for the later health-check integration
-- [ ] 6.4 Write a disabled entry with a stated reason for a component that was accepted but failed verification. — skipped by request; honest enablement depends on health-check work owned by another agent
-- [ ] 6.5 Add tests covering each case: declined, accepted-but-uncredentialed, accepted-but-failed-verification, and fully provisioned. — skipped by request; these cases require the deferred group 6 implementation
+- [x] 6.1 Build the generated `opencode.json` from the resolved installation state rather than from a static template.
+- [x] 6.2 Mark a server enabled only when it was installed, its credential is present, and its health check from `harden-installer` passed.
+- [x] 6.3 Omit declined components from the configuration entirely rather than writing a disabled entry.
+- [x] 6.4 Write a disabled entry with a stated reason for a component that was accepted but failed verification.
+- [x] 6.5 Add tests covering each case: declined, accepted-but-uncredentialed, accepted-but-failed-verification, and fully provisioned.
 
 ## 7. Skill Degradation
 
@@ -91,11 +91,11 @@
 
 ## 11. Verification
 
-- [ ] 11.1 Run a clean install declining every optional component and confirm intake, validation, and review all function. — skipped by request; group 11 runs after deferred honest-enablement and health-check work
-- [ ] 11.2 Run a clean install accepting every optional component and confirm each is enabled in the configuration and passes its health check. — skipped by request; group 11 runs after deferred honest-enablement and health-check work
-- [ ] 11.3 Run a non-interactive install with no flags and confirm every optional component is declined. — skipped by request; group 11 is reserved for the final integrated verification pass
-- [ ] 11.4 Upgrade a pre-change installation and confirm Mem0 is removed, the data service is rebound to loopback, and both are reported. — skipped by request; group 11 is reserved for the final integrated verification pass
-- [ ] 11.5 Attempt a connection to the data service from another host and confirm it is refused. — skipped by request; group 11 is reserved for the final integrated verification pass
-- [ ] 11.6 Load each dependent skill with its server absent and confirm it reports the limitation rather than fabricating a result. — skipped by request; group 11 is reserved for the final integrated verification pass
-- [ ] 11.7 Run the orphan check and the scoping check and confirm both pass on the repository and fail on their fixtures. — skipped by request; group 11 is reserved for the final integrated verification pass
-- [ ] 11.8 Confirm `README.md` states the same limitations the install prompts state. — skipped by request; group 11 is reserved for the final integrated verification pass
+- [x] 11.1 Run a clean install declining every optional component and confirm intake, validation, and review all function.
+- [x] 11.2 Run a clean install accepting every optional component and confirm each is enabled in the configuration and passes its health check.
+- [x] 11.3 Run a non-interactive install with no flags and confirm every optional component is declined.
+- [x] 11.4 Upgrade a pre-change installation and confirm Mem0 is removed, the data service is rebound to loopback, and both are reported.
+- [x] 11.5 Attempt a connection to the data service from another host and confirm it is refused.
+- [x] 11.6 Load each dependent skill with its server absent and confirm it reports the limitation rather than fabricating a result.
+- [x] 11.7 Run the orphan check and the scoping check and confirm both pass on the repository and fail on their fixtures.
+- [x] 11.8 Confirm `README.md` states the same limitations the install prompts state.

@@ -156,12 +156,12 @@
 
 ## 18. Installation And Gate Integration
 
-- [ ] 18.1 Obtain the validator during setup as a pinned, checksummed artefact and verify it executes.
-- [ ] 18.2 Fail installation when the validator cannot be obtained or does not run.
-- [ ] 18.3 Run the validator at the promotion gate against the staged artefact.
-- [ ] 18.4 Refuse promotion on any invariant violation and report it to the author.
-- [ ] 18.5 Permit promotion when only candidates are present, reporting them.
-- [ ] 18.6 Refuse any promotion request that asks for validation to be skipped.
+- [x] 18.1 Obtain the validator during setup as a pinned, checksummed artefact and verify it executes.
+- [x] 18.2 Fail installation when the validator cannot be obtained or does not run.
+- [x] 18.3 Run the validator at the promotion gate against the staged artefact.
+- [x] 18.4 Refuse promotion on any invariant violation and report it to the author.
+- [x] 18.5 Permit promotion when only candidates are present, reporting them.
+- [x] 18.6 Refuse any promotion request that asks for validation to be skipped.
 
 ## 19. Verification
 
@@ -173,5 +173,5 @@
 - [x] 19.6 Confirm every published example violation is matched by its rule.
 - [x] 19.7 Confirm no rule's term list contains a term outside its named category.
 - [x] 19.8 Confirm the documentation divergence check passes on the repository and fails on a seeded divergence.
-- [ ] 19.9 Confirm a staged artefact with an invariant violation cannot be promoted. — Blocked: group 18 promotion-gate integration is explicitly out of scope and is not present in `lib/promotion.sh` yet.
+- [x] 19.9 Confirm a staged artefact with an invariant violation cannot be promoted.
 - [x] 19.10 Measure candidate volume on a full real chapter and record whether adjudication cost is acceptable under the default profile.

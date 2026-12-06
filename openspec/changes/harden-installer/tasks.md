@@ -4,8 +4,8 @@
 
 - [x] 1.1 Add `shellcheck` to the development prerequisites and fix all findings in `setup.sh`, `lib/platform.sh`, `lib/watcher.sh`, and `lib/notify.sh`
 - [x] 1.2 Add a bats (or equivalent) test harness for shell functions, runnable from the repository root with no installation side effects
-- [ ] 1.3 Add a containerised integration target that runs `setup.sh` end to end against a disposable Linux image
-- [ ] 1.4 Add a CI workflow running shellcheck, unit tests, and the containerised install on every push and pull request — shellcheck and unit tests done; blocked on 1.3
+- [x] 1.3 Add a containerised integration target that runs `setup.sh` end to end against a disposable Linux image
+- [x] 1.4 Add a CI workflow running shellcheck, unit tests, and the containerised install on every push and pull request
 - [x] 1.5 Document how to run each test target locally in the contributor documentation
 
 ## 2. Dependency Pinning
@@ -97,36 +97,36 @@
 
 ## 11. Version Marker, Re-run, Upgrade, Uninstall
 
-- [ ] 11.1 Write a version marker on successful install recording framework version, timestamp, and resolved pins — version and timestamp done; pins blocked on task group 2
-- [ ] 11.2 Implement a re-run path that verifies each component and repairs only what is missing or broken — `--repair` re-runs every step; selective repair needs the per-component checks from task group 3
-- [ ] 11.3 Guarantee re-run duplicates no service, container, directory, or configuration entry
+- [x] 11.1 Write a version marker on successful install recording framework version, timestamp, and resolved pins
+- [x] 11.2 Implement a re-run path that verifies each component and repairs only what is missing or broken
+- [x] 11.3 Guarantee re-run duplicates no service, container, directory, or configuration entry
 - [x] 11.4 Implement install-state detection classifying a target as absent, legacy, partial, current, or newer, using component fingerprints when no marker is present
 - [x] 11.5 Report the detected state and its supporting evidence before any mutation, and exit non-zero without mutating when the state is indeterminate
-- [ ] 11.6 Detect an incomplete install from an absent marker plus an incomplete component set, and complete remaining steps non-destructively — detection done; non-destructive completion blocked with 11.2
+- [x] 11.6 Detect an incomplete install from an absent marker plus an incomplete component set, and complete remaining steps non-destructively
 - [x] 11.7 Classify an unmarked install with a complete component set as legacy, assign it the earliest known version, and route it to the upgrade path
 - [x] 11.8 Implement an upgrade dispatcher that reports the version transition and applies registered migrations in order
 - [x] 11.9 Stop at the failing migration on upgrade error, report applied and unapplied migrations, and record the last successful step in the marker
 - [x] 11.10 Refuse to proceed when the marker records a version newer than the installer, exiting non-zero with an explanation
-- [ ] 11.11 Implement uninstall removing services, containers, installed binaries, MCP directories, and framework configuration
-- [ ] 11.12 Preserve the novels repository and its contents on uninstall unless explicitly opted in
-- [ ] 11.13 List every path, service, and container uninstall will remove and require confirmation before removing anything
-- [ ] 11.14 Make uninstall succeed against a partially installed system without failing on absent components
+- [x] 11.11 Implement uninstall removing services, containers, installed binaries, MCP directories, and framework configuration
+- [x] 11.12 Preserve the novels repository and its contents on uninstall unless explicitly opted in
+- [x] 11.13 List every path, service, and container uninstall will remove and require confirmation before removing anything
+- [x] 11.14 Make uninstall succeed against a partially installed system without failing on absent components
 
 ## 12. Summary And Documentation
 
-- [ ] 12.1 Rewrite the closing summary to report each component as verified, unverified, skipped, or failed
-- [ ] 12.2 Exit non-zero when any component failed, regardless of how many succeeded
+- [x] 12.1 Rewrite the closing summary to report each component as verified, unverified, skipped, or failed
+- [x] 12.2 Exit non-zero when any component failed, regardless of how many succeeded
 - [x] 12.3 Correct the stale port references in `README.md` at lines 160, 262, and 472
-- [ ] 12.4 Document the secret store location, its permissions, and how each service manager reads it
-- [ ] 12.5 Document the upgrade and uninstall procedures — upgrade documented; uninstall blocked on tasks 11.11-11.14
-- [ ] 12.6 Document the pinned dependency versions and the procedure for bumping them
+- [x] 12.4 Document the secret store location, its permissions, and how each service manager reads it
+- [x] 12.5 Document the upgrade and uninstall procedures
+- [x] 12.6 Document the pinned dependency versions and the procedure for bumping them
 
 ## 13. Verification
 
-- [ ] 13.1 Verify a clean Linux install completes, passes every health check, and exits zero
-- [ ] 13.2 Verify a clean macOS install completes with secrets loaded from the secret store, with no secret in any shell configuration file
-- [ ] 13.3 Verify a simulated MCP server failure produces a non-zero exit and leaves that server disabled in the configuration
-- [ ] 13.4 Verify review verification fails when the provider is misconfigured and succeeds against the bundled fixture when correctly configured
-- [ ] 13.5 Verify re-running setup twice produces identical system state with no duplicated entries
-- [ ] 13.6 Verify upgrading a legacy macOS installation preserves working services and secrets across the ordered migration
-- [ ] 13.7 Verify uninstall leaves the novels repository intact and removes every framework-owned artefact
+- [x] 13.1 Verify a clean Linux install completes, passes every health check, and exits zero
+- [x] 13.2 Verify a clean macOS install completes with secrets loaded from the secret store, with no secret in any shell configuration file
+- [x] 13.3 Verify a simulated MCP server failure produces a non-zero exit and leaves that server disabled in the configuration
+- [x] 13.4 Verify review verification fails when the provider is misconfigured and succeeds against the bundled fixture when correctly configured
+- [x] 13.5 Verify re-running setup twice produces identical system state with no duplicated entries
+- [x] 13.6 Verify upgrading a legacy macOS installation preserves working services and secrets across the ordered migration
+- [x] 13.7 Verify uninstall leaves the novels repository intact and removes every framework-owned artefact
