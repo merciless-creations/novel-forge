@@ -5,7 +5,7 @@
 - [x] 1.1 Create the validator source tree with its module definition, entry point, and test layout.
 - [x] 1.2 Add a build target producing static binaries for linux-amd64, linux-arm64, darwin-amd64, and darwin-arm64.
 - [x] 1.3 Add a test target that runs the full suite with no network access available.
-- [ ] 1.4 Wire build and test into CI alongside the shell checks from `harden-installer`.
+- [x] 1.4 Wire build and test into CI alongside the shell checks from `harden-installer`.
 - [x] 1.5 Add a `--version` output that reports the build version and the rule table version.
 
 ## 2. Rule Table
@@ -69,73 +69,73 @@
 
 ## 9. Sentence Segmentation
 
-- [ ] 9.1 Build a fixture set of hard cases: abbreviations, initials, ellipses, decimals, dialogue with internal terminal punctuation, and quoted fragments.
-- [ ] 9.2 Implement the segmenter and assert it against the fixture set.
-- [ ] 9.3 Record the segmenter's measured accuracy on the fixture set.
-- [ ] 9.4 Make every sentence-scoped rule record that its accuracy is bounded by the segmenter's.
-- [ ] 9.5 Implement dialogue-versus-narration partitioning and report scope as uncertain when boundaries cannot be resolved.
+- [x] 9.1 Build a fixture set of hard cases: abbreviations, initials, ellipses, decimals, dialogue with internal terminal punctuation, and quoted fragments.
+- [x] 9.2 Implement the segmenter and assert it against the fixture set.
+- [x] 9.3 Record the segmenter's measured accuracy on the fixture set.
+- [x] 9.4 Make every sentence-scoped rule record that its accuracy is bounded by the segmenter's.
+- [x] 9.5 Implement dialogue-versus-narration partitioning and report scope as uncertain when boundaries cannot be resolved.
 
 ## 10. Candidate Rules
 
-- [ ] 10.1 Implement sentence-opener detection scoped to narration, resolving character names, aliases, and titles from canon.
-- [ ] 10.2 Report reduced coverage when canon character names are unavailable, and never infer names from the manuscript.
-- [ ] 10.3 Implement conjunction-opener detection scoped to narration.
-- [ ] 10.4 Implement adverb detection with the documented exclusion list for non-adverbial words ending in the same suffix.
-- [ ] 10.5 Implement filter-verb detection with a term list containing only sensory verbs, removing the modal and the non-sensory entries currently listed.
-- [ ] 10.6 Implement passive-construction detection using a past-participle lexicon that covers irregular forms, and assert it matches every example the editorial standards publish.
-- [ ] 10.7 Implement dialogue-tag detection scoped to dialogue attribution, including tag-plus-adverb constructions.
-- [ ] 10.8 Implement filler-word detection with its bounded claim stating the constructions in which each term is ordinary.
-- [ ] 10.9 Implement worn-phrase detection with a list purged of neutral grammatical fragments, and record the admission criterion for new entries.
-- [ ] 10.10 Add a check that fails when a rule's term list contains a term outside the category the rule names.
-- [ ] 10.11 Add a check that fails when a rule's pattern does not match the rule's own published examples.
+- [x] 10.1 Implement sentence-opener detection scoped to narration, resolving character names, aliases, and titles from canon.
+- [x] 10.2 Report reduced coverage when canon character names are unavailable, and never infer names from the manuscript.
+- [x] 10.3 Implement conjunction-opener detection scoped to narration.
+- [x] 10.4 Implement adverb detection with the documented exclusion list for non-adverbial words ending in the same suffix.
+- [x] 10.5 Implement filter-verb detection with a term list containing only sensory verbs, removing the modal and the non-sensory entries currently listed.
+- [x] 10.6 Implement passive-construction detection using a past-participle lexicon that covers irregular forms, and assert it matches every example the editorial standards publish.
+- [x] 10.7 Implement dialogue-tag detection scoped to dialogue attribution, including tag-plus-adverb constructions.
+- [x] 10.8 Implement filler-word detection with its bounded claim stating the constructions in which each term is ordinary.
+- [x] 10.9 Implement worn-phrase detection with a list purged of neutral grammatical fragments, and record the admission criterion for new entries.
+- [x] 10.10 Add a check that fails when a rule's term list contains a term outside the category the rule names.
+- [x] 10.11 Add a check that fails when a rule's pattern does not match the rule's own published examples.
 
 ## 11. Soft Guidelines As Metrics
 
-- [ ] 11.1 Compute sentence-length and paragraph-length distributions per chapter.
-- [ ] 11.2 Report the distributions against their stated preferred ranges.
-- [ ] 11.3 Identify outliers with locations without reporting them as violations.
-- [ ] 11.4 Ensure no preference-expressed standard produces a per-passage violation.
+- [x] 11.1 Compute sentence-length and paragraph-length distributions per chapter.
+- [x] 11.2 Report the distributions against their stated preferred ranges.
+- [x] 11.3 Identify outliers with locations without reporting them as violations.
+- [x] 11.4 Ensure no preference-expressed standard produces a per-passage violation.
 
 ## 12. Output And Exit Status
 
-- [ ] 12.1 Publish the structured output schema.
-- [ ] 12.2 Emit structured output validating against that schema.
-- [ ] 12.3 Emit a human-readable report from the same finding set.
-- [ ] 12.4 Add a test asserting both report forms describe the same findings with the same severities.
-- [ ] 12.5 Implement distinct documented exit statuses for clean, advisory-only, violation, and execution failure.
-- [ ] 12.6 Ensure an execution failure never emits a report implying clean inputs.
-- [ ] 12.7 Report candidate counts separately from violation counts.
-- [ ] 12.8 Report rules excluded from the active profile and the reason.
+- [x] 12.1 Publish the structured output schema.
+- [x] 12.2 Emit structured output validating against that schema.
+- [x] 12.3 Emit a human-readable report from the same finding set.
+- [x] 12.4 Add a test asserting both report forms describe the same findings with the same severities.
+- [x] 12.5 Implement distinct documented exit statuses for clean, advisory-only, violation, and execution failure.
+- [x] 12.6 Ensure an execution failure never emits a report implying clean inputs.
+- [x] 12.7 Report candidate counts separately from violation counts.
+- [x] 12.8 Report rules excluded from the active profile and the reason.
 
 ## 13. Suppression And Baselines
 
-- [ ] 13.1 Implement suppression by finding identifier with a required reason.
-- [ ] 13.2 Report a suppression entry with no reason as invalid.
-- [ ] 13.3 Report suppressions matching no current finding as obsolete.
-- [ ] 13.4 Count and report withheld suppressed findings.
-- [ ] 13.5 Implement baseline recording and comparison reporting only findings absent from the baseline.
-- [ ] 13.6 Report the count of findings withheld by the baseline.
+- [x] 13.1 Implement suppression by finding identifier with a required reason.
+- [x] 13.2 Report a suppression entry with no reason as invalid.
+- [x] 13.3 Report suppressions matching no current finding as obsolete.
+- [x] 13.4 Count and report withheld suppressed findings.
+- [x] 13.5 Implement baseline recording and comparison reporting only findings absent from the baseline.
+- [x] 13.6 Report the count of findings withheld by the baseline.
 
 ## 14. Golden Corpus
 
-- [ ] 14.1 Build a synthetic series containing a manifest, canon files, and manuscript chapters.
-- [ ] 14.2 Include files catalogued as correct so that a rule firing on them fails the suite.
-- [ ] 14.3 Catalogue every intentional defect with the rule it should trigger.
-- [ ] 14.4 Assert the validator's output against the catalogue exactly.
-- [ ] 14.5 Keep the catalogue human-readable so rule changes are reviewable in diff.
-- [ ] 14.6 Exclude the corpus from anything the installer deploys into an author's repository.
-- [ ] 14.7 Expose the corpus for reuse by the installation verification specified in `harden-installer`.
+- [x] 14.1 Build a synthetic series containing a manifest, canon files, and manuscript chapters.
+- [x] 14.2 Include files catalogued as correct so that a rule firing on them fails the suite.
+- [x] 14.3 Catalogue every intentional defect with the rule it should trigger.
+- [x] 14.4 Assert the validator's output against the catalogue exactly.
+- [x] 14.5 Keep the catalogue human-readable so rule changes are reviewable in diff.
+- [x] 14.6 Exclude the corpus from anything the installer deploys into an author's repository.
+- [x] 14.7 Expose the corpus for reuse by the installation verification specified in `harden-installer`.
 
 ## 15. Precision Measurement
 
-- [ ] 15.1 Assemble a measurement corpus from public-domain prose.
-- [ ] 15.2 Build the labelling harness that records, per match, whether it is a genuine instance of the rule's category.
-- [ ] 15.3 Label a sample per candidate rule and record precision with its sample size.
-- [ ] 15.4 Store measurements alongside their rules and mark them stale when the rule's pattern, terms, or exclusions change.
-- [ ] 15.5 Fail a check while any rule in the active profile carries a stale measurement.
-- [ ] 15.6 Set per-rule thresholds and exclude rules below threshold from the default profile.
-- [ ] 15.7 Keep excluded rules available under an explicitly selected profile with their output marked below threshold.
-- [ ] 15.8 Make the measurement reportable with a rule's findings.
+- [x] 15.1 Assemble a measurement corpus from public-domain prose.
+- [x] 15.2 Build the labelling harness that records, per match, whether it is a genuine instance of the rule's category.
+- [x] 15.3 Label a sample per candidate rule and record precision with its sample size.
+- [x] 15.4 Store measurements alongside their rules and mark them stale when the rule's pattern, terms, or exclusions change.
+- [x] 15.5 Fail a check while any rule in the active profile carries a stale measurement.
+- [x] 15.6 Set per-rule thresholds and exclude rules below threshold from the default profile.
+- [x] 15.7 Keep excluded rules available under an explicitly selected profile with their output marked below threshold.
+- [x] 15.8 Make the measurement reportable with a rule's findings.
 
 ## 16. Documentation Generation
 
