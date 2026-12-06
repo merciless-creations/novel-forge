@@ -104,7 +104,7 @@ The validator reports invariants as violations and candidates as context-depende
 - **Description:** Narration contains a likely -ly adverb.
 - **Bounded claim:** Finds narration words ending in -ly after excluding documented non-adverbs; the suffix does not establish grammatical function or whether the word should be changed.
 - **Detector:** `adverb`
-- **Precision:** 0.800 (5 labelled matches; threshold 0.800)
+- **Precision:** 0.907 (43 labelled matches; threshold 0.800)
 - **Exclusions:** `Italy`, `July`, `ally`, `apply`, `belly`, `bully`, `early`, `family`, `fly`, `folly`, `holy`, `jolly`, `lily`, `lonely`, `only`, `rally`, `reply`, `supply`, `tally`
 - **Published examples:** `Smoke drifted slowly.`
 - **Accuracy bound:** Sentence-scoped detection is bounded by the sentence segmenter.
@@ -133,7 +133,7 @@ The validator reports invariants as violations and candidates as context-depende
 - **Description:** Dialogue attribution uses a non-house tag or tag-plus-adverb.
 - **Bounded claim:** Finds a listed speech verb adjacent to quoted dialogue, plus said or asked followed by an -ly word; it cannot establish that the construction is an attribution rather than an action beat in every context.
 - **Detector:** `dialogue-tag`
-- **Precision:** 0.800 (5 labelled matches; threshold 0.800)
+- **Precision:** 1.000 (3 labelled matches; threshold 0.800)
 - **Terms:** `announced`, `chuckled`, `cried`, `declared`, `exclaimed`, `growled`, `hissed`, `laughed`, `murmured`, `muttered`, `replied`, `responded`, `shouted`, `sighed`, `snapped`, `whimpered`, `whispered`
 - **Published examples:** `"Leave," she whispered.`, `"Leave," she said softly.`
 - **Accuracy bound:** Sentence-scoped detection is bounded by the sentence segmenter.
@@ -148,7 +148,7 @@ The validator reports invariants as violations and candidates as context-depende
 - **Description:** Narration contains a listed potential filler word requiring contextual adjudication.
 - **Bounded claim:** Finds listed potential filler forms; then is ordinary in temporal or if-then constructions, even in comparisons, that as a demonstrative or required complement, just as an adjective, seem in literal uncertainty, and very or really in dialogue or deliberate emphasis.
 - **Detector:** `filler`
-- **Precision:** 0.500 (6 labelled matches; threshold 0.750)
+- **Precision:** 0.192 (52 labelled matches; threshold 0.750)
 - **Terms:** `even`, `just`, `really`, `seem`, `seemed`, `that`, `then`, `very`
 - **Published examples:** `She just wanted silence.`
 - **Accuracy bound:** Sentence-scoped detection is bounded by the sentence segmenter.
@@ -163,7 +163,7 @@ The validator reports invariants as violations and candidates as context-depende
 - **Description:** Narration contains a listed sensory filter verb.
 - **Bounded claim:** Finds listed sensory-perception verbs in narration; it cannot establish that the verb creates undesirable narrative distance, and ordinary transitive uses remain possible.
 - **Detector:** `filter-verb`
-- **Precision:** 0.750 (4 labelled matches; threshold 0.800)
+- **Precision:** 0.444 (18 labelled matches; threshold 0.800)
 - **Terms:** `feel`, `felt`, `hear`, `heard`, `notice`, `noticed`, `observe`, `observed`, `saw`, `see`, `taste`, `tasted`, `watch`, `watched`
 - **Published examples:** `She heard the latch break.`
 - **Accuracy bound:** Sentence-scoped detection is bounded by the sentence segmenter.
@@ -178,7 +178,7 @@ The validator reports invariants as violations and candidates as context-depende
 - **Description:** Sentence contains a listed passive-construction form.
 - **Bounded claim:** Finds a form of be, including had been, followed by a listed past participle; it cannot establish whether the construction is stylistically undesirable, and the finite lexicon does not cover every participle.
 - **Detector:** `passive`
-- **Precision:** 1.000 (8 labelled matches; threshold 0.850)
+- **Precision:** 1.000 (1 labelled matches; threshold 0.850)
 - **Terms:** `delivered`, `destroyed`, `found`, `given`, `seen`, `taken`, `told`, `written`
 - **Published examples:** `was taken`, `was seen`, `were found`, `had been told`, `was given`, `were destroyed`, `was written`, `was delivered`
 - **Accuracy bound:** Sentence-scoped detection is bounded by the sentence segmenter.
@@ -193,7 +193,7 @@ The validator reports invariants as violations and candidates as context-depende
 - **Description:** Narration sentence begins with a pronoun or canon character name.
 - **Bounded claim:** Finds narration sentences whose first word is a listed pronoun or a canon-declared character name, alias, or title; it cannot establish that the opening is undesirable, and name coverage is reduced when canon is unavailable.
 - **Detector:** `sentence-opener`
-- **Precision:** 1.000 (6 labelled matches; threshold 0.900)
+- **Precision:** 1.000 (14 labelled matches; threshold 0.900)
 - **Published examples:** `He crossed the yard.`, `Mara crossed the yard.`
 - **Accuracy bound:** Sentence-scoped detection is bounded by the sentence segmenter.
 
@@ -207,7 +207,7 @@ The validator reports invariants as violations and candidates as context-depende
 - **Description:** Narration contains an admitted worn phrase.
 - **Bounded claim:** Finds only phrases admitted as complete, recognisably worn literary formulations; it cannot establish that a matched phrase is ineffective in its context.
 - **Detector:** `worn-phrase`
-- **Precision:** 0.875 (8 labelled matches; threshold 0.800)
+- **Precision:** 0.000 (1 labelled matches; threshold 0.800)
 - **Terms:** `closed her eyes`, `closed his eyes`, `clung to the`, `the edge of`, `the memory of`, `the promise of`, `the weight of`
 - **Published examples:** `The weight of silence pressed close.`
 - **Admission criterion:** A phrase is admitted only when the complete formulation is recognisably worn; neutral grammatical fragments are rejected.
