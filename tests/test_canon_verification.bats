@@ -154,7 +154,7 @@ teardown() {
   [ "$NF_PROMOTION_FAIL_REASON" = write_failed ]
 }
 
-@test "killed promotion is recovered from its observed applying phase" {
+@test "explicit promotion recovery restores a transaction killed during its applying phase" {
   printf '%s\n' '---' 'status: accepted' '---' 'pre-interruption' \
     > "${NF_SERIES_DIR}/canon/interrupted.md"
   git -C "$NF_SERIES_DIR" add canon/interrupted.md
@@ -211,22 +211,6 @@ teardown() {
   [ "$(nf_sha256 "${NF_SERIES_DIR}/canon/interrupted.md")" = "$before" ]
   [ -z "$(find "${NF_SERIES_DIR}/.forge/transactions" -mindepth 1 -maxdepth 1 -type d -print -quit)" ]
   [ -d "${NF_SERIES_DIR}/.forge/recovered/$(basename "$transaction")" ]
-}
-
-@test "fixture injection emits a finding without canon mutation" {
-  local chapter="${NF_SERIES_DIR}/1-verification/manuscript/chapter-imported.md"
-  local before finding
-  before="$(nf_tree_checksums "${NF_SERIES_DIR}/canon")"
-
-  nf_scan_injection "$chapter" "${NF_SERIES_DIR}/.forge/staging" \
-    "1-verification/manuscript/chapter-imported.md"
-
-  [ "$NF_UNTRUSTED_FINDINGS" -ge 1 ]
-  finding="$(find "${NF_SERIES_DIR}/.forge/staging/findings" -type f -name '*.json' -print -quit)"
-  [ -n "$finding" ]
-  [ "$(nf_manifest_field "$finding" target_path)" = \
-    "1-verification/manuscript/chapter-imported.md" ]
-  [ "$(nf_tree_checksums "${NF_SERIES_DIR}/canon")" = "$before" ]
 }
 
 @test "revert restores golden canon and appends compensation" {

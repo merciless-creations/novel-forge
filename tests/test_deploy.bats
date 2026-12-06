@@ -182,13 +182,66 @@ JSON
 @test "a configuration already matching the merge result is left alone" {
   printf '{ "mcp": {} }\n' > "${HOME}/generated.json"
   nf_deploy_config "${HOME}/generated.json" "$NF_TARGET" "opencode.json"
+  local first_sum
+  first_sum="$(nf_sha256 "${NF_TARGET}/opencode.json")"
 
   nf_deploy_reset
   nf_deploy_config "${HOME}/generated.json" "$NF_TARGET" "opencode.json"
 
+  [ "$(nf_sha256 "${NF_TARGET}/opencode.json")" = "$first_sum" ]
   [ "$NF_DEPLOY_WRITTEN" -eq 0 ]
   [ "$NF_DEPLOY_UNCHANGED" -eq 1 ]
   [ "${#NF_DEPLOY_BACKED_UP[@]}" -eq 0 ]
+}
+
+@test "author permissions survive while framework permissions are replaced in boundary order" {
+  cat > "${NF_TARGET}/opencode.json" <<'JSON'
+{
+  "permissions": [
+    {"action":"shell","resource":"*","effect":"allow"},
+    {"action":"edit","resource":"retired/canon/*","effect":"deny"},
+    {"action":"read","resource":"author-notes/*","effect":"allow"},
+    {"action":"shell","resource":"git commit","effect":"deny"}
+  ],
+  "mcp": {}
+}
+JSON
+  cat > "${HOME}/generated.json" <<'JSON'
+{
+  "permissions": [
+    {"action":"read","resource":"series/canon/*","effect":"allow"},
+    {"action":"edit","resource":"series/canon/*","effect":"deny"},
+    {"action":"shell","resource":"git commit","effect":"deny"},
+    {"action":"shell","resource":"git commit *","effect":"deny"},
+    {"action":"shell","resource":"git -C * commit *","effect":"deny"}
+  ],
+  "mcp": {}
+}
+JSON
+
+  nf_deploy_config "${HOME}/generated.json" "$NF_TARGET" "opencode.json"
+
+  jq -e '
+    .permissions == [
+      {"action":"shell","resource":"*","effect":"allow"},
+      {"action":"read","resource":"author-notes/*","effect":"allow"},
+      {"action":"read","resource":"series/canon/*","effect":"allow"},
+      {"action":"edit","resource":"series/canon/*","effect":"deny"},
+      {"action":"shell","resource":"git commit","effect":"deny"},
+      {"action":"shell","resource":"git commit *","effect":"deny"},
+      {"action":"shell","resource":"git -C * commit *","effect":"deny"}
+    ]
+  ' "${NF_TARGET}/opencode.json" > /dev/null
+}
+
+@test "merging configurations without a schema does not invent a null schema" {
+  printf '%s\n' '{"theme":"author","mcp":{}}' > "${NF_TARGET}/opencode.json"
+  printf '%s\n' '{"mcp":{},"permissions":[]}' > "${HOME}/generated.json"
+
+  nf_deploy_config "${HOME}/generated.json" "$NF_TARGET" "opencode.json"
+
+  jq -e 'has("$schema") | not' "${NF_TARGET}/opencode.json" > /dev/null
+  [ "$(jq -r '.theme' "${NF_TARGET}/opencode.json")" = "author" ]
 }
 
 @test "the summary names every preserved file and says changes were dropped" {

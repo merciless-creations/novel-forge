@@ -4,6 +4,8 @@ load 'helpers/common'
 
 setup() {
   nf_sandbox_setup
+  # shellcheck source=lib/platform.sh
+  source "${NF_REPO_ROOT}/lib/platform.sh"
   NF_SETUP="${NF_REPO_ROOT}/setup.sh"
   NF_E2E_HARNESS="${NF_REPO_ROOT}/tests/fixtures/install-e2e/harness.bash"
   NF_FAKE_BIN="${NF_TEST_TMP}/bin"
@@ -41,11 +43,11 @@ snapshot_install_state() {
     "${NF_NOVELS_DIR}/opencode.json" \
     "${HOME}/.config/novel-forge/env" \
     "${HOME}/.bashrc"; do
-    printf '%s  %s\n' "$(sha256sum "$file" | awk '{print $1}')" "${file#"$HOME"/}" \
+    printf '%s  %s\n' "$(nf_sha256 "$file")" "${file#"$HOME"/}" \
       >> "$destination"
   done
   while IFS= read -r file; do
-    printf '%s  %s\n' "$(sha256sum "$file" | awk '{print $1}')" \
+    printf '%s  %s\n' "$(nf_sha256 "$file")" \
       "${file#"$NF_NOVELS_DIR"/}" >> "$destination"
   done < <(find "${NF_NOVELS_DIR}/.opencode/skills" -type f | sort)
 }

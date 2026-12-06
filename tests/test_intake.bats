@@ -52,9 +52,19 @@ teardown() {
   [ "$(nf_ready_jobs | wc -l)" -eq 1 ]
 }
 
-@test "intake contains no recursive removal outside of comments" {
-  run grep -nE '^[^#]*rm -rf' "${NF_REPO_ROOT}/lib/intake.sh"
+@test "a failed intake leaves unrelated author content byte-identical" {
+  local author_file="${NF_NOVELS_DIR}/ember-sea/canon/characters.md"
+  local before
+  mkdir -p "$(dirname "$author_file")"
+  printf '%s\n' 'Mara keeps the brass compass.' '日本語の設定も保持する。' > "$author_file"
+  before="$(nf_sha256 "$author_file")"
+  nf_drop_fixture traversal "bad.zip"
+
+  run nf_process_drop "${NF_DROPZONE}/bad.zip"
+
   [ "$status" -ne 0 ]
+  [ -f "$author_file" ]
+  [ "$(nf_sha256 "$author_file")" = "$before" ]
 }
 
 # ─── Source preservation ────────────────────────────────────────────────────

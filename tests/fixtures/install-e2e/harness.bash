@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # External-boundary harness for setup.sh integration tests. Installer orchestration,
 # deployment, verification, migration, marker, and uninstall logic remain real.
+# shellcheck disable=SC2034
 
 nf_e2e_write_commands() {
   mkdir -p "$NF_E2E_BIN"
@@ -153,8 +154,13 @@ nf_e2e_prepare() {
   fi
   nf_resolve_paths
 
-  # NF_OS is forced to exercise macOS decisions while GNU sed remains the host tool.
-  sed_i() { sed -i "$@"; }
+  sed_i() {
+    local expression="$1"
+    local file="$2"
+    local tmp="${file}.sed.$$"
+
+    sed "$expression" "$file" > "$tmp" && mv "$tmp" "$file"
+  }
   preflight() { :; }
   resolve_optional_components() { :; }
   install_system_deps() { :; }
