@@ -120,7 +120,10 @@ watch_dropzone_macos() {
 
   log_info "Watching ${NF_DROPZONE}/ (fswatch)..."
 
-  if fswatch --help 2>&1 | grep -q -- '--event'; then
+  local fswatch_help
+  fswatch_help="$(fswatch --help 2>&1)" || true
+
+  if grep -q -- '--event' <<< "$fswatch_help"; then
     while IFS= read -r -d '' filepath; do
       handle_drop "$filepath"
     done < <(fswatch -0 --event Created --event Updated --event Renamed "$NF_DROPZONE")
