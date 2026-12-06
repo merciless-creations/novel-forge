@@ -180,6 +180,25 @@ When reviewing a chapter:
 
 ## Reporting Format
 
+Every violation is a proposal, never an edit. Persist one JSON record per violation under `<series-dir>/.forge/staging/findings/`; do not modify the chapter. Use this schema:
+
+```json
+{
+  "schema": 1,
+  "identifier": "sha256 of target path, rule identifier, and whitespace-normalised observed text",
+  "rule_identifier": "stable prose rule identifier",
+  "severity": "blocker | warning | note",
+  "target_path": "repository-relative chapter path",
+  "location": "line or range reference",
+  "observed_text": "exact text that triggered the finding",
+  "proposed_replacement": "optional replacement; omit when none is offered",
+  "canon_source": "AI Prompt.md or the active series style override plus rule reference",
+  "status": "open"
+}
+```
+
+Identifiers must not include a line number: unrelated edits may move the same source text. Derive them from the target path, stable rule identifier, and observed text after trimming and collapsing whitespace. Map HIGH to `blocker`, MEDIUM to `warning`, and LOW to `note` in records; the report may retain its reader-facing priority labels.
+
 ### Summary Header
 ```
 # Prose Audit: [Chapter Title]
@@ -226,3 +245,4 @@ For each violation:
 - Invent or suggest alternative phrasings (unless specifically asked)
 - Flag dialogue content for style violations (dialogue rules are relaxed)
 - Flag intentional stylistic choices without noting they may be intentional
+- Edit a chapter to resolve a violation — offer a replacement only in the staged finding and leave application to author-confirmed promotion

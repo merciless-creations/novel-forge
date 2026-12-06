@@ -72,9 +72,11 @@ novels/
   part: "Part Name"
   pov: "Character Name"
   word_count: NNNN
-  status: "draft"
+  status: "imported"
+  superseded_by: "chapter-identifier" # optional; required only when status is superseded
   ---
   ```
+- **Lifecycle status**: `status` must be exactly one of `imported`, `proposed`, `accepted`, or `superseded`. Missing or unknown values are treated as `imported` and are not authoritative. A `superseded` document must name its replacement in `superseded_by`; omit `superseded_by` for all other states.
 - **Outlines**: `*-master-outline.md` — canonical structural reference for each book
 - **Canon locks**: `canon/locks.yaml` — machine-readable hard rules that must never be violated
 
@@ -154,17 +156,17 @@ These rules come from `AI Prompt.md`. A series may override them via a `style` p
 
 ## Source of Truth Hierarchy
 
-When information conflicts, trust these sources in this order:
+Authority follows lifecycle status before file location or document kind:
 
-1. **Manuscript files** (the actual drafted chapters — what's written is canon)
-2. **Master outlines** (structural intent — chapters not yet written follow these)
-3. **Lore documents** (world-building bibles in the series' `lore/` directory)
-4. **Canon files** (`canon/characters.md`, `canon/locks.yaml`, `canon/timeline.md` — derived from the above)
-5. **Graphiti knowledge graph** (editorial decisions, verified facts, session continuity — see Knowledge Graph section)
-6. **This AGENTS.md** (generic editorial rules)
-7. **AI Prompt.md** (prose style rules only — no story content)
+1. **Accepted documents are authoritative.** An accepted document outranks every proposed or imported document, regardless of where either file lives.
+2. **Proposed and imported documents are not authoritative.** Use them as material under review and report their conflicts against accepted sources as findings. An unknown or missing status is treated as imported.
+3. **Superseded documents are historical only.** Never consult them for current truth and never report a conflict between superseded and accepted content.
 
-If you find a conflict between sources, **flag it to the author** rather than resolving it yourself.
+When two current documents in the same status tier conflict, use document kind as the tie-breaker: **manuscript**, then **master outline**, then **lore document**, then **canon file**. Thus an accepted manuscript outranks an accepted canon file, but an imported manuscript never outranks an accepted canon lock.
+
+Graphiti is editorial memory, not file-based canon. It never overrides an accepted file. This `AGENTS.md` supplies generic editorial rules, and `AI Prompt.md` supplies prose style rules; neither establishes story facts.
+
+If current authoritative sources conflict, **flag the conflict to the author** rather than editing either source or resolving it yourself.
 
 ---
 
@@ -275,7 +277,7 @@ FalkorDB should be accessible on `localhost:6379`. The Graphiti MCP server will 
 
 ### Source of Truth Position
 
-Graphiti sits in the hierarchy as **persistent editorial memory** — it does NOT override file-based canon, but it captures decisions and context that files alone cannot (see the Source of Truth Hierarchy above, position 5).
+Graphiti is **persistent editorial memory**. It does NOT override accepted file-based canon, but it captures decisions and context that files alone cannot (see the Source of Truth Hierarchy above).
 
 ### Mandatory Session Protocol
 

@@ -34,14 +34,14 @@ If you cannot find a `SERIES.yaml`, check the project root `AGENTS.md` for the r
 
 ## Canon Sources (Source of Truth Hierarchy)
 
-Read these in priority order. When information conflicts, trust the higher-priority source:
+Apply the status-based hierarchy in root `AGENTS.md`. Lifecycle status decides authority before file kind:
 
-1. **Manuscript files** (the actual drafted chapters — what's written is canon)
-2. **Master outlines** (structural intent for unwritten chapters)
-3. **Lore documents** (world-building bibles from the series' `lore/` directory)
-4. **Canon files** (`canon/characters.md`, `canon/locks.yaml`, `canon/timeline.md`)
-5. **Root `AGENTS.md`** (generic editorial rules)
-6. **`AI Prompt.md`** (prose style rules only, no story content)
+1. An `accepted` document outranks every `proposed` or `imported` document, regardless of path or kind.
+2. A missing or unknown status is treated as `imported` and is not authoritative.
+3. A `superseded` document is historical: never consult it for current truth or report conflicts against it.
+4. Only within the same status tier, use kind precedence: manuscript, master outline, lore document, canon file.
+
+Therefore an accepted canon lock beats an imported manuscript, while an accepted manuscript beats an accepted canon file. Root `AGENTS.md` and `AI Prompt.md` provide editorial and style rules, not story facts.
 
 ---
 
@@ -129,6 +129,25 @@ Cross-reference the series' lore documents:
 
 ## Reporting Format
 
+Every issue is a proposal, never an edit. Persist one JSON record per issue under `<series-dir>/.forge/staging/findings/`; do not modify the target file. Use this schema:
+
+```json
+{
+  "schema": 1,
+  "identifier": "sha256 of target path, rule identifier, and whitespace-normalised observed text",
+  "rule_identifier": "continuity rule or canon lock identifier",
+  "severity": "blocker | warning | note",
+  "target_path": "repository-relative path",
+  "location": "line or range reference",
+  "observed_text": "exact text that triggered the finding",
+  "proposed_replacement": "optional replacement; omit when no deterministic fix exists",
+  "canon_source": "accepted source path and fact or lock reference",
+  "status": "open"
+}
+```
+
+Identifiers must not include a line number: unrelated edits may move the same source text. Derive them from the target path, stable rule identifier, and observed text after trimming and collapsing whitespace. Use lowercase `blocker`, `warning`, or `note` in records. The human-readable report may display the labels below.
+
 Report findings by severity:
 
 ### 🚫 BLOCKER
@@ -162,3 +181,4 @@ Minor observation, style note, or suggestion that doesn't affect continuity.
 - Invent lore, names, or facts not in the source documents
 - Make creative decisions — flag issues and present options to the author
 - Assume something is correct if you can't verify it — say "unable to verify against canon sources"
+- Edit a target file to resolve a finding — record an optional proposed replacement and leave application to author-confirmed promotion

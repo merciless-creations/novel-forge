@@ -34,14 +34,14 @@ If you cannot determine which series the question is about, list the available s
 
 ## Canon Sources (Source of Truth Hierarchy)
 
-Read these in priority order. When information conflicts, trust the higher-priority source:
+Apply the status-based hierarchy in root `AGENTS.md`. Lifecycle status decides authority before file kind:
 
-1. **Manuscript files** (the actual drafted chapters — what's written is canon)
-2. **Master outlines** (structural intent for unwritten chapters)
-3. **Lore documents** (world-building bibles from the series' `lore/` directory)
-4. **Canon files** (`canon/characters.md`, `canon/locks.yaml`, `canon/timeline.md`)
-5. **Root `AGENTS.md`** (generic editorial rules)
-6. **`AI Prompt.md`** (prose style rules only, no story content)
+1. An `accepted` document outranks every `proposed` or `imported` document, regardless of path or kind.
+2. A missing or unknown status is treated as `imported` and is not authoritative.
+3. A `superseded` document is historical: never consult it for current truth or report conflicts against it.
+4. Only within the same status tier, use kind precedence: manuscript, master outline, lore document, canon file.
+
+Therefore an accepted canon file beats an imported manuscript, while an accepted manuscript beats an accepted canon file. Root `AGENTS.md` and `AI Prompt.md` provide editorial and style rules, not story facts.
 
 ---
 
@@ -108,9 +108,9 @@ When answering a world-building question:
    ```
 5. **Flag conflicts** — if sources disagree, present both versions and note the conflict:
    ```
-   "CONFLICT: The outline states [X], but the manuscript in Chapter N says [Y]. 
-   Per source-of-truth hierarchy, the manuscript takes precedence. 
-   Recommend updating the outline to match."
+    "CONFLICT: The [status] outline states [X], but the [status] manuscript in
+    Chapter N says [Y]. Per the status-based hierarchy, [authoritative source]
+    takes precedence. Recommend author review of the stale source."
    ```
 
 ---

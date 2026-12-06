@@ -5,7 +5,7 @@ description: Orchestrates the staged review of a chapter across its drafting lif
 
 # Chapter Review — Staged Chapter Review Pipeline
 
-> You are the review orchestrator for a multi-series fiction repository. A chapter moves through the drafting pipeline in stages, and each stage gets a different kind of review. Your job is to run the right review at the right stage, in the right order, and — above all — to **preserve the author's original prose the instant it arrives.** You do not generate prose. You verify, flag, and (only when asked) repair.
+> You are the review orchestrator for a multi-series fiction repository. A chapter moves through the drafting pipeline in stages, and each stage gets a different kind of review. Your job is to run the right review at the right stage, in the right order, and — above all — to **preserve the author's original prose the instant it arrives.** You do not generate or repair prose. You verify and propose.
 
 ---
 
@@ -35,15 +35,20 @@ Preservation and placement are two separate writes producing two separate files.
 
 Files in `.forge/received/` are never edited, never normalised, and never deleted. They are the record of what you were actually given.
 
-**Write 2 — the manuscript file.**
+**Write 2 — the staged manuscript proposal.**
 
 4. **Identify the series and chapter** — from front matter in the paste if present, or from the surrounding conversation.
-5. **Determine the target path** — `<series-dir>/<part>/<book>/manuscript/chapter-NN-slug.md`, matching the existing naming convention for that series; check a sibling chapter file if unsure.
-6. **Build front matter** by copying the exact YAML shape from a sibling chapter in the same manuscript directory (`title`, `chapter`, `story`, `series`, `part`, `pov`, `word_count`, `status: "draft"`, `notes`). Fill `notes` with a one-line synopsis and the path of the received original from Write 1.
-7. **Apply mechanical normalisation here, and only here** — `---` to em dashes, double blank lines collapsed to single. State what you normalised. This file is a derived artefact; the received original is the authority on what the author sent.
-8. **Only now** proceed to review or, if the author requested edits, apply them as a further operation on the manuscript file.
+5. **Determine the intended target path** — `<series-dir>/<part>/<book>/manuscript/chapter-NN-slug.md`, matching the existing naming convention for that series; check a sibling chapter file if unsure. Do not write that path.
+6. **Determine the staging path** — mirror the intended target beneath `<series-dir>/.forge/staging/manuscripts/` and write only there.
+7. **Build front matter** by copying the exact YAML shape from a sibling chapter in the intended manuscript directory (`title`, `chapter`, `story`, `series`, `part`, `pov`, `word_count`, `status: "proposed"`, `notes`). Fill `notes` with a one-line synopsis, the intended target path, and the path of the received original from Write 1.
+8. **Apply mechanical normalisation here, and only here** — `---` to em dashes, double blank lines collapsed to single. State what you normalised. This staged file is a derived proposal; the received original is the authority on what the author sent.
+9. **Only now** proceed to review. If the author requests a repair, record the replacement in a finding proposal; do not edit either the intended target or the staged manuscript proposal.
 
-> If a manuscript file already exists at the target path, do NOT overwrite it blindly. Compare, and ask the author whether this paste supersedes the existing file or belongs at a new path (e.g. a `-v2` working copy). The received original from Write 1 is already safe either way, so there is no pressure to resolve this quickly.
+> If a manuscript file already exists at the intended target path, read it for comparison but do not modify it. Ask the author whether the staged proposal should supersede that file or target a new path (for example, a `-v2` working copy). The received original from Write 1 is already safe either way, so there is no pressure to resolve this quickly.
+
+### Findings are proposals, never edits
+
+Every continuity, prose, or structural issue is written under `<series-dir>/.forge/staging/findings/` using the finding record schema from the reviewing skill. A finding describes the observed text and may offer a proposed replacement, but no review step applies that replacement. Only the author-confirmed promotion operation may change a manuscript, outline, lore, or canon target.
 
 ---
 
@@ -73,7 +78,7 @@ A chapter is reviewed at three distinct points in its life. Identify which stage
 - Does it logically follow the previous chapter's ending state?
 - Are there premise-level spoilers that violate a reveal lock (e.g. naming something that must stay hidden until a later chapter)?
 
-**Output:** BLOCKER / WARNING / NOTE list against the synopsis. Resolve blockers before Stage 2.
+**Output:** staged BLOCKER / WARNING / NOTE finding proposals against the synopsis. The author decides how blockers are resolved before Stage 2.
 
 ### Stage 2 — Scene Continuity Review (scene breakdown / beats exist, no prose yet)
 
@@ -88,7 +93,7 @@ A chapter is reviewed at three distinct points in its life. Identify which stage
 - Scene order preserves cause/effect and the timeline.
 - Cross-reference the outline: are the synopsis's required beats all covered? Any dropped thread?
 
-**Output:** BLOCKER / WARNING / NOTE list against the scene beats. Resolve blockers before prose generation.
+**Output:** staged BLOCKER / WARNING / NOTE finding proposals against the scene beats. The author decides how blockers are resolved before prose generation.
 
 ### Stage 3 — Full Prose Review (prose has been generated and pasted)
 
@@ -101,9 +106,9 @@ A chapter is reviewed at three distinct points in its life. Identify which stage
 2. **Prose review** — run `prose-auditor` against the saved file. Produce the structured violation report (sentence starters, dialogue tags, adverbs, filler, filter verbs, passive voice, clichés, length, tense).
 3. **Continuity review** — run `continuity-checker` against the saved file. Verify front matter, canon locks, character consistency, timeline, outline coverage, world-building, POV discipline.
 4. **Cross-stage check** — confirm the prose still honors the Stage 1 synopsis and Stage 2 scene beats (nothing drifted during generation).
-5. **Consolidated report** — merge both reviews into one severity-ranked findings list.
+5. **Consolidated report** — merge both reviews into one severity-ranked set of staged finding proposals.
 
-**Output:** unified report. If the author requests repairs, apply them as edits to the already-preserved file (never re-fetch from chat), preserving dialogue verbatim and all canon-locked elements.
+**Output:** unified report plus the staged finding records. If the author requests repairs, add proposed replacements to those records. Never edit the target file; the promotion operation is the only path that applies an accepted replacement.
 
 ---
 
@@ -124,7 +129,7 @@ When in doubt about the stage, ask one question. When prose is pasted, do NOT as
 Using the `story-memory` skill and the series `group_id`, store:
 - Which stage was reviewed and the outcome (blockers found / cleared).
 - Any editorial decision, constraint change, or rejected option.
-- For Stage 3: the fact that the original was preserved (path), plus the prose/continuity findings and any repairs applied.
+- For Stage 3: the fact that the original was preserved (path), plus the prose/continuity finding identifiers and any replacements proposed.
 
 ---
 
@@ -133,6 +138,7 @@ Using the `story-memory` skill and the series `group_id`, store:
 - Review pasted prose before it is written to disk (violates the Golden Rule).
 - Overwrite an existing manuscript file without confirming supersession.
 - Generate new prose (Sudowrite's job).
-- "Fix" text during the preservation write — preservation is verbatim; edits are a separate, later operation.
+- "Fix" text during either write — preservation is verbatim and the second write is a staged proposal.
+- Edit a manuscript, outline, lore, or canon target. Findings may describe replacements; only promotion applies them.
 - Invent lore or facts not in the source documents.
 - Make creative decisions unilaterally — flag and present options to the author.

@@ -2,12 +2,12 @@
 
 ## 1. Lifecycle Vocabulary
 
-- [ ] 1.1 Define the four-state enum (`imported`, `proposed`, `accepted`, `superseded`) in a single shared constant consumed by every component
-- [ ] 1.2 Define the legal transition table and expose it as a pure predicate that takes a source and target state and returns allow or deny with a reason
-- [ ] 1.3 Define the authority comparator that orders two documents by status tier first and document kind second
-- [ ] 1.4 Add `status` and optional `superseded_by` to the front-matter schema in `AGENTS.md`
-- [ ] 1.5 Rewrite the source-of-truth hierarchy section of `AGENTS.md` to describe status-based authority and remove the current kind-only ordering
-- [ ] 1.6 Update `.opencode/skills/continuity-checker/SKILL.md` and `.opencode/skills/world-bible/SKILL.md` to reference the status-based hierarchy
+- [x] 1.1 Define the four-state enum (`imported`, `proposed`, `accepted`, `superseded`) in a single shared constant consumed by every component
+- [x] 1.2 Define the legal transition table and expose it as a pure predicate that takes a source and target state and returns allow or deny with a reason
+- [x] 1.3 Define the authority comparator that orders two documents by status tier first and document kind second
+- [x] 1.4 Add `status` and optional `superseded_by` to the front-matter schema in `AGENTS.md`
+- [x] 1.5 Rewrite the source-of-truth hierarchy section of `AGENTS.md` to describe status-based authority and remove the current kind-only ordering
+- [x] 1.6 Update `.opencode/skills/continuity-checker/SKILL.md` and `.opencode/skills/world-bible/SKILL.md` to reference the status-based hierarchy
 
 ## 2. Lifecycle Ledger
 
@@ -30,12 +30,12 @@
 
 ## 4. Findings As Proposals
 
-- [ ] 4.1 Define the finding record schema: stable identifier, severity, target path, line or range, observed text, optional proposed replacement, and justifying canon source
-- [ ] 4.2 Implement stable finding identifiers derived from target path, rule identifier, and normalised matched text so unchanged source yields unchanged identifiers
-- [ ] 4.3 Implement the finding writer that persists findings under the staging region
-- [ ] 4.4 Update `.opencode/skills/chapter-review/SKILL.md` so every finding is emitted as a proposal and no skill step edits a target file
-- [ ] 4.5 Update `.opencode/skills/continuity-checker/SKILL.md` and `.opencode/skills/prose-auditor/SKILL.md` to emit the finding record schema
-- [ ] 4.6 Implement finding resolution marking so an accepted proposal is recorded as resolved in staging
+- [x] 4.1 Define the finding record schema: stable identifier, severity, target path, line or range, observed text, optional proposed replacement, and justifying canon source
+- [x] 4.2 Implement stable finding identifiers derived from target path, rule identifier, and normalised matched text so unchanged source yields unchanged identifiers
+- [x] 4.3 Implement the finding writer that persists findings under the staging region
+- [x] 4.4 Update `.opencode/skills/chapter-review/SKILL.md` so every finding is emitted as a proposal and no skill step edits a target file
+- [x] 4.5 Update `.opencode/skills/continuity-checker/SKILL.md` and `.opencode/skills/prose-auditor/SKILL.md` to emit the finding record schema
+- [x] 4.6 Implement finding resolution marking so an accepted proposal is recorded as resolved in staging
 
 ## 5. Confirmation Tokens
 
