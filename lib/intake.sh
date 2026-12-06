@@ -68,14 +68,18 @@ nf_load_untrusted_boundary() {
 }
 
 nf_content_is_text() {
-  case "$1" in
+  local path
+  path="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  case "$path" in
     *.md|*.markdown|*.txt|*.text|*.rst|*.adoc|*.csv|*.tsv|*.yaml|*.yml|*.json|*.xml) return 0 ;;
   esac
   return 1
 }
 
 nf_content_is_convertible() {
-  case "$1" in
+  local path
+  path="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  case "$path" in
     *.docx | *.odt | *.rtf) return 0 ;;
   esac
   return 1
@@ -87,9 +91,11 @@ nf_content_is_convertible() {
 nf_render_untrusted_text() {
   local source="$1"
   local rendered="$2"
+  local format
 
   [[ -n "${NF_PANDOC:-}" && -x "${NF_PANDOC}" ]] || return 1
-  "${NF_PANDOC}" --from="${source##*.}" --to=markdown --wrap=none \
+  format="$(printf '%s' "${source##*.}" | tr '[:upper:]' '[:lower:]')"
+  "${NF_PANDOC}" --from="$format" --to=markdown --wrap=none \
     --output="$rendered" "$source" > /dev/null 2>&1
 }
 
@@ -239,6 +245,7 @@ nf_extension_supported() {
   local candidate="$1"
   local ext
 
+  candidate="$(printf '%s' "$candidate" | tr '[:upper:]' '[:lower:]')"
   for ext in $NF_SUPPORTED_EXTENSIONS; do
     [[ "$ext" == "$candidate" ]] && return 0
   done
@@ -484,6 +491,7 @@ nf_write_manifest() {
     printf '  "schema": 1,\n'
     printf '  "job_id": "%s",\n' "$(nf_json_escape "$NF_JOB_ID")"
     printf '  "source_filename": %s,\n' "$(nf_json_string_or_null "$NF_SOURCE_FILENAME")"
+    printf '  "source_extension": %s,\n' "$(nf_json_string_or_null "$NF_DROP_EXTENSION")"
     printf '  "source_sha256": %s,\n' "$(nf_json_string_or_null "$NF_SOURCE_SHA256")"
     printf '  "archived_path": %s,\n' "$(nf_json_string_or_null "$NF_ARCHIVED_PATH")"
     printf '  "duplicate_of": %s,\n' "$(nf_json_string_or_null "$NF_DUPLICATE_OF")"
