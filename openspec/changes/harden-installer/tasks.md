@@ -124,7 +124,7 @@
 ## 13. Verification
 
 - [x] 13.1 Verify a clean Linux install completes, passes every health check, and exits zero
-- [x] 13.2 Verify a clean macOS install completes with secrets loaded from the secret store, with no secret in any shell configuration file
+- [ ] 13.2 Verify a clean macOS install completes with secrets loaded from the secret store, with no secret in any shell configuration file — tests simulate macOS plist rendering and migration but do not execute a clean macOS install with live launchd services
 - [x] 13.3 Verify a simulated MCP server failure produces a non-zero exit and leaves that server disabled in the configuration
 - [x] 13.4 Verify review verification fails when the provider is misconfigured and succeeds against the bundled fixture when correctly configured
 - [x] 13.5 Verify re-running setup twice produces identical system state with no duplicated entries

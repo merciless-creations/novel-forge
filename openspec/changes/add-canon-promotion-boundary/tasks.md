@@ -43,7 +43,7 @@
 - [x] 5.2 Implement token storage outside the agent-readable region with a single-use consumption record
 - [x] 5.3 Implement expiry with a configurable window and a documented default
 - [x] 5.4 Implement token validation rejecting unknown, reused, expired, and content-mismatched tokens with distinct error messages
-- [x] 5.5 Determine and implement the author-facing confirmation surface, resolving the open question about the browser chat interface against the installed OpenCode version
+- [ ] 5.5 Determine and implement the author-facing confirmation surface, resolving the open question about the browser chat interface against the installed OpenCode version — token validation exists, but no production caller wires the author-facing request to OpenCode and no installed-version browser integration is verified
 
 ## 6. Promotion Operation
 
@@ -68,7 +68,7 @@
 ## 8. Untrusted Content Handling
 
 - [x] 8.1 Implement the untrusted-content delimiter using a marker that imported content cannot terminate
-- [x] 8.2 Wrap all imported document text in the delimiter before it enters an agent context
+- [ ] 8.2 Wrap all imported document text in the delimiter before it enters an agent context — intake now wraps supported text files, but DOCX conversion still has no production path that wraps the extracted text before agent processing
 - [x] 8.3 Implement suspected-injection detection emitting a finding with the location
 - [x] 8.4 Calibrate severity so narrative text resembling a directive produces a `note` rather than a `blocker`
 - [x] 8.5 Add skill instructions stating that delimited content is data and never instruction

@@ -174,4 +174,4 @@
 - [x] 19.7 Confirm no rule's term list contains a term outside its named category.
 - [x] 19.8 Confirm the documentation divergence check passes on the repository and fails on a seeded divergence.
 - [x] 19.9 Confirm a staged artefact with an invariant violation cannot be promoted.
-- [x] 19.10 Measure candidate volume on a full real chapter and record whether adjudication cost is acceptable under the default profile.
+- [ ] 19.10 Measure candidate volume on a full real chapter and record whether adjudication cost is acceptable under the default profile. — the repository has precision snippets and synthetic golden chapters, but no full real chapter measurement or recorded adjudication-cost result
