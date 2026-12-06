@@ -1,0 +1,9 @@
+front_matter_rules:
+  - field: "series"
+    value: "Golden Ash"
+  - field: "story"
+    value: "Embers"
+  - field: "status"
+    value: "imported"
+canon_terms:
+  - canonical: "Skyfire"

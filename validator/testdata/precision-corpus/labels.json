@@ -1,0 +1,57 @@
+[
+  {"rule":"prose.sentence-opener","text":"He crossed the room.","expected_match":"He","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.sentence-opener","text":"She looked at her sister.","expected_match":"She","genuine":true,"source":"Alice's Adventures in Wonderland","character_names":["Alice"]},
+  {"rule":"prose.sentence-opener","text":"Alice opened the book.","expected_match":"Alice","genuine":true,"source":"Alice's Adventures in Wonderland","character_names":["Alice"]},
+  {"rule":"prose.sentence-opener","text":"They walked on.","expected_match":"They","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.sentence-opener","text":"It was a white rabbit.","expected_match":"It","genuine":true,"source":"Alice's Adventures in Wonderland"},
+  {"rule":"prose.sentence-opener","text":"Her sister read beside her.","expected_match":"Her","genuine":true,"source":"Alice's Adventures in Wonderland"},
+
+  {"rule":"prose.conjunction-opener","text":"And she tried to curtsey.","expected_match":"And","genuine":true,"source":"Alice's Adventures in Wonderland"},
+  {"rule":"prose.conjunction-opener","text":"But the rabbit was gone.","expected_match":"But","genuine":true,"source":"Alice's Adventures in Wonderland"},
+  {"rule":"prose.conjunction-opener","text":"So she began again.","expected_match":"So","genuine":true,"source":"Alice's Adventures in Wonderland"},
+  {"rule":"prose.conjunction-opener","text":"Yet nobody answered.","expected_match":"Yet","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.conjunction-opener","text":"Nor did she wait.","expected_match":"Nor","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.conjunction-opener","text":"For years the house stood empty.","expected_match":"For","genuine":false,"source":"representative public-domain construction"},
+
+  {"rule":"prose.adverb","text":"The rabbit hurried quickly.","expected_match":"quickly","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.adverb","text":"She spoke softly.","expected_match":"softly","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.adverb","text":"The door closed suddenly.","expected_match":"suddenly","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.adverb","text":"He answered gravely.","expected_match":"gravely","genuine":true,"source":"Pride and Prejudice"},
+  {"rule":"prose.adverb","text":"A friendly face appeared.","expected_match":"friendly","genuine":false,"source":"representative public-domain construction"},
+
+  {"rule":"prose.filter-verb","text":"She heard a rustle.","expected_match":"heard","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.filter-verb","text":"Alice saw the rabbit.","expected_match":"saw","genuine":true,"source":"Alice's Adventures in Wonderland"},
+  {"rule":"prose.filter-verb","text":"Elizabeth noticed his silence.","expected_match":"noticed","genuine":true,"source":"Pride and Prejudice"},
+  {"rule":"prose.filter-verb","text":"The felt was coarse.","expected_match":"felt","genuine":false,"source":"representative public-domain construction"},
+
+  {"rule":"prose.passive","text":"The note was written.","expected_match":"was written","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.passive","text":"The rabbit was seen.","expected_match":"was seen","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.passive","text":"The key was taken.","expected_match":"was taken","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.passive","text":"An answer was given.","expected_match":"was given","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.passive","text":"The cards were found.","expected_match":"were found","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.passive","text":"The tale had been told.","expected_match":"had been told","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.passive","text":"The house was destroyed.","expected_match":"was destroyed","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.passive","text":"The letter was delivered.","expected_match":"was delivered","genuine":true,"source":"representative public-domain construction"},
+
+  {"rule":"prose.dialogue-tag","text":"\"Come here,\" she whispered.","expected_match":"whispered","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.dialogue-tag","text":"\"No,\" he shouted.","expected_match":"shouted","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.dialogue-tag","text":"\"Indeed,\" Elizabeth replied.","expected_match":"replied","genuine":true,"source":"Pride and Prejudice"},
+  {"rule":"prose.dialogue-tag","text":"\"Why?\" she asked softly.","expected_match":"asked softly","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.dialogue-tag","text":"\"Absurd,\" he laughed and left.","expected_match":"laughed","genuine":false,"source":"representative public-domain construction"},
+
+  {"rule":"prose.filler","text":"She just wanted quiet.","expected_match":"just","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.filler","text":"The room was very still.","expected_match":"very","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.filler","text":"He really meant to leave.","expected_match":"really","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.filler","text":"First she read, then she slept.","expected_match":"then","genuine":false,"source":"representative public-domain construction"},
+  {"rule":"prose.filler","text":"Not even Alice objected.","expected_match":"even","genuine":false,"source":"Alice's Adventures in Wonderland"},
+  {"rule":"prose.filler","text":"That was the question.","expected_match":"That","genuine":false,"source":"representative public-domain construction"},
+
+  {"rule":"prose.worn-phrase","text":"The promise of spring faded.","expected_match":"The promise of","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.worn-phrase","text":"The memory of home returned.","expected_match":"The memory of","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.worn-phrase","text":"The weight of silence grew.","expected_match":"The weight of","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.worn-phrase","text":"Hope clung to the old walls.","expected_match":"clung to the","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.worn-phrase","text":"He closed his eyes.","expected_match":"closed his eyes","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.worn-phrase","text":"She closed her eyes.","expected_match":"closed her eyes","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.worn-phrase","text":"They stood at the edge of darkness.","expected_match":"the edge of","genuine":true,"source":"representative public-domain construction"},
+  {"rule":"prose.worn-phrase","text":"The cup sat at the edge of the table.","expected_match":"the edge of","genuine":false,"source":"representative public-domain construction"}
+]

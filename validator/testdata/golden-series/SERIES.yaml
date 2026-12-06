@@ -1,0 +1,14 @@
+series:
+  name: "Golden Ash"
+canon:
+  characters: "canon/characters.md"
+  locks: "canon/locks.yaml"
+  timeline: "canon/timeline.md"
+lore:
+  world: "lore/world.md"
+books:
+  - number: 1
+    title: "Embers"
+    path: "book-one"
+    outline: "outline/embers-master-outline.md"
+    manuscript: "manuscript/"

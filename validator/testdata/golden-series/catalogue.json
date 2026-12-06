@@ -1,0 +1,8 @@
+[
+  {"rule":"prose.sentence-opener","path":"book-one/manuscript/chapter-02-catalogued.md","matched_text":"Mara","line":11},
+  {"rule":"prose.adverb","path":"book-one/manuscript/chapter-02-catalogued.md","matched_text":"slowly","line":11},
+  {"rule":"prose.passive","path":"book-one/manuscript/chapter-02-catalogued.md","matched_text":"was written","line":11},
+  {"rule":"prose.conjunction-opener","path":"book-one/manuscript/chapter-02-catalogued.md","matched_text":"But","line":12},
+  {"rule":"prose.worn-phrase","path":"book-one/manuscript/chapter-02-catalogued.md","matched_text":"the weight of","line":12},
+  {"rule":"canon.spelling","path":"book-one/manuscript/chapter-02-catalogued.md","matched_text":"SKYFIRE","line":13}
+]
