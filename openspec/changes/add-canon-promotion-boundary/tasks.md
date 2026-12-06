@@ -58,10 +58,10 @@
 
 ## 7. Transactional Commits
 
-- [ ] 7.1 Implement the single commit per promotion scoped to exactly the promoted paths plus the ledger
-- [ ] 7.2 Write commit messages identifying the transaction identifier, source artefact, and file count
-- [ ] 7.3 Verify unrelated working-tree changes remain uncommitted after a promotion
-- [ ] 7.4 Verify a failed promotion leaves no staged changes and creates no commit
+- [x] 7.1 Implement the single commit per promotion scoped to exactly the promoted paths plus the ledger
+- [x] 7.2 Write commit messages identifying the transaction identifier, source artefact, and file count
+- [x] 7.3 Verify unrelated working-tree changes remain uncommitted after a promotion
+- [x] 7.4 Verify a failed promotion leaves no staged changes and creates no commit
 - [x] 7.5 Remove the agent-initiated commit instructions from `.opencode/skills/manuscript-processor/SKILL.md`
 - [ ] 7.6 Add a git deny rule preventing agent-invoked commits and direct the agent to the promotion operation
 
@@ -82,12 +82,12 @@
 
 ## 10. Migration
 
-- [ ] 10.1 Implement the migration pass assigning `accepted` to pre-existing documents and `imported` to documents already marked `draft`
-- [ ] 10.2 Write migration ledger entries with actor `migration`
-- [ ] 10.3 Verify migration alters no front-matter field other than inserting `status`
-- [ ] 10.4 Verify migration is idempotent across repeated runs
-- [ ] 10.5 Emit a migration summary reporting counts per assigned state and listing `draft` to `imported` mappings
-- [ ] 10.6 Add the version gate that refuses to enable the region boundary until migration has completed
+- [x] 10.1 Implement the migration pass assigning `accepted` to pre-existing documents and `imported` to documents already marked `draft`
+- [x] 10.2 Write migration ledger entries with actor `migration`
+- [x] 10.3 Verify migration alters no front-matter field other than inserting `status`
+- [x] 10.4 Verify migration is idempotent across repeated runs
+- [x] 10.5 Emit a migration summary reporting counts per assigned state and listing `draft` to `imported` mappings
+- [x] 10.6 Add the version gate that refuses to enable the region boundary until migration has completed
 
 ## 11. Verification
 
