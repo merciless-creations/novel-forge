@@ -331,11 +331,14 @@ prompt_value() {
   local default="${3:-}"
   local value
 
+  # A closed stdin makes read return non-zero, which would abort a caller running
+  # under set -e before it can apply its own fallback. End of input is a real
+  # answer here: the user supplied nothing.
   if [[ -n "$default" ]]; then
-    read -r -p "[novel-forge] $question [$default]: " value
+    read -r -p "[novel-forge] $question [$default]: " value || value=""
     value="${value:-$default}"
   else
-    read -r -p "[novel-forge] $question: " value
+    read -r -p "[novel-forge] $question: " value || value=""
   fi
 
   # Safe variable assignment — no eval, no injection risk
