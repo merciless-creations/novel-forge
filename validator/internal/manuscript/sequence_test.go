@@ -67,3 +67,30 @@ func Test_SequenceProblems_is_deterministic_for_unsorted_input(t *testing.T) {
 		}
 	}
 }
+
+func TestSequenceProblemsLeavesAbsentStoryToFrontMatter(t *testing.T) {
+	problems := manuscript.SequenceProblems(
+		[]manuscript.Chapter{{Story: "", Number: 1}},
+		[]string{"Book One"},
+	)
+	for _, problem := range problems {
+		if problem.Rule == "sequence.unknown-book" {
+			t.Fatalf("absent story must not be reported as an unknown book: %+v", problem)
+		}
+	}
+}
+
+func TestSequenceProblemsAlwaysMatchSomeText(t *testing.T) {
+	problems := manuscript.SequenceProblems(
+		[]manuscript.Chapter{{Story: "Ghost Book", Number: 1}, {Story: "", Number: 2}},
+		[]string{"Book One"},
+	)
+	if len(problems) == 0 {
+		t.Fatal("want at least one problem")
+	}
+	for _, problem := range problems {
+		if problem.Matched == "" {
+			t.Fatalf("every finding needs matched text or the report is rejected: %+v", problem)
+		}
+	}
+}

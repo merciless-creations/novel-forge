@@ -14,6 +14,9 @@ func SequenceProblems(chapters []Chapter, declaredBooks []string) []Problem {
 	byStory := make(map[string][]Chapter)
 	problems := make([]Problem, 0)
 	for _, chapter := range chapters {
+		if chapter.Story == "" {
+			continue
+		}
 		if !knownBooks[chapter.Story] {
 			problems = append(problems, Problem{
 				Rule: "sequence.unknown-book", Line: 1, Column: 1, Matched: chapter.Story,
