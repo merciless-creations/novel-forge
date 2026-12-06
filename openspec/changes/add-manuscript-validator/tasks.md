@@ -2,70 +2,70 @@
 
 ## 1. Project Scaffolding
 
-- [ ] 1.1 Create the validator source tree with its module definition, entry point, and test layout.
-- [ ] 1.2 Add a build target producing static binaries for linux-amd64, linux-arm64, darwin-amd64, and darwin-arm64.
-- [ ] 1.3 Add a test target that runs the full suite with no network access available.
+- [x] 1.1 Create the validator source tree with its module definition, entry point, and test layout.
+- [x] 1.2 Add a build target producing static binaries for linux-amd64, linux-arm64, darwin-amd64, and darwin-arm64.
+- [x] 1.3 Add a test target that runs the full suite with no network access available.
 - [ ] 1.4 Wire build and test into CI alongside the shell checks from `harden-installer`.
-- [ ] 1.5 Add a `--version` output that reports the build version and the rule table version.
+- [x] 1.5 Add a `--version` output that reports the build version and the rule table version.
 
 ## 2. Rule Table
 
-- [ ] 2.1 Define the rule record: identifier, kind, severity, scope, description, the editorial standard it derives from, and for candidates the bounded claim, exclusions, and threshold.
-- [ ] 2.2 Implement the registry that both code-backed invariants and declarative candidate rules register into.
-- [ ] 2.3 Fail at startup when any registered rule has no recorded kind.
-- [ ] 2.4 Fail at startup when any candidate rule has no bounded claim.
-- [ ] 2.5 Fail at startup when any candidate rule has no threshold or no recorded measurement.
-- [ ] 2.6 Add a command that prints the rule table in machine-readable form.
+- [x] 2.1 Define the rule record: identifier, kind, severity, scope, description, the editorial standard it derives from, and for candidates the bounded claim, exclusions, and threshold.
+- [x] 2.2 Implement the registry that both code-backed invariants and declarative candidate rules register into.
+- [x] 2.3 Fail at startup when any registered rule has no recorded kind.
+- [x] 2.4 Fail at startup when any candidate rule has no bounded claim.
+- [x] 2.5 Fail at startup when any candidate rule has no threshold or no recorded measurement.
+- [x] 2.6 Add a command that prints the rule table in machine-readable form.
 
 ## 3. Findings Model
 
-- [ ] 3.1 Define the finding record matching the format specified by `add-canon-promotion-boundary`: identifier, rule, kind, severity, path, location range, matched text, justifying source.
-- [ ] 3.2 Implement identifier derivation from rule, series-relative path, normalised matched text, and a normalised context window.
-- [ ] 3.3 Implement ordinal disambiguation for identical matches with identical context within one file.
-- [ ] 3.4 Assign candidates the advisory severity and invariant violations the severity their rule declares.
-- [ ] 3.5 Add tests: identifier survives an unrelated edit; two matches of one rule in one file differ; a corrected finding's identifier disappears.
+- [x] 3.1 Define the finding record matching the format specified by `add-canon-promotion-boundary`: identifier, rule, kind, severity, path, location range, matched text, justifying source.
+- [x] 3.2 Implement identifier derivation from rule, series-relative path, normalised matched text, and a normalised context window.
+- [x] 3.3 Implement ordinal disambiguation for identical matches with identical context within one file.
+- [x] 3.4 Assign candidates the advisory severity and invariant violations the severity their rule declares.
+- [x] 3.5 Add tests: identifier survives an unrelated edit; two matches of one rule in one file differ; a corrected finding's identifier disappears.
 
 ## 4. Series And File Discovery
 
-- [ ] 4.1 Locate the series manifest from any path within a series and resolve the series root.
-- [ ] 4.2 Parse the manifest and resolve every declared canon, lore, outline, and manuscript path.
-- [ ] 4.3 Report a violation for any manifest-referenced path that does not exist.
-- [ ] 4.4 Report a finding for any manuscript directory present but not declared in the manifest.
-- [ ] 4.5 Stop series-scoped checks and report a violation when the manifest is malformed.
-- [ ] 4.6 Support invocation on a single file, a book, or a whole series.
+- [x] 4.1 Locate the series manifest from any path within a series and resolve the series root.
+- [x] 4.2 Parse the manifest and resolve every declared canon, lore, outline, and manuscript path.
+- [x] 4.3 Report a violation for any manifest-referenced path that does not exist.
+- [x] 4.4 Report a finding for any manuscript directory present but not declared in the manifest.
+- [x] 4.5 Stop series-scoped checks and report a violation when the manifest is malformed.
+- [x] 4.6 Support invocation on a single file, a book, or a whole series.
 
 ## 5. Front Matter Invariants
 
-- [ ] 5.1 Parse front matter and report a violation with parse location when it is not well-formed YAML.
-- [ ] 5.2 Suppress downstream field findings for a file whose front matter failed to parse.
-- [ ] 5.3 Check every required field is present and report the field name when absent.
-- [ ] 5.4 Check enumerated fields against their permitted sets and report the permitted values on failure.
-- [ ] 5.5 Validate the filename against the chapter naming pattern and report the expected pattern on failure.
-- [ ] 5.6 Compare the filename's chapter number against the front matter's and report both values when they differ.
+- [x] 5.1 Parse front matter and report a violation with parse location when it is not well-formed YAML.
+- [x] 5.2 Suppress downstream field findings for a file whose front matter failed to parse.
+- [x] 5.3 Check every required field is present and report the field name when absent.
+- [x] 5.4 Check enumerated fields against their permitted sets and report the permitted values on failure.
+- [x] 5.5 Validate the filename against the chapter naming pattern and report the expected pattern on failure.
+- [x] 5.6 Compare the filename's chapter number against the front matter's and report both values when they differ.
 
 ## 6. Word Count Invariant
 
-- [ ] 6.1 Implement body extraction that excludes front matter.
-- [ ] 6.2 Implement and document a stable word-counting method.
-- [ ] 6.3 Compare the computed count against the declared count with a configurable tolerance.
-- [ ] 6.4 Report declared value, computed value, and tolerance on failure.
-- [ ] 6.5 Add tests covering within-tolerance, outside-tolerance, and absent-declaration cases.
+- [x] 6.1 Implement body extraction that excludes front matter.
+- [x] 6.2 Implement and document a stable word-counting method.
+- [x] 6.3 Compare the computed count against the declared count with a configurable tolerance.
+- [x] 6.4 Report declared value, computed value, and tolerance on failure.
+- [x] 6.5 Add tests covering within-tolerance, outside-tolerance, and absent-declaration cases.
 
 ## 7. Sequencing Invariants
 
-- [ ] 7.1 Collect a book's manuscript files as a set and extract their chapter numbers.
-- [ ] 7.2 Report duplicate chapter numbers naming every colliding path.
-- [ ] 7.3 Report gaps within the drafted range.
-- [ ] 7.4 Apply the framework's documented conventions for chapters outside the ordinary numeric range and exclude them from sequence findings.
-- [ ] 7.5 Report a violation when a file's front matter names a book the manifest does not declare.
+- [x] 7.1 Collect a book's manuscript files as a set and extract their chapter numbers.
+- [x] 7.2 Report duplicate chapter numbers naming every colliding path.
+- [x] 7.3 Report gaps within the drafted range.
+- [x] 7.4 Apply the framework's documented conventions for chapters outside the ordinary numeric range and exclude them from sequence findings.
+- [x] 7.5 Report a violation when a file's front matter names a book the manifest does not declare.
 
 ## 8. Canon Term Matching
 
-- [ ] 8.1 Load declared canon terms and their permitted variants from the series canon files.
-- [ ] 8.2 Match manuscript occurrences that differ from the declared spelling by case or form.
-- [ ] 8.3 Exclude occurrences matching a declared variant.
-- [ ] 8.4 Report the declared form, the observed form, and the location, without asserting which is correct.
-- [ ] 8.5 Add tests for exact match, case variation, declared-variant exemption, and a term absent from canon.
+- [x] 8.1 Load declared canon terms and their permitted variants from the series canon files.
+- [x] 8.2 Match manuscript occurrences that differ from the declared spelling by case or form.
+- [x] 8.3 Exclude occurrences matching a declared variant.
+- [x] 8.4 Report the declared form, the observed form, and the location, without asserting which is correct.
+- [x] 8.5 Add tests for exact match, case variation, declared-variant exemption, and a term absent from canon.
 
 ## 9. Sentence Segmentation
 

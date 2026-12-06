@@ -1,0 +1,11 @@
+series:
+  name: "Missing"
+canon:
+  characters: "canon/characters.md"
+lore: {}
+books:
+  - number: 1
+    title: "Absent"
+    path: "1-absent"
+    outline: null
+    manuscript: "manuscript/"

@@ -1,0 +1,7 @@
+front_matter_rules:
+  - field: "series"
+    value: "Ashfall"
+  - field: "story"
+    valid_values:
+      - "Cinders"
+      - "Embers"

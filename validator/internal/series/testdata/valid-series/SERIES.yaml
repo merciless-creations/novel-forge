@@ -1,0 +1,15 @@
+series:
+  name: "Ashfall"
+canon:
+  characters: "canon/characters.md"
+  locks: "canon/locks.yaml"
+  timeline: "canon/timeline.md"
+lore:
+  world: "lore/world.md"
+style: null
+books:
+  - number: 1
+    title: "Embers"
+    path: "part-one/1-embers"
+    outline: "outline/embers-master-outline.md"
+    manuscript: "manuscript/"
