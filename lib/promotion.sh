@@ -421,13 +421,23 @@ nf_promotion_recover() {
   local series_dir="$1"
   local transactions="${series_dir}/.forge/transactions"
   local recovered="${series_dir}/.forge/recovered"
-  local transaction destination
+  local transaction destination expected_subject committed_subject
 
   [[ -d "$transactions" ]] || return 0
   for transaction in "$transactions"/*; do
     [[ -d "$transaction" ]] || continue
-    if [[ -n "$(git -C "$series_dir" log --format='%s' \
-      --grep="^Promote transaction $(basename "$transaction") from artefact " -n 1)" ]]; then
+    expected_subject=""
+    committed_subject=""
+    [[ -r "${transaction}/commit.subject" ]] && expected_subject="$(< "${transaction}/commit.subject")"
+    if [[ -n "$expected_subject" ]]; then
+      committed_subject="$(git -C "$series_dir" log --format='%s' --fixed-strings \
+        --grep="$expected_subject" -n 1)" || return 1
+    else
+      committed_subject="$(git -C "$series_dir" log --format='%s' \
+        --grep="^Promote transaction $(basename "$transaction") from artefact " -n 1)" || return 1
+    fi
+    if [[ -n "$committed_subject" &&
+          ( -z "$expected_subject" || "$committed_subject" == "$expected_subject" ) ]]; then
       destination="${series_dir}/.forge/completed/$(basename "$transaction")"
       mkdir -p "$(dirname "$destination")"
       mv "$transaction" "$destination" || return 1
@@ -444,6 +454,20 @@ nf_promotion_recover() {
     [[ ! -e "$destination" ]] || destination="${destination}.$(nf_new_job_id)"
     mv "$transaction" "$destination" || return 1
   done
+}
+
+# Recovery is part of opening the promotion subsystem, not only of starting a
+# new write. Callers that only inspect findings still acquire the same lock and
+# restore any interrupted transaction before exposing the series state.
+nf_promotion_initialize() {
+  local series_dir="$1"
+
+  nf_promotion_acquire_lock "$series_dir" || return 1
+  if ! nf_promotion_recover "$series_dir"; then
+    nf_promotion_release_lock "$series_dir"
+    return 1
+  fi
+  nf_promotion_release_lock "$series_dir"
 }
 
 nf_promotion_prepare_transaction() {
@@ -566,7 +590,7 @@ nf_promotion_validate_staged() {
 nf_promotion_install_transaction() {
   local series_dir="$1"
   local transaction="$2"
-  local target prior new finding supersedes staged expected
+  local target prior new finding supersedes staged expected destination
 
   # Portable shell cannot atomically rename N files into existing directories.
   # This is a recoverable transaction: phase plus backups make any exposed
@@ -575,13 +599,29 @@ nf_promotion_install_transaction() {
   while IFS='|' read -r target prior new finding supersedes; do
     staged="${transaction}/new/${target}"
     expected="$(awk -F '\t' -v path="$target" '$1 == path {print $2}' "${transaction}/verified.tsv")"
-    [[ "$(nf_sha256 "$staged")" == "$expected" ]] ||
-      nf_promotion_fail "verification_failed" "staged content changed for ${target}" || return 1
-    mkdir -p "$(dirname "${series_dir}/${target}")" || return 1
-    printf '%s\n' "$target" >> "${transaction}/applied.paths"
-    if ! mv "$staged" "${series_dir}/${target}"; then
-      nf_promotion_fail "write_failed" "failed to install ${target}"
-      return 1
+    if [[ "$expected" == "absent" ]]; then
+      [[ -f "${transaction}/new-absent/${target}" ]] ||
+        nf_promotion_fail "verification_failed" "missing staged absence marker for ${target}" || return 1
+    else
+      [[ -f "$staged" && "$(nf_sha256 "$staged")" == "$expected" ]] ||
+        nf_promotion_fail "verification_failed" "staged content changed for ${target}" || return 1
+    fi
+    printf '%s\n' "$target" >> "${transaction}/applied.paths" || return 1
+    if [[ "$expected" == "absent" ]]; then
+      if [[ -e "${series_dir}/${target}" ]]; then
+        destination="${transaction}/removed/${target}"
+        mkdir -p "$(dirname "$destination")" || return 1
+        if ! mv "${series_dir}/${target}" "$destination"; then
+          nf_promotion_fail "write_failed" "failed to remove ${target}"
+          return 1
+        fi
+      fi
+    else
+      mkdir -p "$(dirname "${series_dir}/${target}")" || return 1
+      if ! mv "$staged" "${series_dir}/${target}"; then
+        nf_promotion_fail "write_failed" "failed to install ${target}"
+        return 1
+      fi
     fi
   done < "${transaction}/work.tsv"
 }
@@ -643,7 +683,7 @@ nf_promotion_commit() {
   local series_dir="$1"
   local identifier="$2"
   local transaction="$3"
-  local target prior new finding supersedes git_dir index index_backup noun count=0
+  local target prior new finding supersedes git_dir index index_backup noun subject count=0
   local promoted=0
   local -a paths
 
@@ -678,8 +718,11 @@ nf_promotion_commit() {
 
   noun="files"
   [[ "$promoted" -eq 1 ]] && noun="file"
+  subject="Promote transaction $(basename "$transaction") from artefact ${identifier} (${promoted} ${noun})"
+  printf '%s\n' "$subject" > "${transaction}/commit.subject" ||
+    nf_promotion_fail "commit_failed" "could not journal the promotion commit subject" || return 1
   if ! git -C "$series_dir" -c commit.gpgsign=false commit --only -m \
-    "Promote transaction $(basename "$transaction") from artefact ${identifier} (${promoted} ${noun})" \
+    "$subject" \
     -- "${paths[@]}"; then
     nf_promotion_restore_index "$index" "$index_backup" "${transaction}/index.absent" ||
       nf_promotion_fail "commit_failed" "could not restore the repository index" || return 1
@@ -693,12 +736,13 @@ nf_promotion_commit() {
 nf_promotion_resolve_findings() {
   local series_dir="$1"
   local transaction="$2"
-  local target prior new finding supersedes
+  local target prior new finding supersedes resolution
 
   while IFS='|' read -r target prior new finding supersedes; do
     [[ -n "$finding" ]] || continue
+    resolution="${series_dir}/.forge/staging/findings/${finding}.resolved.json"
+    printf '%s\n' "$resolution" >> "${transaction}/resolved.paths" || return 1
     nf_mark_finding_resolved "${series_dir}/.forge/staging" "$finding" "$(basename "$transaction")" || return 1
-    printf '%s\n' "$NF_FINDING_PATH" >> "${transaction}/resolved.paths"
   done < "${transaction}/work.tsv"
 }
 
@@ -839,60 +883,195 @@ nf_promotion_revert_conflict() {
   done < "$audit"
 }
 
-nf_promotion_revert() {
+nf_promotion_prepare_revert() {
   local series_dir="$1"
-  local transaction="$2"
-  local audit="${series_dir}/.forge/promotions/${transaction}.jsonl"
-  local commit parent revert_id preserve line path prior new latest_state hash count=0
-  local -a paths
+  local source_transaction="$2"
+  local source_commit="$3"
+  local transaction="$4"
+  local audit="${series_dir}/.forge/promotions/${source_transaction}.jsonl"
+  local parent="${source_commit}^"
+  local line path prior new staged latest_state
 
-  NF_PROMOTION_FAIL_REASON=""
-  NF_PROMOTION_FAIL_DETAIL=""
-  [[ -r "$audit" ]] || nf_promotion_fail "history_not_found" "promotion ${transaction} is unknown" || return 1
-  commit="$(git -C "$series_dir" log --format='%H' \
-    --grep="^Promote transaction ${transaction} from artefact " -n 1)"
-  [[ -n "$commit" ]] || nf_promotion_fail "history_not_found" "promotion commit ${transaction} is missing" || return 1
-  nf_promotion_revert_conflict "$series_dir" "$transaction" "$commit" || return 1
-  parent="${commit}^"
-  revert_id="$(nf_new_job_id)"
-  preserve="${series_dir}/.forge/reverted/${revert_id}"
+  mkdir -p "${transaction}/new" "${transaction}/new-absent" \
+    "${transaction}/backup" "${transaction}/absent" || return 1
+  : > "${transaction}/work.tsv" || return 1
+  : > "${transaction}/verified.tsv" || return 1
+  : > "${transaction}/applied.paths" || return 1
+  if [[ -f "${series_dir}/.forge/lifecycle.jsonl" ]]; then
+    cp "${series_dir}/.forge/lifecycle.jsonl" "${transaction}/lifecycle.before" || return 1
+  else
+    : > "${transaction}/lifecycle.absent" || return 1
+  fi
 
   while IFS= read -r line; do
-    path="$(nf_ledger_json_value "$line" path)" || continue
+    path="$(nf_ledger_json_value "$line" path)" || return 1
     prior="$(nf_ledger_json_value "$line" prior_state)"
     new="$(nf_ledger_json_value "$line" new_state)"
-    if git -C "$series_dir" cat-file -e "${parent}:${path}" 2>/dev/null; then
-      mkdir -p "$(dirname "${series_dir}/${path}")"
-      git -C "$series_dir" show "${parent}:${path}" > "${series_dir}/${path}.revert.$$" || return 1
-      mv "${series_dir}/${path}.revert.$$" "${series_dir}/${path}" || return 1
-      hash="$(nf_sha256 "${series_dir}/${path}")"
+    nf_promotion_target_allowed "$series_dir" "$path" ||
+      nf_promotion_fail "revert_invalid_path" "promotion ${source_transaction} recorded unsafe path ${path}" || return 1
+    nf_ledger_latest_for_path "$series_dir" "$path" ||
+      nf_promotion_fail "revert_ledger_missing" "no lifecycle state exists for ${path}" || return 1
+    latest_state="$NF_LEDGER_LATEST_STATE"
+
+    if [[ -e "${series_dir}/${path}" ]]; then
+      mkdir -p "${transaction}/backup/$(dirname "$path")" || return 1
+      cp "${series_dir}/${path}" "${transaction}/backup/${path}" || return 1
     else
-      if [[ -e "${series_dir}/${path}" ]]; then
-        mkdir -p "${preserve}/$(dirname "$path")"
-        mv "${series_dir}/${path}" "${preserve}/${path}" || return 1
-      fi
-      hash="absent"
+      mkdir -p "${transaction}/absent/$(dirname "$path")" || return 1
+      : > "${transaction}/absent/${path}" || return 1
     fi
-    nf_ledger_latest_for_path "$series_dir" "$path" && latest_state="$NF_LEDGER_LATEST_STATE" || latest_state="$new"
+
+    if git -C "$series_dir" cat-file -e "${parent}:${path}" 2>/dev/null; then
+      staged="${transaction}/new/${path}"
+      mkdir -p "$(dirname "$staged")" || return 1
+      git -C "$series_dir" show "${parent}:${path}" > "$staged" || return 1
+      printf '%s\t%s\n' "$path" "$(nf_sha256 "$staged")" >> "${transaction}/verified.tsv" || return 1
+    else
+      mkdir -p "${transaction}/new-absent/$(dirname "$path")" || return 1
+      : > "${transaction}/new-absent/${path}" || return 1
+      printf '%s\tabsent\n' "$path" >> "${transaction}/verified.tsv" || return 1
+    fi
+    printf '%s|%s|%s||\n' "$path" "$latest_state" "$prior" >> "${transaction}/work.tsv" || return 1
+  done < "$audit"
+}
+
+nf_promotion_append_revert_ledger() {
+  local series_dir="$1"
+  local source_transaction="$2"
+  local transaction="$3"
+  local path prior new finding supersedes hash
+
+  while IFS='|' read -r path prior new finding supersedes; do
+    hash="absent"
+    [[ ! -f "${series_dir}/${path}" ]] || hash="$(nf_sha256 "${series_dir}/${path}")" || return 1
     NF_LEDGER_DOCUMENT_PATH="$path"
     NF_LEDGER_CONTENT_HASH="$hash"
-    NF_LEDGER_PRIOR_STATE="$latest_state"
-    NF_LEDGER_NEW_STATE="$prior"
+    NF_LEDGER_PRIOR_STATE="$prior"
+    NF_LEDGER_NEW_STATE="$new"
     NF_LEDGER_ACTOR="revert"
     NF_LEDGER_CONFIRMATION_REF=""
-    NF_LEDGER_TRANSACTION_ID="$revert_id"
-    NF_LEDGER_SOURCE_ARTEFACT="revert:${transaction}"
+    NF_LEDGER_TRANSACTION_ID="$(basename "$transaction")"
+    NF_LEDGER_SOURCE_ARTEFACT="revert:${source_transaction}"
     NF_LEDGER_SUPERSEDED_BY=""
     nf_ledger_append "$series_dir" || return 1
+  done < "${transaction}/work.tsv"
+}
+
+nf_promotion_commit_revert() {
+  local series_dir="$1"
+  local source_transaction="$2"
+  local transaction="$3"
+  local path prior new finding supersedes git_dir index subject count=0
+  local -a paths
+
+  while IFS='|' read -r path prior new finding supersedes; do
     paths[count]="$path"
     count=$((count + 1))
-  done < "$audit"
+  done < "${transaction}/work.tsv"
   paths[count]=".forge/lifecycle.jsonl"
   count=$((count + 1))
   paths[count]=".forge/lifecycle.seal"
 
-  git -C "$series_dir" add -A -- "${paths[@]}" || return 1
-  git -C "$series_dir" commit --only -m "Revert promotion ${transaction} as ${revert_id}" -- "${paths[@]}" || return 1
-  NF_PROMOTION_TRANSACTION_ID="$revert_id"
+  git_dir="$(git -C "$series_dir" rev-parse --absolute-git-dir)" ||
+    nf_promotion_fail "commit_failed" "could not locate the repository index" || return 1
+  index="${git_dir}/index"
+  if [[ -e "$index" ]]; then
+    cp "$index" "${transaction}/index.before" ||
+      nf_promotion_fail "commit_failed" "could not preserve the repository index" || return 1
+  else
+    : > "${transaction}/index.absent" || return 1
+  fi
+
+  subject="Revert promotion ${source_transaction} as $(basename "$transaction")"
+  printf '%s\n' "$subject" > "${transaction}/commit.subject" ||
+    nf_promotion_fail "commit_failed" "could not journal the revert commit subject" || return 1
+  if ! git -C "$series_dir" add -A -- "${paths[@]}"; then
+    nf_promotion_fail "commit_failed" "could not stage revert $(basename "$transaction")"
+    return 1
+  fi
+  if ! git -C "$series_dir" -c commit.gpgsign=false commit --only -m "$subject" -- "${paths[@]}"; then
+    nf_promotion_fail "commit_failed" "could not commit revert $(basename "$transaction")"
+    return 1
+  fi
+  rm -f "${transaction}/index.before" "${transaction}/index.absent"
   NF_PROMOTION_COMMIT="$(git -C "$series_dir" rev-parse HEAD)"
+}
+
+nf_promotion_revert() {
+  local series_dir="$1"
+  local transaction="$2"
+  local audit="${series_dir}/.forge/promotions/${transaction}.jsonl"
+  local commit revert_id transaction completed failed_reason failed_detail
+
+  NF_PROMOTION_FAIL_REASON=""
+  NF_PROMOTION_FAIL_DETAIL=""
+  NF_PROMOTION_TRANSACTION_ID=""
+  NF_PROMOTION_COMMIT=""
+  nf_promotion_acquire_lock "$series_dir" || return 1
+  nf_promotion_recover "$series_dir" || {
+    nf_promotion_release_lock "$series_dir"
+    return 1
+  }
+  [[ -r "$audit" ]] || {
+    nf_promotion_fail "history_not_found" "promotion ${transaction} is unknown"
+    nf_promotion_release_lock "$series_dir"
+    return 1
+  }
+  commit="$(git -C "$series_dir" log --format='%H' \
+    --grep="^Promote transaction ${transaction} from artefact " -n 1)"
+  [[ -n "$commit" ]] || {
+    nf_promotion_fail "history_not_found" "promotion commit ${transaction} is missing"
+    nf_promotion_release_lock "$series_dir"
+    return 1
+  }
+  nf_promotion_revert_conflict "$series_dir" "$transaction" "$commit" || {
+    nf_promotion_release_lock "$series_dir"
+    return 1
+  }
+  revert_id="$(nf_new_job_id)"
+  NF_PROMOTION_TRANSACTION_ID="$revert_id"
+  transaction="${series_dir}/.forge/transactions/${revert_id}"
+  mkdir -p "$transaction" || {
+    nf_promotion_release_lock "$series_dir"
+    return 1
+  }
+
+  if ! nf_promotion_prepare_revert "$series_dir" "$2" "$commit" "$transaction" ||
+     ! nf_promotion_install_transaction "$series_dir" "$transaction" ||
+     ! nf_promotion_append_revert_ledger "$series_dir" "$2" "$transaction" ||
+     ! nf_promotion_commit_revert "$series_dir" "$2" "$transaction"; then
+    [[ -n "$NF_PROMOTION_FAIL_REASON" ]] || nf_promotion_fail "revert_failed" "revert ${revert_id} failed"
+    failed_reason="$NF_PROMOTION_FAIL_REASON"
+    failed_detail="$NF_PROMOTION_FAIL_DETAIL"
+    if ! nf_promotion_restore_transaction "$series_dir" "$transaction"; then
+      nf_promotion_describe_repository_state "$series_dir" "$transaction"
+      NF_PROMOTION_FAIL_REASON="rollback_failed"
+      NF_PROMOTION_FAIL_DETAIL="revert failed (${failed_reason}: ${failed_detail}); rollback also failed; repository has a ${NF_PROMOTION_REPOSITORY_STATE}; transaction remains at ${transaction}; do not edit affected paths and rerun the command after correcting the filesystem error"
+      nf_promotion_release_lock "$series_dir"
+      return 1
+    fi
+    NF_PROMOTION_FAIL_REASON="$failed_reason"
+    NF_PROMOTION_FAIL_DETAIL="$failed_detail"
+    nf_promotion_release_lock "$series_dir"
+    return 1
+  fi
+
+  printf '%s\n' "complete" > "${transaction}/phase" || {
+    nf_promotion_fail "completion_failed" "revert committed, but its completion marker could not be written; rerun the command to recover ${transaction}"
+    nf_promotion_release_lock "$series_dir"
+    return 1
+  }
+  completed="${series_dir}/.forge/completed"
+  mkdir -p "$completed" || {
+    nf_promotion_fail "completion_failed" "revert committed, but completed transaction storage could not be created; rerun the command to recover ${transaction}"
+    nf_promotion_release_lock "$series_dir"
+    return 1
+  }
+  mv "$transaction" "${completed}/${revert_id}" || {
+    nf_promotion_fail "completion_failed" "revert committed, but its transaction record remains at ${transaction}; rerun the command to recover it"
+    nf_promotion_release_lock "$series_dir"
+    return 1
+  }
+  nf_promotion_release_lock "$series_dir"
+  NF_PROMOTION_TRANSACTION_ID="$revert_id"
 }

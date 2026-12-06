@@ -84,6 +84,18 @@ promote_artefact() {
   PROMOTED_TRANSACTION="$NF_PROMOTION_TRANSACTION_ID"
 }
 
+install_flat_cli() {
+  local installed="${NF_TEST_TMP}/installed"
+
+  mkdir -p "$installed"
+  cp "${NF_REPO_ROOT}/bin/novel-forge" "$installed/novel-forge"
+  cp "${NF_REPO_ROOT}/lib/platform.sh" "${NF_REPO_ROOT}/lib/lifecycle.sh" \
+    "${NF_REPO_ROOT}/lib/findings.sh" "${NF_REPO_ROOT}/lib/ledger.sh" \
+    "${NF_REPO_ROOT}/lib/confirm.sh" "${NF_REPO_ROOT}/lib/promotion.sh" "$installed/"
+  chmod +x "$installed/novel-forge"
+  NF_INSTALLED_CLI="${installed}/novel-forge"
+}
+
 @test "an unvalidated artefact fails before confirmation and leaves canon unchanged" {
   make_artefact "unvalidated" "canon/new.md" "candidate"
   local before
@@ -125,7 +137,7 @@ promote_artefact() {
   grep -q '^status: accepted$' "${NF_SERIES_DIR}/canon/timeline.md"
 }
 
-@test "the next promotion automatically recovers a process killed after its first canon write" {
+@test "a read-only CLI command recovers a process killed after its first canon write" {
   make_artefact "interrupted" "canon/first.md" "first"
   add_artefact_file "interrupted" "second.md" "canon/second.md" "second"
   add_artefact_file "interrupted" "third.md" "canon/third.md" "third"
@@ -134,7 +146,7 @@ promote_artefact() {
   local marker="${NF_TEST_TMP}/first-installed"
   local runner="${NF_TEST_TMP}/run-promotion.sh"
   local log="${NF_TEST_TMP}/interrupted.log"
-  local pid spins=0 transaction=""
+  local pid deadline transaction=""
 
   cat > "$runner" <<'RUNNER'
 #!/usr/bin/env bash
@@ -166,13 +178,13 @@ RUNNER
     NF_INTERRUPT_MARKER="$marker" NF_INTERRUPT_TOKEN="$interrupted_token" \
     NF_REPO_ROOT="$NF_REPO_ROOT" "$runner" > "$log" 2>&1 &
   pid=$!
+  deadline=$((SECONDS + 30))
 
-  while kill -0 "$pid" 2> /dev/null && [ "$spins" -lt 20000 ]; do
+  while kill -0 "$pid" 2> /dev/null && [ "$SECONDS" -lt "$deadline" ]; do
     if [ -f "$marker" ]; then
       transaction="$(find "${NF_SERIES_DIR}/.forge/transactions" -mindepth 1 -maxdepth 1 -type d -print -quit)"
       [ -n "$transaction" ] && [ "$(< "${transaction}/phase")" = "applying" ] && break
     fi
-    spins=$((spins + 1))
   done
 
   kill -9 "$pid" 2> /dev/null || true
@@ -185,13 +197,19 @@ RUNNER
   [ ! -e "${NF_SERIES_DIR}/canon/second.md" ]
   [ ! -e "${NF_SERIES_DIR}/canon/third.md" ]
 
-  make_artefact "after-crash" "canon/after-crash.md" "recovery trigger"
-  promote_artefact "after-crash"
+  printf '%s\n' 'name: Test Series' > "${NF_SERIES_DIR}/SERIES.yaml"
+  install_flat_cli
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" "$NF_INSTALLED_CLI" findings "$NF_SERIES_DIR"
 
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"No open findings"* ]]
+  if [ -e "${NF_SERIES_DIR}/canon/first.md" ]; then
+    printf 'read-only CLI exposed the interrupted promotion instead of recovering it\n' >&2
+    return 1
+  fi
   [ ! -e "${NF_SERIES_DIR}/canon/first.md" ]
   [ ! -e "${NF_SERIES_DIR}/canon/second.md" ]
   [ ! -e "${NF_SERIES_DIR}/canon/third.md" ]
-  [ -f "${NF_SERIES_DIR}/canon/after-crash.md" ]
   [ -d "${NF_SERIES_DIR}/.forge/recovered/$(basename "$transaction")" ]
   [ -z "$(find "${NF_SERIES_DIR}/.forge/transactions" -mindepth 1 -maxdepth 1 -type d -print -quit)" ]
 }
@@ -294,6 +312,37 @@ RUNNER
   [ "$(nf_manifest_field "${NF_SERIES_DIR}/.forge/staging/findings/${finding_id}.resolved.json" status)" = "resolved" ]
 }
 
+@test "a finding-resolution failure rolls back a marker written by the failing resolver" {
+  NF_FINDING_RULE_ID="canon.name"
+  NF_FINDING_SEVERITY="blocker"
+  NF_FINDING_TARGET_PATH="canon/name.md"
+  NF_FINDING_LOCATION="line 1"
+  NF_FINDING_OBSERVED_TEXT="Jon"
+  NF_FINDING_PROPOSED_REPLACEMENT="John"
+  NF_FINDING_CANON_SOURCE="canon/characters.md"
+  nf_write_finding "${NF_SERIES_DIR}/.forge/staging"
+  local finding_id="$NF_FINDING_ID"
+  local resolution="${NF_SERIES_DIR}/.forge/staging/findings/${finding_id}.resolved.json"
+  make_artefact "failed-finding" "canon/name.md" "John" "proposed" "" "$finding_id"
+  validate_and_confirm "failed-finding"
+  nf_mark_finding_resolved() {
+    printf '%s\n' '{"status":"resolved"}' > "$resolution"
+    NF_FINDING_PATH="$resolution"
+    return 1
+  }
+
+  if nf_promote "$NF_SERIES_DIR" "failed-finding" "$PROMOTION_TOKEN"; then
+    printf 'promotion unexpectedly survived finding-resolution failure\n' >&2
+    return 1
+  fi
+
+  if [ -e "$resolution" ]; then
+    printf 'finding resolution survived rollback because its compensation was not journaled first\n' >&2
+    return 1
+  fi
+  [ ! -e "${NF_SERIES_DIR}/canon/name.md" ]
+}
+
 @test "history lookup identifies the transaction source timestamp and commit" {
   make_artefact "history-source" "canon/history.md" "fact"
   promote_artefact "history-source"
@@ -321,6 +370,115 @@ RUNNER
   grep -q 'before' "${NF_SERIES_DIR}/canon/revert.md"
   [ "$(wc -l < "${NF_SERIES_DIR}/.forge/lifecycle.jsonl")" -gt "$ledger_lines" ]
   [ "$(git -C "$NF_SERIES_DIR" rev-list --count --grep="Revert promotion ${transaction}" HEAD)" -eq 1 ]
+}
+
+@test "a revert commit failure restores canon ledger index and HEAD exactly" {
+  printf '%s\n' '---' 'status: accepted' '---' 'before' > "${NF_SERIES_DIR}/canon/revert-failure.md"
+  git -C "$NF_SERIES_DIR" add canon/revert-failure.md
+  git -C "$NF_SERIES_DIR" -c commit.gpgsign=false commit -qm "accepted revert failure baseline"
+  make_artefact "revert-failure" "canon/revert-failure.md" "after"
+  promote_artefact "revert-failure"
+  local promoted="$PROMOTED_TRANSACTION"
+  local canon_before ledger_before seal_before head_before index_before
+  canon_before="$(nf_sha256 "${NF_SERIES_DIR}/canon/revert-failure.md")"
+  ledger_before="$(nf_sha256 "${NF_SERIES_DIR}/.forge/lifecycle.jsonl")"
+  seal_before="$(nf_sha256 "${NF_SERIES_DIR}/.forge/lifecycle.seal")"
+  head_before="$(git -C "$NF_SERIES_DIR" rev-parse HEAD)"
+  index_before="$(git -C "$NF_SERIES_DIR" diff --cached)"
+  printf '%s\n' '#!/bin/sh' 'exit 1' > "${NF_SERIES_DIR}/.git/hooks/pre-commit"
+  chmod +x "${NF_SERIES_DIR}/.git/hooks/pre-commit"
+
+  if nf_promotion_revert "$NF_SERIES_DIR" "$promoted"; then
+    printf 'revert unexpectedly survived commit-hook failure\n' >&2
+    return 1
+  fi
+
+  [ "$NF_PROMOTION_FAIL_REASON" = "commit_failed" ]
+  if [ "$(nf_sha256 "${NF_SERIES_DIR}/canon/revert-failure.md")" != "$canon_before" ]; then
+    printf 'failed revert changed canon instead of restoring the pre-revert bytes\n' >&2
+    return 1
+  fi
+  [ "$(nf_sha256 "${NF_SERIES_DIR}/.forge/lifecycle.jsonl")" = "$ledger_before" ]
+  [ "$(nf_sha256 "${NF_SERIES_DIR}/.forge/lifecycle.seal")" = "$seal_before" ]
+  [ "$(git -C "$NF_SERIES_DIR" rev-parse HEAD)" = "$head_before" ]
+  [ "$(git -C "$NF_SERIES_DIR" diff --cached)" = "$index_before" ]
+}
+
+@test "a read-only CLI command recovers a revert killed after its first canon mutation" {
+  make_artefact "revert-crash" "canon/revert-first.md" "first promoted"
+  add_artefact_file "revert-crash" "second.md" "canon/revert-second.md" "second promoted"
+  promote_artefact "revert-crash"
+  local promoted="$PROMOTED_TRANSACTION"
+  local first_hash second_hash ledger_hash seal_hash head
+  first_hash="$(nf_sha256 "${NF_SERIES_DIR}/canon/revert-first.md")"
+  second_hash="$(nf_sha256 "${NF_SERIES_DIR}/canon/revert-second.md")"
+  ledger_hash="$(nf_sha256 "${NF_SERIES_DIR}/.forge/lifecycle.jsonl")"
+  seal_hash="$(nf_sha256 "${NF_SERIES_DIR}/.forge/lifecycle.seal")"
+  head="$(git -C "$NF_SERIES_DIR" rev-parse HEAD)"
+  local marker="${NF_TEST_TMP}/revert-first-mutated"
+  local runner="${NF_TEST_TMP}/run-revert.sh"
+  local log="${NF_TEST_TMP}/revert-interrupted.log"
+  local pid deadline transaction=""
+
+  cat > "$runner" <<'RUNNER'
+#!/usr/bin/env bash
+set -uo pipefail
+source "$NF_REPO_ROOT/lib/platform.sh"
+source "$NF_REPO_ROOT/lib/lifecycle.sh"
+source "$NF_REPO_ROOT/lib/findings.sh"
+source "$NF_REPO_ROOT/lib/ledger.sh"
+source "$NF_REPO_ROOT/lib/confirm.sh"
+source "$NF_REPO_ROOT/lib/promotion.sh"
+mv() {
+  local source="$1"
+  local final argument
+  for argument in "$@"; do final="$argument"; done
+  if [[ "$source" == "$NF_SERIES_DIR/canon/revert-first.md" && "$final" == */removed/canon/revert-first.md ]]; then
+    command mv "$@" || return 1
+    : > "$NF_INTERRUPT_MARKER"
+    while [[ ! -e "${NF_INTERRUPT_MARKER}.release" ]]; do :; done
+    return 0
+  fi
+  command mv "$@"
+}
+nf_promotion_revert "$NF_SERIES_DIR" "$NF_SOURCE_TRANSACTION"
+RUNNER
+  chmod +x "$runner"
+
+  env HOME="$HOME" NF_SERIES_DIR="$NF_SERIES_DIR" \
+    NF_CONFIRM_STATE_DIR="$NF_CONFIRM_STATE_DIR" NF_PROMOTION_STATE_DIR="$NF_PROMOTION_STATE_DIR" \
+    NF_INTERRUPT_MARKER="$marker" NF_SOURCE_TRANSACTION="$promoted" \
+    NF_REPO_ROOT="$NF_REPO_ROOT" "$runner" > "$log" 2>&1 &
+  pid=$!
+  deadline=$((SECONDS + 30))
+
+  while kill -0 "$pid" 2> /dev/null && [ "$SECONDS" -lt "$deadline" ]; do
+    if [ -f "$marker" ]; then
+      transaction="$(find "${NF_SERIES_DIR}/.forge/transactions" -mindepth 1 -maxdepth 1 -type d -print -quit)"
+      [ -n "$transaction" ] && [ "$(< "${transaction}/phase")" = "applying" ] && break
+    fi
+  done
+
+  kill -9 "$pid" 2> /dev/null || true
+  wait "$pid" 2> /dev/null || true
+  if [ -z "$transaction" ] || [ ! -f "$marker" ]; then
+    printf 'never observed the first revert mutation; runner log:\n%s\n' "$(< "$log")" >&2
+    return 1
+  fi
+  [ ! -e "${NF_SERIES_DIR}/canon/revert-first.md" ]
+  [ -f "${NF_SERIES_DIR}/canon/revert-second.md" ]
+
+  printf '%s\n' 'name: Test Series' > "${NF_SERIES_DIR}/SERIES.yaml"
+  install_flat_cli
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" "$NF_INSTALLED_CLI" findings "$NF_SERIES_DIR"
+
+  [ "$status" -eq 0 ]
+  [ "$(nf_sha256 "${NF_SERIES_DIR}/canon/revert-first.md")" = "$first_hash" ]
+  [ "$(nf_sha256 "${NF_SERIES_DIR}/canon/revert-second.md")" = "$second_hash" ]
+  [ "$(nf_sha256 "${NF_SERIES_DIR}/.forge/lifecycle.jsonl")" = "$ledger_hash" ]
+  [ "$(nf_sha256 "${NF_SERIES_DIR}/.forge/lifecycle.seal")" = "$seal_hash" ]
+  [ "$(git -C "$NF_SERIES_DIR" rev-parse HEAD)" = "$head" ]
+  [ -d "${NF_SERIES_DIR}/.forge/recovered/$(basename "$transaction")" ]
 }
 
 @test "revert refuses when a later promotion overlaps and names the conflict" {

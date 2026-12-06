@@ -162,7 +162,7 @@ teardown() {
   nf_make_verification_artefact interrupted canon/interrupted.md post-interruption
   nf_validate_and_issue interrupted
   local token="$NF_VERIFICATION_TOKEN"
-  local before marker log pid spins=0 transaction=""
+  local before marker log pid deadline transaction=""
   before="$(nf_sha256 "${NF_SERIES_DIR}/canon/interrupted.md")"
   marker="${NF_TEST_TMP}/install-reached"
   log="${NF_TEST_TMP}/interrupted.log"
@@ -190,13 +190,13 @@ teardown() {
       nf_promote "$NF_SERIES_DIR" interrupted "$NF_INTERRUPT_TOKEN"
     ' > "$log" 2>&1 &
   pid=$!
+  deadline=$((SECONDS + 30))
 
-  while kill -0 "$pid" 2> /dev/null && [ "$spins" -lt 20000 ]; do
+  while kill -0 "$pid" 2> /dev/null && [ "$SECONDS" -lt "$deadline" ]; do
     if [ -f "$marker" ]; then
       transaction="$(find "${NF_SERIES_DIR}/.forge/transactions" -mindepth 1 -maxdepth 1 -type d -print -quit)"
       [ -n "$transaction" ] && [ "$(< "${transaction}/phase")" = applying ] && break
     fi
-    spins=$((spins + 1))
   done
 
   kill -9 "$pid" 2> /dev/null || true
