@@ -91,6 +91,7 @@ teardown() {
       NF_WITH_WRITERS_WORKSHOP=false
     }
     install_system_deps() { printf "system\n" >> "$NF_STEP_LOG"; }
+    install_validator() { printf "validator\n" >> "$NF_STEP_LOG"; }
     install_docker_falkordb() { printf "docker\n" >> "$NF_STEP_LOG"; }
     install_uv() { printf "uv\n" >> "$NF_STEP_LOG"; }
     install_mcp_servers() { printf "mcp\n" >> "$NF_STEP_LOG"; }
@@ -106,7 +107,7 @@ teardown() {
   '
 
   [ "$status" -eq 0 ]
-  [ "$(cat "$log")" = $'system\nmcp\nkeys\nrepo\nwatcher\nservices\nverification\ncleanup\nmetadata\nfinish' ]
+  [ "$(cat "$log")" = $'system\nvalidator\nmcp\nkeys\nrepo\nwatcher\nservices\nverification\ncleanup\nmetadata\nfinish' ]
 }
 
 @test "the 0.5.0 migration removes every Mem0 install artifact" {

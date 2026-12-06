@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+
+IFS= read -r _initialize
+IFS= read -r _initialized
+IFS= read -r _tools
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{},"serverInfo":{"name":"verification-fixture","version":"1"}}}'
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"fixture_lookup"}]}}'

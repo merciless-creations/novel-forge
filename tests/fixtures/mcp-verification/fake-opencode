@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+
+case "${1:-}" in
+  auth)
+    printf '%s\n' '[{"provider":"fixture"}]'
+    ;;
+  run)
+    printf '%s\n' '{"type":"text","part":{"text":"NOVEL_FORGE_REVIEW_RESULT {\"provider\":\"fixture\",\"model\":\"deterministic\",\"findings\":[{\"severity\":\"warning\"}]}"}}'
+    ;;
+  --version)
+    printf '%s\n' '1.19.3'
+    ;;
+  *)
+    printf 'unexpected fake OpenCode invocation: %s\n' "$*" >&2
+    exit 2
+    ;;
+esac

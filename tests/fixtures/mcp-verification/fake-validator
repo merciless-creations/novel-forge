@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+
+if [[ "${1:-}" == "--version" ]]; then
+  printf '%s\n' 'novel-forge-validator 0.7.0 fixture'
+  exit 0
+fi
+
+target="${@: -1}"
+if [[ ! -f "$target" ]]; then
+  printf 'validator fixture target is missing: %s\n' "$target" >&2
+  exit 2
+fi
+
+printf '%s\n' '{"findings":[{"rule":"fixture-impossibility","path":"chapter.md","matched_text":"impossible sunrise","location":{"start":{"line":1}}}]}'
+exit 1
