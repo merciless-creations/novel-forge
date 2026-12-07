@@ -18,7 +18,7 @@ write_opencode_stub() {
   cat > "$NF_FAKE_OPENCODE" <<STUB
 #!/usr/bin/env bash
 if [[ "\$1" == auth ]]; then
-  printf '[{"provider":"fixture"}]\n'
+  printf '%s\n' '└  1 credentials'
   exit 0
 fi
 if [[ "\$1" == run ]]; then
@@ -75,10 +75,10 @@ run_review_verification() {
   cat > "$NF_FAKE_OPENCODE" <<'STUB'
 #!/usr/bin/env bash
 if [[ "$1" == auth ]]; then
-  printf '[]\n'
+  printf '%s\n' '└  0 credentials'
   exit 0
 fi
-echo "No provider configured" >&2
+echo "the model request failed" >&2
 exit 1
 STUB
   chmod +x "$NF_FAKE_OPENCODE"

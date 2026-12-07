@@ -14,9 +14,9 @@ case "${1:-}" in
     ;;
   auth)
     if [[ "${NF_E2E_REVIEW_MODE:-success}" == missing-provider ]]; then
-      echo '[]'
+      echo '0 credentials'
     else
-      echo '[{"provider":"fixture-provider"}]'
+      echo '1 credentials'
     fi
     ;;
   run)
