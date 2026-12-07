@@ -259,19 +259,29 @@ Drop chapters that don't match any existing series. The forge will:
 
 This is the part that differs from most AI writing tools, and it is deliberate.
 
-The agent reads your canon but **cannot write to it**. Converted chapters land in
-`<series>/.forge/staging/` together with the findings they raised. Your
-`manuscript/`, `canon/`, `lore/` and `outline/` directories do not change until
-you promote the work yourself.
+The agent reads your canon and is directed not to write to it. Converted
+chapters land in `<series>/.forge/staging/` together with the findings they
+raised, and the agent has no sanctioned route into `manuscript/`, `canon/`,
+`lore/` or `outline/`. Promotion is the only path in.
 
 Promotion is a single command that shows you exactly what will change, asks you
 to type a confirmation phrase, re-runs the structural checks, moves the files,
 and records one git commit covering precisely those paths. If anything fails
 part-way the whole thing rolls back.
 
-Why bother: a model that can silently rewrite `canon/characters.md` can silently
-rewrite your novel's facts, and a manuscript arriving from outside your machine
-is untrusted input. The boundary means a bad import costs you a `revert`, not a
+Be clear about how strong that boundary is. Promotion itself is enforced in
+code: it refuses any path outside the region it was asked to touch. Direct
+writes are a different matter. They are blocked by a deny list of shell commands
+in your `opencode.json`, and a deny list can only forbid what it has been told to
+forbid — each review of this project has found another way around it. A write
+that slipped past is caught afterwards rather than prevented: it shows up as an
+uncommitted change in your repository and as a missing entry when the lifecycle
+ledger is reconciled.
+
+So treat this as a strong default with reliable detection, not as a sandbox. It
+is worth having because a model that can silently rewrite `canon/characters.md`
+can silently rewrite your novel's facts, and a manuscript arriving from outside
+your machine is untrusted input. A bad import costs you a `revert` rather than a
 forensic dig through git history.
 
 ### Working With Findings
