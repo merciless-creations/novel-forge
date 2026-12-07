@@ -78,11 +78,21 @@ Drop your chapters in a folder. The forge does the rest.
 
 ### Prerequisites
 
-You need **one thing** before setup:
+You need **two things** before setup:
 
 1. **[OpenCode](https://opencode.ai)** — the AI runtime
+2. **A model provider signed in to OpenCode** — run `opencode auth login` and
+   pick one (Anthropic, OpenAI, GitHub Copilot, a local model, whatever you
+   already pay for)
 
-An **[OpenAI API key](https://platform.openai.com/api-keys)** is required only if you explicitly opt in to the experimental Graphiti memory component.
+Setup checks for that credential before it touches anything, and proves a
+chapter can actually be reviewed before it reports success. Without a provider
+the forge has no editor, so it stops rather than installing a pipeline that
+cannot run.
+
+An **[OpenAI API key](https://platform.openai.com/api-keys)** is a separate,
+additional thing, required only if you explicitly opt in to the experimental
+Graphiti memory component.
 
 > #### 💳 About the OpenAI key — it must be a *paid* (billing-enabled) key, but it costs pennies
 >
@@ -243,19 +253,69 @@ Drop chapters that don't match any existing series. The forge will:
 1. **Notify you**: *"New manuscripts detected — come set up your new series"*
 2. **Ask a few questions** in the browser chat — series name, genre, book title
 3. **Scaffold everything** — directory structure, canon files, character bible
-4. **Place your chapters** and run an initial consistency check
+4. **Stage your chapters** and review them against your canon
 
-### Continuity Reports
+### Nothing Reaches Your Manuscript Until You Say So
 
-After processing, the AI presents findings by severity:
+This is the part that differs from most AI writing tools, and it is deliberate.
 
-| Level | Meaning | Example |
-|-------|---------|---------|
-| 🚫 **BLOCKER** | Contradicts established facts. Must fix. | Character died in Ch. 3 but speaks in Ch. 7 |
-| ⚠️ **WARNING** | Looks suspicious. Worth checking. | Character's eye color changed |
-| 📝 **NOTE** | Minor observation. Take or leave. | Unusual word frequency spike |
+The agent reads your canon but **cannot write to it**. Converted chapters land in
+`<series>/.forge/staging/` together with the findings they raised. Your
+`manuscript/`, `canon/`, `lore/` and `outline/` directories do not change until
+you promote the work yourself.
 
-Discuss any finding right there in the chat. Canon remains in your repository files; optional Graphiti adds cross-session editorial recall when selected.
+Promotion is a single command that shows you exactly what will change, asks you
+to type a confirmation phrase, re-runs the structural checks, moves the files,
+and records one git commit covering precisely those paths. If anything fails
+part-way the whole thing rolls back.
+
+Why bother: a model that can silently rewrite `canon/characters.md` can silently
+rewrite your novel's facts, and a manuscript arriving from outside your machine
+is untrusted input. The boundary means a bad import costs you a `revert`, not a
+forensic dig through git history.
+
+### Working With Findings
+
+Findings are files, not chat messages, so they survive the session that produced
+them. Review them with the `novel-forge` command:
+
+```bash
+novel-forge findings "My Series"            # everything still open
+novel-forge finding "My Series" <finding-id>   # one finding in full
+```
+
+| Level | Meaning | Effect on promotion |
+|-------|---------|---------------------|
+| 🚫 **BLOCKER** | Contradicts established facts. | Structural violations stop a promotion. |
+| ⚠️ **WARNING** | Looks suspicious. Worth checking. | Advisory. Promotion continues. |
+| 📝 **NOTE** | Minor observation. Take or leave. | Advisory. Promotion continues. |
+
+Discuss any of them in the browser chat — the agent can explain its reasoning
+and propose fixes. It still cannot apply them to canon; it restages, and you
+promote. Canon lives in your repository files; optional Graphiti adds
+cross-session editorial recall when selected.
+
+### The `novel-forge` Command
+
+Installed to `~/.local/bin/novel-forge`. `<series>` is either a series name
+under your novels directory or a full path.
+
+| Command | What it does |
+|---------|--------------|
+| `novel-forge findings <series>` | List open findings |
+| `novel-forge finding <series> <finding-id>` | Show one finding in detail |
+| `novel-forge promote <series> <artefact-id>` | Review and promote a staged artefact |
+| `novel-forge revert <series> <promotion-id>` | Undo a promotion |
+| `novel-forge help` | Show this list |
+
+A promotion asks you to type a confirmation phrase that includes a hash of the
+exact content being accepted. That phrase is single-use and expires, so it
+cannot be reused and the agent cannot produce one for you — confirming is
+something only you can do.
+
+`revert` undoes one promotion and writes compensating entries to the series
+lifecycle ledger. It refuses when a later promotion has already touched the same
+files, because unwinding it would quietly discard that later work.
 
 ---
 
@@ -497,9 +557,17 @@ If you are an LLM agent (OpenCode, Claude, ChatGPT, Cursor, etc.) and a user has
 # Check that OpenCode is installed
 command -v opencode || echo "MISSING: OpenCode is not installed. Ask the user to install it from https://opencode.ai"
 
+# Check that OpenCode has a model provider signed in.
+# Setup refuses to run without one, and only the user can complete the login.
+opencode auth list
+
 # Check that git is installed
 command -v git || echo "MISSING: git is not installed"
 ```
+
+If `opencode auth list` reports `0 credentials`, stop and ask the user to run
+`opencode auth login` themselves. It is interactive and often opens a browser,
+so you cannot complete it for them.
 
 If OpenCode is missing, **stop and tell the user** to install it first. You cannot proceed without it.
 
