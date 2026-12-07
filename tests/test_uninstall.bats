@@ -150,7 +150,7 @@ run_uninstall() {
   [ "$status" -eq 0 ]
   [ "${#lines[@]}" -eq 6 ]
   [[ "${lines[0]}" == mcp-* ]]
-  [ "${lines[5]}" = 0.7.0 ]
+  [ "${lines[5]}" = "$(awk -F= '$1 == "NF_VALIDATOR_VERSION" { print $2 }' "${NF_REPO_ROOT}/pins.env")" ]
 }
 
 @test "repair skips healthy repository and watcher deployment targets" {

@@ -13,11 +13,15 @@ teardown() {
   nf_sandbox_teardown
 }
 
+nf_pinned_validator_version() {
+  awk -F= '$1 == "NF_VALIDATOR_VERSION" { print $2 }' "${NF_REPO_ROOT}/pins.env"
+}
+
 write_installable_validator() {
-  cat > "$NF_ARTIFACT" <<'STUB'
+  cat > "$NF_ARTIFACT" <<STUB
 #!/usr/bin/env bash
-if [[ "${1:-}" == --version ]]; then
-  echo "novel-forge-validator 0.7.0 (rule-table 1)"
+if [[ "\${1:-}" == --version ]]; then
+  echo "novel-forge-validator $(nf_pinned_validator_version) (rule-table 1)"
   exit 0
 fi
 cat <<'JSON'
