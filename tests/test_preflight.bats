@@ -38,17 +38,32 @@ run_preflight_checks_in_sandbox() {
   [ "$after" = "$before" ]
 }
 
-@test "missing package manager names supported installation methods" {
+# The operating system is pinned rather than detected so each branch is
+# asserted on every runner. Reading the host's value would leave whichever
+# message the runner does not produce untested on both platforms.
+preflight_without_package_manager() {
   run env HOME="${HOME}" NF_OPENCODE="${NF_FAKE_BIN}/opencode" \
-    NF_TEST_SETUP="${NF_SETUP}" bash -c '
+    NF_TEST_SETUP="${NF_SETUP}" NF_TEST_OS="$1" bash -c '
       set --
       source "${NF_TEST_SETUP}"
+      NF_OS="${NF_TEST_OS}"
       NF_PKG_MANAGER=unknown
       run_preflight_checks
     '
+}
+
+@test "missing package manager names supported installation methods on Linux" {
+  preflight_without_package_manager linux
 
   [ "$status" -ne 0 ]
   [[ "$output" == *"Install apt, dnf, or pacman"* ]]
+}
+
+@test "missing package manager names Homebrew on macOS" {
+  preflight_without_package_manager macos
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Install Homebrew"* ]]
 }
 
 @test "successful preflight reports detected versioned tools" {

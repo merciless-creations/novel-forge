@@ -46,7 +46,13 @@ run_validator_install() {
       set --
       source "$NF_TEST_SETUP" > /dev/null
       NF_VALIDATOR_ARTIFACT_FILE="$NF_TEST_ARTIFACT"
-      NF_VALIDATOR_SHA256_LINUX_AMD64="$NF_TEST_CHECKSUM"
+      case "$(nf_validator_target)" in
+        darwin-amd64) NF_VALIDATOR_SHA256_DARWIN_AMD64="$NF_TEST_CHECKSUM" ;;
+        darwin-arm64) NF_VALIDATOR_SHA256_DARWIN_ARM64="$NF_TEST_CHECKSUM" ;;
+        linux-amd64) NF_VALIDATOR_SHA256_LINUX_AMD64="$NF_TEST_CHECKSUM" ;;
+        linux-arm64) NF_VALIDATOR_SHA256_LINUX_ARM64="$NF_TEST_CHECKSUM" ;;
+        *) exit 1 ;;
+      esac
       install_validator
     '
 }
