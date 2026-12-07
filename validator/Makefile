@@ -18,12 +18,19 @@ checksums:
 		printf 'NF_VALIDATOR_SHA256_%s=%s\n' "$$name" "$${sum%% *}"; \
 	done
 
+# -buildvcs=false is load-bearing, not tidiness. Go otherwise stamps
+# vcs.revision, vcs.time and vcs.modified into the binary, which makes the
+# checksums in pins.env unsatisfiable by construction: regenerating them dirties
+# the tree, and committing them moves the revision, so the pins can never
+# describe the commit that carries them. Every commit, even one touching only
+# the README, would invalidate all four. The release artefact is identified by
+# -X version.Build and by the tag the release workflow refuses to disagree with.
 build: clean
 	@mkdir -p $(DIST)
 	@set -eu; for target in $(TARGETS); do \
 		os=$${target%/*}; arch=$${target#*/}; \
 		output="$(DIST)/$(BINARY)-$(VERSION)-$${os}-$${arch}"; \
-		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags='$(LDFLAGS)' -o "$$output" ./cmd/novel-forge-validator; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -buildvcs=false -ldflags='$(LDFLAGS)' -o "$$output" ./cmd/novel-forge-validator; \
 	done
 
 test:
