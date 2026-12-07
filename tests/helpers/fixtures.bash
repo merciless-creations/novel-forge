@@ -98,3 +98,13 @@ nf_drop_file() {
   mkdir -p "$NF_DROPZONE"
   printf '%s\n' "$content" > "${NF_DROPZONE}/${filename}"
 }
+
+nf_drop_file_with_hex_name() {
+  local filename_hex="$1"
+  local content="${2:-placeholder content}"
+
+  mkdir -p "$NF_DROPZONE"
+  NF_FIXTURE_NAME_HEX="$filename_hex" NF_FIXTURE_CONTENT="$content" \
+    NF_FIXTURE_DROPZONE="$NF_DROPZONE" python3 -c \
+    'import os; path = os.path.join(os.fsencode(os.environ["NF_FIXTURE_DROPZONE"]), bytes.fromhex(os.environ["NF_FIXTURE_NAME_HEX"])); open(path, "wb").write(os.environ["NF_FIXTURE_CONTENT"].encode("utf-8") + b"\n")'
+}

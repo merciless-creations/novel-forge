@@ -241,29 +241,69 @@ nf_stub_unzip_entries() {
   [ "$(cat "${content}/chapter one.docx")" = "first chapter" ]
 }
 
-@test "archive name boundary quarantines invalid UTF-8 and preserves valid multibyte names" {
+@test "an archive entry with invalid UTF-8 still imports into ready" {
   nf_drop_fixture benign "book.zip"
   nf_stub_unzip_entries $'notes/broken-\xe2.md'
 
-  nf_process_drop "${NF_DROPZONE}/book.zip" || true
+  nf_process_drop "${NF_DROPZONE}/book.zip"
 
-  [ "$NF_FAIL_REASON" = "invalid_utf8_name" ]
-  local manifest="${NF_INBOX_QUARANTINE_DIR}/${NF_JOB_ID}/manifest.json"
-  run python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["reason"])' "$manifest"
+  [ -d "${NF_INBOX_READY_DIR}/${NF_JOB_ID}" ]
+  [ "$(nf_ready_jobs | wc -l)" -eq 1 ]
+  [ "$(nf_quarantined_jobs | wc -l)" -eq 0 ]
+}
+
+@test "an invalid UTF-8 archive entry is lossless in parseable manifest JSON" {
+  nf_drop_fixture benign "book.zip"
+  nf_stub_unzip_entries $'notes/broken-\xe2.md'
+
+  nf_process_drop "${NF_DROPZONE}/book.zip"
+
+  local manifest="${NF_INBOX_READY_DIR}/${NF_JOB_ID}/manifest.json"
+  run python3 -c 'import json,sys; value=json.load(open(sys.argv[1], encoding="utf-8"))["entries"][0]; print(value); assert value.startswith("hex:"); assert bytes.fromhex(value[4:]) == bytes.fromhex(sys.argv[2])' "$manifest" "6e6f7465732f62726f6b656e2de22e6d64"
   [ "$status" -eq 0 ]
-  [ "$output" = "invalid_utf8_name" ]
+  [ "$output" = "hex:6e6f7465732f62726f6b656e2de22e6d64" ]
   [ "$(nf_manifest_field "$manifest" invalid_name)" = "hex:6e6f7465732f62726f6b656e2de22e6d64" ]
+}
 
-  local entry='notes/émile — résumé 😀.md'
-  NF_STUB_UNZIP_ENTRIES="$entry"
+@test "the job summary explains an unreadable filename imported successfully" {
+  nf_drop_fixture benign "book.zip"
+  nf_stub_unzip_entries $'notes/broken-\xe2.md'
+
+  nf_process_drop "${NF_DROPZONE}/book.zip"
+
+  local summary="${NF_INBOX_READY_DIR}/${NF_JOB_ID}/untrusted-summary.txt"
+  run grep -F "the file imported fine, but a filename could not be read as text" "$summary"
+  [ "$status" -eq 0 ]
+  run grep -F "hex:6e6f7465732f62726f6b656e2de22e6d64" "$summary"
+  [ "$status" -eq 0 ]
+}
+
+@test "valid multibyte archive names round-trip without an escape or warning" {
+  local entry='notes/é — 😀.md'
   nf_drop_fixture benign "valid.zip"
+  nf_stub_unzip_entries "$entry"
 
   nf_process_drop "${NF_DROPZONE}/valid.zip"
 
-  manifest="${NF_INBOX_READY_DIR}/${NF_JOB_ID}/manifest.json"
+  local manifest="${NF_INBOX_READY_DIR}/${NF_JOB_ID}/manifest.json"
   run python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["entries"][0])' "$manifest"
   [ "$status" -eq 0 ]
   [ "$output" = "$entry" ]
+  [ "$(nf_manifest_field "$manifest" invalid_name)" = "None" ]
+  run grep -F "Filename notice:" "${NF_INBOX_READY_DIR}/${NF_JOB_ID}/untrusted-summary.txt"
+  [ "$status" -ne 0 ]
+}
+
+@test "an invalid UTF-8 traversal entry is still quarantined as unsafe" {
+  nf_drop_fixture benign "bad.zip"
+  nf_stub_unzip_entries $'../outside/broken-\xe2.md'
+
+  nf_process_drop "${NF_DROPZONE}/bad.zip" || status=$?
+
+  [ "${status:-0}" -ne 0 ]
+  [ "$NF_FAIL_REASON" = "traversal_entry" ]
+  [ "$(nf_ready_jobs | wc -l)" -eq 0 ]
+  [ "$(nf_quarantined_jobs | wc -l)" -eq 1 ]
 }
 
 # ─── Atomic publication ─────────────────────────────────────────────────────
@@ -416,25 +456,23 @@ nf_stub_unzip_entries() {
   [ "$(nf_manifest_field "$manifest" source_filename)" = 'the "lost" chapter.md' ]
 }
 
-@test "source name boundary quarantines invalid UTF-8 and preserves JSON escapes" {
+@test "a dropped filename with invalid UTF-8 imports with lossless safe provenance" {
+  local filename_hex="62726f6b656e2de22e6d64"
+  local escaped_name="hex:${filename_hex}"
   local filename=$'broken-\xe2.md'
-  nf_drop_file "$filename" "text"
+  nf_drop_file_with_hex_name "$filename_hex" "text"
 
-  nf_process_drop "${NF_DROPZONE}/${filename}" || true
-
-  [ "$NF_FAIL_REASON" = "invalid_utf8_name" ]
-  local manifest="${NF_INBOX_QUARANTINE_DIR}/${NF_JOB_ID}/manifest.json"
-  run python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["reason"])' "$manifest"
-  [ "$status" -eq 0 ]
-  [ "$output" = "invalid_utf8_name" ]
-  [ "$(nf_manifest_field "$manifest" invalid_name)" = "hex:62726f6b656e2de22e6d64" ]
-
-  filename='the "lost" \\ chapter.md'
-  nf_drop_file "$filename" "text"
   nf_process_drop "${NF_DROPZONE}/${filename}"
 
-  manifest="${NF_INBOX_READY_DIR}/${NF_JOB_ID}/manifest.json"
-  [ "$(nf_manifest_field "$manifest" source_filename)" = "$filename" ]
+  [ -d "${NF_INBOX_READY_DIR}/${NF_JOB_ID}" ]
+  [ "$(nf_quarantined_jobs | wc -l)" -eq 0 ]
+  [ -f "${NF_ARCHIVE_DIR}/${escaped_name}" ]
+  [ -f "${NF_INBOX_READY_DIR}/${NF_JOB_ID}/content/${escaped_name}" ]
+  [ "$NF_ARCHIVED_PATH" = "${NF_ARCHIVE_DIR}/${escaped_name}" ]
+  local manifest="${NF_INBOX_READY_DIR}/${NF_JOB_ID}/manifest.json"
+  run python3 -c 'import json,sys; data=json.load(open(sys.argv[1], encoding="utf-8")); value=data["source_filename"]; assert value == data["invalid_name"]; assert bytes.fromhex(value[4:]) == bytes.fromhex(sys.argv[2]); print(value)' "$manifest" "$filename_hex"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$escaped_name" ]
 }
 
 # ─── Locking ────────────────────────────────────────────────────────────────

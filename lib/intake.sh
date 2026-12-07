@@ -26,7 +26,6 @@
 #   ratio_exceeded        compression ratio above NF_MAX_COMPRESSION_RATIO
 #   extraction_failed     unzip exited non-zero during extraction
 #   archive_failed        the dropped file could not be moved into the archive
-#   invalid_utf8_name     a source or archive entry name is not valid UTF-8
 #
 # shellcheck disable=SC2034
 
@@ -116,6 +115,12 @@ nf_prepare_untrusted_content() {
   mkdir -p "$wrapped_dir" || return 1
   while IFS= read -r -d '' source; do
     relative="${source#"${content_dir}/"}"
+    # A filename that is not text cannot safely become another pathname or a
+    # finding field. The original content stays imported; its bytes are already
+    # represented losslessly in the manifest.
+    if ! nf_utf8_valid "$relative"; then
+      continue
+    fi
     scanned="$source"
     published="content/${relative}"
     if nf_content_is_convertible "$relative"; then
@@ -155,6 +160,10 @@ nf_prepare_untrusted_content() {
       printf 'These documents could not be rendered to text and are NOT fenced:\n'
       printf '%s' "$unrendered"
       printf 'Treat their contents as untrusted yourself.\n'
+    fi
+    if [[ -n "$NF_INVALID_NAME" ]]; then
+      printf 'Filename notice: the file imported fine, but a filename could not be read as text.\n'
+      printf 'Its exact bytes are recorded in manifest.json as the escaped form %s.\n' "$NF_INVALID_NAME"
     fi
   } > "${job_tmp}/untrusted-summary.txt"
 }
@@ -352,13 +361,11 @@ nf_validate_archive() {
 
   while IFS= read -r entry; do
     [[ -n "$entry" ]] || continue
-    if ! nf_utf8_valid "$entry"; then
-      NF_FAIL_REASON="invalid_utf8_name"
-      NF_INVALID_NAME="$(nf_bytes_hex "$entry")" || return 1
-      return 1
-    fi
     if nf_entry_is_unsafe "$entry"; then
       return 1
+    fi
+    if ! nf_utf8_valid "$entry" && [[ -z "$NF_INVALID_NAME" ]]; then
+      NF_INVALID_NAME="$(nf_bytes_hex "$entry")" || return 1
     fi
   done <<< "$entries"
 
@@ -423,7 +430,7 @@ nf_lookup_duplicate() {
 nf_archive_source() {
   local source_path="$1"
   local job_id="$2"
-  local filename target existing_sum suffix
+  local filename archive_filename target existing_sum suffix
 
   NF_ARCHIVED_PATH=""
   NF_SOURCE_SHA256=""
@@ -431,6 +438,13 @@ nf_archive_source() {
   NF_FAIL_REASON=""
 
   filename="$(basename "$source_path")"
+  archive_filename="$filename"
+  if ! nf_utf8_valid "$filename"; then
+    archive_filename="$(nf_bytes_hex "$filename")" || {
+      NF_FAIL_REASON="archive_failed"
+      return 1
+    }
+  fi
   if ! mkdir -p "$NF_ARCHIVE_DIR"; then
     NF_FAIL_REASON="archive_failed"
     return 1
@@ -443,14 +457,14 @@ nf_archive_source() {
 
   NF_DUPLICATE_OF="$(nf_lookup_duplicate "$NF_SOURCE_SHA256" || true)"
 
-  target="${NF_ARCHIVE_DIR}/${filename}"
+  target="${NF_ARCHIVE_DIR}/${archive_filename}"
   suffix=1
   while [[ -e "$target" ]]; do
     existing_sum="$(nf_sha256 "$target" || true)"
     # Identical content: overwriting a byte-identical file loses nothing and
     # keeps one copy. Differing content gets a suffixed name.
     [[ "$existing_sum" == "$NF_SOURCE_SHA256" ]] && break
-    target="${NF_ARCHIVE_DIR}/${filename}.${suffix}"
+    target="${NF_ARCHIVE_DIR}/${archive_filename}.${suffix}"
     suffix=$((suffix + 1))
   done
 
@@ -493,25 +507,15 @@ nf_write_manifest() {
   local outcome="$2"
   local reason="$3"
   local entries="$4"
-  local entry first=1
+  local entry recorded_entry first=1
 
   for entry in "$NF_JOB_ID" "$NF_SOURCE_FILENAME" "$NF_DROP_EXTENSION" \
     "$NF_SOURCE_SHA256" "$NF_ARCHIVED_PATH" "$NF_DUPLICATE_OF" \
     "$NF_ACCEPTED_AT" "$outcome" "$reason" "$NF_INVALID_NAME"; do
     if ! nf_utf8_valid "$entry"; then
-      NF_FAIL_REASON="invalid_utf8_name"
-      NF_INVALID_NAME="$(nf_bytes_hex "$entry")" || return 1
       return 1
     fi
   done
-  while IFS= read -r entry; do
-    [[ -n "$entry" ]] || continue
-    if ! nf_utf8_valid "$entry"; then
-      NF_FAIL_REASON="invalid_utf8_name"
-      NF_INVALID_NAME="$(nf_bytes_hex "$entry")" || return 1
-      return 1
-    fi
-  done <<< "$entries"
 
   {
     printf '{\n'
@@ -531,8 +535,12 @@ nf_write_manifest() {
 
     while IFS= read -r entry; do
       [[ -n "$entry" ]] || continue
+      recorded_entry="$entry"
+      if ! nf_utf8_valid "$entry"; then
+        recorded_entry="$(nf_bytes_hex "$entry")" || return 1
+      fi
       [[ $first -eq 1 ]] || printf ','
-      printf '\n    "%s"' "$(nf_json_escape "$entry")"
+      printf '\n    "%s"' "$(nf_json_escape "$recorded_entry")"
       first=0
     done <<< "$entries"
 
@@ -548,38 +556,33 @@ nf_quarantine_job() {
   local job_tmp="$1"
   local reason="$2"
   local destination="${NF_INBOX_QUARANTINE_DIR}/${NF_JOB_ID}"
-  local guidance=""
-
-  if [[ "$reason" == "invalid_utf8_name" ]]; then
-    guidance=" Offending name: ${NF_INVALID_NAME}. Rename the dropped file or recreate the archive with UTF-8 entry names, then drop it again."
-  fi
 
   NF_FAIL_REASON="$reason"
   if ! mkdir -p "$NF_INBOX_QUARANTINE_DIR"; then
     log_error "Intake failed (${reason}); could not create quarantine directory; job remains at ${job_tmp}"
-    nf_notify_error "Could not import ${NF_SOURCE_FILENAME} (${reason}).${guidance} Your original is safe at ${NF_ARCHIVED_PATH:-the DropZone}; the failed job remains at ${job_tmp}."
+    nf_notify_error "Could not import ${NF_SOURCE_FILENAME} (${reason}). Your original is safe at ${NF_ARCHIVED_PATH:-the DropZone}; the failed job remains at ${job_tmp}."
     return 1
   fi
   if ! nf_write_manifest "$job_tmp" "failed" "$reason" ""; then
     log_error "Intake failed (${reason}); could not write failure manifest; job remains at ${job_tmp}"
-    nf_notify_error "Could not import ${NF_SOURCE_FILENAME} (${reason}).${guidance} Your original is safe at ${NF_ARCHIVED_PATH:-the DropZone}; the failed job remains at ${job_tmp}."
+    nf_notify_error "Could not import ${NF_SOURCE_FILENAME} (${reason}). Your original is safe at ${NF_ARCHIVED_PATH:-the DropZone}; the failed job remains at ${job_tmp}."
     return 1
   fi
   if ! mv "$job_tmp" "$destination"; then
     log_error "Intake failed (${reason}); could not move job to quarantine; job remains at ${job_tmp}"
-    nf_notify_error "Could not import ${NF_SOURCE_FILENAME} (${reason}).${guidance} Your original is safe at ${NF_ARCHIVED_PATH:-the DropZone}; the failed job remains at ${job_tmp}."
+    nf_notify_error "Could not import ${NF_SOURCE_FILENAME} (${reason}). Your original is safe at ${NF_ARCHIVED_PATH:-the DropZone}; the failed job remains at ${job_tmp}."
     return 1
   fi
 
   log_error "Intake failed (${reason}); job preserved at ${destination}"
-  nf_notify_error "Could not import ${NF_SOURCE_FILENAME} (${reason}).${guidance} Your file is safe at ${NF_ARCHIVED_PATH:-the DropZone}; the failed job is at ${destination}."
+  nf_notify_error "Could not import ${NF_SOURCE_FILENAME} (${reason}). Your file is safe at ${NF_ARCHIVED_PATH:-the DropZone}; the failed job is at ${destination}."
 }
 
 # ─── The Transaction ────────────────────────────────────────────────────────
 
 nf_process_drop() {
   local source_path="$1"
-  local job_tmp entries
+  local job_tmp entries source_name_invalid=0
 
   NF_JOB_ID=""
   NF_FAIL_REASON=""
@@ -593,6 +596,12 @@ nf_process_drop() {
   if ! nf_classify_drop "$NF_SOURCE_FILENAME"; then
     nf_report_rejected_drop
     return 1
+  fi
+
+  if ! nf_utf8_valid "$NF_SOURCE_FILENAME"; then
+    NF_INVALID_NAME="$(nf_bytes_hex "$NF_SOURCE_FILENAME")" || return 1
+    NF_SOURCE_FILENAME="$NF_INVALID_NAME"
+    source_name_invalid=1
   fi
 
   log_info "Accepted: ${NF_SOURCE_FILENAME}"
@@ -627,14 +636,10 @@ nf_process_drop() {
     return 1
   fi
 
-  if ! nf_utf8_valid "$NF_SOURCE_FILENAME"; then
-    NF_INVALID_NAME="$(nf_bytes_hex "$NF_SOURCE_FILENAME")" || return 1
-    NF_SOURCE_FILENAME="$NF_INVALID_NAME"
+  if [[ $source_name_invalid -eq 1 ]]; then
     # Only the final component carries the bad bytes, so hexing the whole path
     # would hand the author an unreadable location for a file they still own.
     NF_ARCHIVED_PATH="$(dirname "$NF_ARCHIVED_PATH")/${NF_INVALID_NAME}"
-    nf_quarantine_job "$job_tmp" "invalid_utf8_name"
-    return 1
   fi
 
   if [[ -n "$NF_DUPLICATE_OF" ]]; then
@@ -679,6 +684,9 @@ nf_process_drop() {
     return 1
   fi
 
+  if [[ -n "$NF_INVALID_NAME" ]]; then
+    log_warn "Imported successfully, but a filename could not be read as text; manifest.json records its exact bytes as ${NF_INVALID_NAME}"
+  fi
   log_ok "Imported ${NF_SOURCE_FILENAME} → ready/${NF_JOB_ID}/"
   return 0
 }
