@@ -68,7 +68,26 @@ Files in `.forge/received/` are never edited, never normalised, and never delete
 
 ### Findings are proposals, never edits
 
-Every continuity, prose, or structural issue is written under `<series-dir>/.forge/staging/findings/` using the finding record schema from the reviewing skill. A finding describes the observed text and may offer a proposed replacement, but no review step applies that replacement. Only the author-confirmed promotion operation may change a manuscript, outline, lore, or canon target.
+Every continuity, prose, or structural issue is written under `<series-dir>/.forge/staging/findings/` as one JSON file named `<identifier>.json`. A finding describes the observed text and may offer a proposed replacement, but no review step applies that replacement. Only the author-confirmed promotion operation may change a manuscript, outline, lore, or canon target.
+
+The record schema comes from `lib/findings.sh` and is the same one `continuity-checker` and `prose-auditor` use:
+
+```json
+{
+  "schema": 1,
+  "identifier": "sha256 of target path, rule identifier, and whitespace-normalised observed text",
+  "rule_identifier": "validator rule or semantic finding identifier",
+  "severity": "blocker | warning | note",
+  "target_path": "repository-relative path",
+  "location": "line or range reference",
+  "observed_text": "exact text that triggered the finding",
+  "proposed_replacement": "optional replacement; omit when no deterministic fix exists",
+  "canon_source": "accepted source path and fact or lock reference",
+  "status": "open"
+}
+```
+
+The author reads findings through `novel-forge findings <series>`, which lists `*.json` records only. A finding written in any other format or extension is invisible to the author.
 
 ---
 

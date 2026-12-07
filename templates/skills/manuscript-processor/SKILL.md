@@ -85,7 +85,7 @@ Use these outcomes:
 - **Ambiguous match:** ask the author to choose the series and book before writing staged output.
 - **No match:** report the inferred series metadata and ask the author to create or identify the series manifest. Do not create a series directory, `SERIES.yaml`, canon files, lore files, outlines, or manuscript directories. Do not close the job. Once an author-created series exists, restart at this step and stage the import beneath that series.
 
-If the source suggests a new book or a manifest change, write a finding under `<series-dir>/.forge/staging/findings/`. The finding is a proposal, not permission to edit the manifest.
+If the source suggests a new book or a manifest change, write a finding under `<series-dir>/.forge/staging/findings/` in the JSON record format given in Step 6. The finding is a proposal, not permission to edit the manifest.
 
 ---
 
@@ -182,6 +182,25 @@ Promotion performs supersession: it marks the prior accepted document `supersede
 Run the validator against the staged work where supported, then apply the `continuity-checker` workflow using accepted canon, lore, outline, timeline, and manuscript sources. Imported chapters are review material, not authority.
 
 Write every continuity, prose, structural, suspected-instruction, revision, and manifest-change issue as a finding under `<series-dir>/.forge/staging/findings/`. A finding describes the observed text and may propose a replacement, but it does not edit the target.
+
+Each finding is one JSON file named `<identifier>.json`, using the finding-record schema from `lib/findings.sh`:
+
+```json
+{
+  "schema": 1,
+  "identifier": "sha256 of target path, rule identifier, and whitespace-normalised observed text",
+  "rule_identifier": "validator rule or semantic finding identifier",
+  "severity": "blocker | warning | note",
+  "target_path": "repository-relative path",
+  "location": "line or range reference",
+  "observed_text": "exact text that triggered the finding",
+  "proposed_replacement": "optional replacement; omit when no deterministic fix exists",
+  "canon_source": "accepted source path and fact or lock reference",
+  "status": "open"
+}
+```
+
+The author reads findings through `novel-forge findings <series>`, which lists `*.json` records only. A finding written in any other format or extension is invisible to the author, so a Markdown note is not a finding. Identifiers must not include a line number, and severity values are lowercase.
 
 Write `report.md` with:
 
