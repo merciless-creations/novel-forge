@@ -2,7 +2,7 @@
 # verification.sh — reusable post-install and diagnostic checks
 # Sourced by setup.sh. Requires platform.sh and jq.
 
-NF_VERIFICATION_TIMEOUT="${NF_VERIFICATION_TIMEOUT:-20}"
+NF_VERIFICATION_TIMEOUT="${NF_VERIFICATION_TIMEOUT:-60}"
 NF_REVIEW_FIXTURE="${NF_REVIEW_FIXTURE:-${SCRIPT_DIR}/fixtures/review/chapter.md}"
 export NF_REVIEW_STATUS="not-run"
 NF_GRAPHITI_VERIFICATION_STATE="${NF_GRAPHITI_VERIFICATION_STATE:-not-run}"
@@ -174,23 +174,25 @@ nf_review_error_is_unreachable() {
 
 # Answers configured (0), none (1), or cannot tell (2).
 #
-# `opencode auth list` has no machine-readable mode, so the credential count in
-# its closing summary is the only signal there is. A version that stops
-# printing it must leave the answer unknown rather than report zero: the review
-# attempt is authoritative, and guessing wrong here reports a provider outage
-# as a missing login and sends the author to re-run a command that will not
-# help.
+# `opencode auth list` has no machine-readable mode. OpenCode 1.x prints a
+# closing count; 2.x prints either provider rows ending in "stored" or an
+# explicit empty-state sentence. Anything else stays unknown: guessing zero
+# would reject a working machine and send the author to re-run a login that
+# cannot help.
 nf_review_provider_configured() {
-  local output count
+  local output normalized stored count
 
   output="$("${NF_OPENCODE}" auth list 2>&1)" || return 2
+  normalized="$(printf '%s' "$output" | tr '[:upper:]' '[:lower:]')"
 
-  # Two releases, two vocabularies: 1.19 closes with "N credentials" and 2.4
-  # says "No authenticated integrations" when it has none. Only a definite
-  # answer is reported; a third phrasing must fall through to unknown.
-  case "$(printf '%s' "$output" | tr '[:upper:]' '[:lower:]')" in
-    *"no authenticated"*) return 1 ;;
+  case "$normalized" in
+    *"no authenticated integrations"*) return 1 ;;
   esac
+
+  stored="$(sed -n '/[[:space:]]stored[[:space:]]*$/p' <<< "$normalized")"
+  if [[ -n "$stored" ]]; then
+    return 0
+  fi
 
   count="$(printf '%s\n' "$output" | tr -d '\r' | sed -n '
     s/.*[^0-9]\([0-9][0-9]*\) credential.*/\1/p
@@ -199,6 +201,24 @@ nf_review_provider_configured() {
 
   [[ -n "$count" ]] || return 2
   [[ $((10#$count)) -gt 0 ]]
+}
+
+# The built-in opencode/* models do not prove that the author's authenticated
+# provider works. `opencode models` exposes credential-backed models only after
+# that provider is available, so choose the first non-built-in model explicitly
+# instead of letting OpenCode silently fall back to a rate-limited free model.
+nf_review_provider_model() {
+  local output candidate
+
+  output="$("${NF_OPENCODE}" models 2>&1)" || return 1
+  while IFS= read -r candidate; do
+    candidate="${candidate%$'\r'}"
+    case "$candidate" in
+      opencode/*) ;;
+      */*) printf '%s\n' "$candidate"; return 0 ;;
+    esac
+  done <<< "$output"
+  return 1
 }
 
 nf_review_error_is_missing_provider() {
@@ -220,8 +240,9 @@ nf_review_result_json() {
 }
 
 nf_verify_review() {
-  local work_dir output_file error_file prompt result
+  local work_dir output_file error_file prompt result output_error
   local provider model findings status
+  local selected_model
 
   work_dir="${TMPDIR:-/tmp}/novel-forge-review.$$"
   output_file="${work_dir}/output.jsonl"
@@ -230,6 +251,18 @@ nf_verify_review() {
 
   local provider_state=0
   nf_review_provider_configured || provider_state=$?
+
+  selected_model="$(nf_review_provider_model)" || {
+    if [[ $provider_state -eq 1 ]]; then
+      log_error "Review verification failed: OpenCode has no usable model provider configured."
+      log_error "Run 'opencode auth login' to complete provider setup, then re-run verification."
+    else
+      log_error "Review verification failed: OpenCode returned no model from a configured provider."
+    fi
+    NF_REVIEW_STATUS="failed"
+    rm -rf -- "$work_dir"
+    return 1
+  }
 
   prompt='Review the attached fixture as fiction using the installed editorial instructions. Return at least one genuine finding for its deliberate violations. End with exactly one line beginning NOVEL_FORGE_REVIEW_RESULT followed by compact JSON with provider, model, and a findings array. Do not include that marker earlier.'
   status=0
@@ -240,12 +273,23 @@ nf_verify_review() {
   (
     cd "${NF_NOVELS_DIR}" || exit 1
     nf_run_with_timeout "$NF_VERIFICATION_TIMEOUT" \
-      "${NF_OPENCODE}" run --format json \
+      "${NF_OPENCODE}" run --model "$selected_model" --format json \
       --file "$NF_REVIEW_FIXTURE" "$prompt"
   ) > "$output_file" 2> "$error_file" || status=$?
 
   if [[ $status -ne 0 ]]; then
     result="$(< "$error_file")"
+    output_error="$(jq -rs '
+      [.[] | select(.type == "error") | .error.message // empty] |
+      map(select(type == "string")) | join("\n")
+    ' "$output_file")" || output_error=""
+    if [[ -n "$output_error" ]]; then
+      if [[ -n "$result" ]]; then
+        result="${result}"$'\n'"${output_error}"
+      else
+        result="$output_error"
+      fi
+    fi
     if [[ $provider_state -eq 1 ]] || nf_review_error_is_missing_provider "$result"; then
       log_error "Review verification failed: OpenCode has no usable model provider configured."
       log_error "Run 'opencode auth login' to complete provider setup, then re-run verification."
