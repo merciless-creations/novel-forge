@@ -52,8 +52,11 @@ func constraintValues(ruleNode *yamlmini.Node) ([]string, error) {
 		return []string{value}, nil
 	}
 	validValues, found := ruleNode.Field("valid_values")
-	if !found || validValues.Kind != yamlmini.Sequence {
+	if !found {
 		return nil, fmt.Errorf("requires value or valid_values")
+	}
+	if validValues.Kind != yamlmini.Sequence {
+		return nil, fmt.Errorf("line %d: valid_values must be a sequence", validValues.Line)
 	}
 	values := make([]string, 0, len(validValues.Sequence))
 	for _, valueNode := range validValues.Sequence {
