@@ -85,6 +85,8 @@ nf_stub_notifications() {
   export NF_NOTIFY_LOG="${NF_TEST_TMP}/notifications.log"
   : > "${NF_NOTIFY_LOG}"
 
+  # This deliberate override is invoked indirectly through the code under test.
+  # shellcheck disable=SC2329
   nf_notify() {
     printf '%s|%s|%s\n' "${1:-}" "${2:-}" "${3:-}" >> "${NF_NOTIFY_LOG}"
   }
@@ -103,7 +105,7 @@ nf_quarantined_jobs() {
 }
 
 nf_manifest_field() {
-  python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2]))' "$1" "$2"
+  python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get(sys.argv[2]))' "$1" "$2"
 }
 
 # GNU and BSD stat disagree on both the flag and the format specifier.
@@ -120,8 +122,8 @@ nf_fake_legacy_install() {
 
   touch "${novels}/.novel-forge/watcher.sh" \
         "${novels}/AGENTS.md" \
-        "${novels}/opencode.json" \
         "${HOME}/.local/bin/novel-forge-watcher"
+  printf '%s\n' '{}' > "${novels}/opencode.json"
 
   for skill in continuity-checker prose-auditor world-bible manuscript-processor; do
     mkdir -p "${novels}/.opencode/skills/${skill}"

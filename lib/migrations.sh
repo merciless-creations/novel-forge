@@ -619,11 +619,24 @@ migrate_remove_mem0_credential() {
 migrate_remove_mem0_config() {
   local config="$1"
   local novels="$2"
-  local tmp backup
+  local tmp backup jq_error jq_status
 
   [[ -f "$config" ]] || return 0
-  if ! jq -e . "$config" > /dev/null 2>&1; then
-    log_error "Cannot remove Mem0 from invalid JSON at ${config}."
+  if ! command -v jq > /dev/null; then
+    log_error "Cannot remove Mem0 from ${config}: jq is unavailable."
+    return 1
+  fi
+  if jq_error="$(jq -e . "$config" 2>&1 > /dev/null)"; then
+    :
+  else
+    jq_status=$?
+    if [[ "$jq_error" == *"parse error:"* ]]; then
+      log_error "Cannot remove Mem0: ${config} is not valid JSON: ${jq_error}"
+    elif [[ $jq_status -eq 4 && -z "$jq_error" ]]; then
+      log_error "Cannot remove Mem0: ${config} does not contain a JSON value."
+    else
+      log_error "Cannot validate ${config} with jq: ${jq_error}"
+    fi
     return 1
   fi
   if ! jq -e '.mcp | type == "object" and has("mem0")' "$config" > /dev/null; then

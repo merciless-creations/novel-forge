@@ -97,6 +97,15 @@ nf_backup_has_checksum() {
   return 1
 }
 
+@test "the legacy install fixture writes a parseable object config" {
+  nf_fake_legacy_install
+
+  run jq -c . "${NF_NOVELS_DIR}/opencode.json"
+
+  [ "$status" -eq 0 ]
+  [ "$output" = "{}" ]
+}
+
 @test "a legacy install upgrades to the current framework version" {
   nf_fake_legacy_install
 
@@ -375,6 +384,30 @@ nf_backup_has_checksum() {
   nf_backup_has_checksum "${NF_NOVELS_DIR}/.novel-forge/backups" "$env_before"
   nf_backup_has_checksum "${NF_NOVELS_DIR}/.novel-forge/backups" "$config_before"
   [ -e "${HOME}/.local/bin/mem0-mcp-server" ]
+}
+
+@test "the Mem0 migration reports invalid JSON with jq's parse error" {
+  local config="${NF_NOVELS_DIR}/opencode.json"
+  mkdir -p "$NF_NOVELS_DIR"
+  printf '%s\n' '{' > "$config"
+
+  run migrate_remove_mem0_config "$config" "$NF_NOVELS_DIR"
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"is not valid JSON"* ]]
+  [[ "$output" == *"parse error"* ]]
+}
+
+@test "the Mem0 migration names jq when the tool is unavailable" {
+  local config="${NF_NOVELS_DIR}/opencode.json"
+  mkdir -p "$NF_NOVELS_DIR"
+  printf '%s\n' '{}' > "$config"
+
+  PATH="" run migrate_remove_mem0_config "$config" "$NF_NOVELS_DIR"
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"jq is unavailable"* ]]
+  [[ "$output" != *"not valid JSON"* ]]
 }
 
 @test "the lifecycle migration assigns states and records migration ledger entries" {
