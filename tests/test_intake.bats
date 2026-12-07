@@ -12,6 +12,26 @@ teardown() {
   nf_sandbox_teardown
 }
 
+nf_stub_unzip_entries() {
+  local entries="$1"
+  local fake_bin="${NF_TEST_TMP}/fake-bin"
+
+  export NF_REAL_UNZIP
+  NF_REAL_UNZIP="$(command -v unzip)"
+  export NF_STUB_UNZIP_ENTRIES="$entries"
+  mkdir -p "$fake_bin"
+  printf '%s\n' \
+    '#!/usr/bin/env bash' \
+    'if [[ "$1" == "-Z1" ]]; then' \
+    '  printf "%s\n" "$NF_STUB_UNZIP_ENTRIES"' \
+    '  exit 0' \
+    'fi' \
+    'exec "$NF_REAL_UNZIP" "$@"' > "${fake_bin}/unzip"
+  chmod +x "${fake_bin}/unzip"
+  PATH="${fake_bin}:${PATH}"
+  export PATH
+}
+
 # ─── Job isolation ──────────────────────────────────────────────────────────
 
 @test "job directory is named by a generated identifier, not the source file" {
@@ -221,6 +241,31 @@ teardown() {
   [ "$(cat "${content}/chapter one.docx")" = "first chapter" ]
 }
 
+@test "archive name boundary quarantines invalid UTF-8 and preserves valid multibyte names" {
+  nf_drop_fixture benign "book.zip"
+  nf_stub_unzip_entries $'notes/broken-\xe2.md'
+
+  nf_process_drop "${NF_DROPZONE}/book.zip" || true
+
+  [ "$NF_FAIL_REASON" = "invalid_utf8_name" ]
+  local manifest="${NF_INBOX_QUARANTINE_DIR}/${NF_JOB_ID}/manifest.json"
+  run python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["reason"])' "$manifest"
+  [ "$status" -eq 0 ]
+  [ "$output" = "invalid_utf8_name" ]
+  [ "$(nf_manifest_field "$manifest" invalid_name)" = "hex:6e6f7465732f62726f6b656e2de22e6d64" ]
+
+  local entry='notes/émile — résumé 😀.md'
+  NF_STUB_UNZIP_ENTRIES="$entry"
+  nf_drop_fixture benign "valid.zip"
+
+  nf_process_drop "${NF_DROPZONE}/valid.zip"
+
+  manifest="${NF_INBOX_READY_DIR}/${NF_JOB_ID}/manifest.json"
+  run python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["entries"][0])' "$manifest"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$entry" ]
+}
+
 # ─── Atomic publication ─────────────────────────────────────────────────────
 
 @test "a published job leaves nothing behind in the temporary area" {
@@ -369,6 +414,27 @@ teardown() {
 
   local manifest="${NF_INBOX_READY_DIR}/${NF_JOB_ID}/manifest.json"
   [ "$(nf_manifest_field "$manifest" source_filename)" = 'the "lost" chapter.md' ]
+}
+
+@test "source name boundary quarantines invalid UTF-8 and preserves JSON escapes" {
+  local filename=$'broken-\xe2.md'
+  nf_drop_file "$filename" "text"
+
+  nf_process_drop "${NF_DROPZONE}/${filename}" || true
+
+  [ "$NF_FAIL_REASON" = "invalid_utf8_name" ]
+  local manifest="${NF_INBOX_QUARANTINE_DIR}/${NF_JOB_ID}/manifest.json"
+  run python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["reason"])' "$manifest"
+  [ "$status" -eq 0 ]
+  [ "$output" = "invalid_utf8_name" ]
+  [ "$(nf_manifest_field "$manifest" invalid_name)" = "hex:62726f6b656e2de22e6d64" ]
+
+  filename='the "lost" \\ chapter.md'
+  nf_drop_file "$filename" "text"
+  nf_process_drop "${NF_DROPZONE}/${filename}"
+
+  manifest="${NF_INBOX_READY_DIR}/${NF_JOB_ID}/manifest.json"
+  [ "$(nf_manifest_field "$manifest" source_filename)" = "$filename" ]
 }
 
 # ─── Locking ────────────────────────────────────────────────────────────────
