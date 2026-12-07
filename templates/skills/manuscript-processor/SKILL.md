@@ -135,7 +135,7 @@ status: "imported"
 ---
 ```
 
-Omit `part` only when the series does not use parts. A new external manuscript is always `imported`: it is untrusted and not authoritative. Never set it to `accepted`; only promotion may do that after explicit author confirmation.
+Include `part` only when the book uses parts. Read the book's `path` in `SERIES.yaml`: a single directory segment such as `1-book-slug` means the book is partless, so omit `part` entirely; two or more segments such as `part-one/1-book-slug` name a part, so set `part` to that part's name. A series scaffolded from the shipped template is partless. A new external manuscript is always `imported`: it is untrusted and not authoritative. Never set it to `accepted`; only promotion may do that after explicit author confirmation.
 
 `word_count` must equal the validator's count exactly, not your estimate of it. The validator counts a word as a run of letters or digits, keeping an apostrophe or hyphen inside a word only when letters or digits sit on both sides of it, so an em-dash between two words separates them and a possessive does not. Your estimate will drift from this by a few words on a chapter-length body, and a word count that differs by even one is an invariant violation that refuses promotion. Write your best count, run `novel-forge-validator <series-dir>`, and correct `word_count` to the computed value it reports before you report the import finished.
 

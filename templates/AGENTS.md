@@ -55,7 +55,7 @@ novels/
 │   │   └── timeline.md                # Series timeline
 │   ├── lore/
 │   │   └── *.md                       # World-building documents
-│   └── <part>/<book>/
+│   └── [<part>/]<book>/               # Part segment only when the series uses parts
 │       ├── outline/*.md               # Master outlines
 │       └── manuscript/chapter-*.md    # Manuscript chapters
 ```
@@ -70,13 +70,14 @@ novels/
   chapter: N
   story: "Book Name"
   series: "Series Name"
-  part: "Part Name"
+  part: "Part Name"                   # required only when the book's path has a part segment
   pov: "Character Name"
   word_count: NNNN
   status: "imported"
   superseded_by: "chapter-identifier" # optional; required only when status is superseded
   ---
   ```
+- **Parts**: a book whose `SERIES.yaml` `path` is a single directory segment does not use parts, and its chapters omit `part`. A `path` of two or more segments names a part, and every chapter under it carries the matching `part`. A new series scaffolded from the shipped template is partless.
 - **Lifecycle status**: `status` must be exactly one of `imported`, `proposed`, `accepted`, or `superseded`. Missing or unknown values are treated as `imported` and are not authoritative. A `superseded` document must name its replacement in `superseded_by`; omit `superseded_by` for all other states.
 - **Outlines**: `*-master-outline.md` — canonical structural reference for each book
 - **Canon locks**: `canon/locks.yaml` — machine-readable hard rules that must never be violated
