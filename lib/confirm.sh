@@ -201,6 +201,9 @@ nf_confirmation_request_author() {
     return 1
   fi
 
+  # The caller passes NF_CONFIRMATION_TOKEN straight to the promotion in the
+  # same process. Printing it would put a live single-use credential into the
+  # author's scrollback to be pasted into a browser question that the terminal
+  # confirmation replaced.
   nf_confirmation_issue "$artefact_id" "$content_hash" || return 1
-  printf 'Paste this single-use token into the OpenCode browser question: %s\n' "$NF_CONFIRMATION_TOKEN" > /dev/tty
 }
