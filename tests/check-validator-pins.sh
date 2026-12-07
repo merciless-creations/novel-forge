@@ -28,6 +28,30 @@ pin_value() {
     "$PINS_FILE"
 }
 
+# Guards the property every pin depends on. A binary carrying vcs.revision and
+# vcs.modified has different bytes on every commit and whenever the tree is
+# dirty, so the pins below could never be satisfied. Comparing checksums would
+# still fail, but it would blame the pins instead of the build flag that broke
+# them, which is a day of confusion rather than one line of output.
+vcs_stamp_is_absent() {
+  local build_dir="$1" sample stamps
+
+  sample="$(find "$build_dir" -type f -name '*-linux-amd64' -print -quit)"
+  if [[ -z "$sample" ]]; then
+    printf 'check-validator-pins: the build produced no linux-amd64 artefact\n' >&2
+    return 1
+  fi
+
+  stamps="$(go version -m "$sample" | awk '$2 ~ /^vcs[.=]/ { print $2 }')"
+  if [[ -n "$stamps" ]]; then
+    printf 'check-validator-pins: the validator embeds version control state\n' >&2
+    printf '%s\n' "$stamps" | sed 's/^/       /' >&2
+    printf '       These bytes change on every commit, so no pin can match.\n' >&2
+    printf '       Restore -buildvcs=false in validator/Makefile.\n' >&2
+    return 1
+  fi
+}
+
 main() {
   local version status=0 line name expected actual
 
@@ -46,6 +70,10 @@ main() {
 
   if ! make --no-print-directory -C "$VALIDATOR_DIR" build DIST="$BUILD_DIR" VERSION="$version" > /dev/null; then
     printf 'check-validator-pins: the validator did not build\n' >&2
+    return 1
+  fi
+
+  if ! vcs_stamp_is_absent "$BUILD_DIR"; then
     return 1
   fi
 
