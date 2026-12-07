@@ -9,6 +9,7 @@
 #   ./tests/run-tests.sh            # lint + unit tests
 #   ./tests/run-tests.sh lint       # static analysis only
 #   ./tests/run-tests.sh unit       # bats suites only
+#   ./tests/run-tests.sh pins       # validator pins match a build of this tree
 #   ./tests/run-tests.sh container  # end-to-end install in a throwaway image
 
 set -euo pipefail
@@ -63,6 +64,8 @@ shell_sources() {
     "${REPO_ROOT}/lib/verification.sh" \
     "${REPO_ROOT}/tests/check-mcp-components.sh" \
     "${REPO_ROOT}/tests/check-validator-rule-docs.sh" \
+    "${REPO_ROOT}/tests/check-validator-pins.sh" \
+    "${REPO_ROOT}/tests/update-validator-pins.sh" \
     "${REPO_ROOT}/tests/container-install.sh" \
     "${REPO_ROOT}/pins.env" \
     "${REPO_ROOT}/tests/helpers/common.bash" \
@@ -154,6 +157,17 @@ run_checks() {
   done
   [[ $status -eq 0 ]] && pass "documentation lists every deployed skill"
 
+  local command
+  while IFS= read -r command; do
+    if ! grep -q "novel-forge ${command}" "${REPO_ROOT}/README.md"; then
+      fail "author command '${command}' is not documented in README.md"
+      status=1
+    fi
+  done < <(awk '/^Author commands:/ { listing = 1; next }
+                listing && /^[[:space:]]+[a-z]/ { print $1; next }
+                listing && NF == 0 { exit }' "${REPO_ROOT}/bin/novel-forge")
+  [[ $status -eq 0 ]] && pass "documentation lists every author command"
+
   return $status
 }
 
@@ -190,6 +204,19 @@ run_unit() {
   return $status
 }
 
+run_pins() {
+  heading "Validator pins"
+
+  require_tool go "https://go.dev/dl/  (the pin check builds the validator)" || return 1
+
+  if "${REPO_ROOT}/tests/check-validator-pins.sh"; then
+    pass "validator pins"
+    return 0
+  fi
+  fail "validator pins"
+  return 1
+}
+
 run_container() {
   heading "Container install"
   "${REPO_ROOT}/tests/container-install.sh"
@@ -203,16 +230,19 @@ main() {
     lint) run_lint || status=1 ;;
     checks) run_checks || status=1 ;;
     unit) run_unit || status=1 ;;
+    pins) run_pins || status=1 ;;
     container) run_container || status=1 ;;
     all)
       run_lint || status=1
       run_checks || status=1
+      run_pins || status=1
       run_unit || status=1
       ;;
     -h | --help)
-      say "Usage: ${BASH_SOURCE[0]##*/} [all|lint|checks|unit|container]"
+      say "Usage: ${BASH_SOURCE[0]##*/} [all|lint|checks|pins|unit|container]"
       say ""
-      say "  all        lint, repository checks, and unit suites (default)"
+      say "  all        lint, repository checks, pins, and unit suites (default)"
+      say "  pins       verify pins.env describes a build of this tree"
       say "  container  end-to-end install in a disposable Linux image"
       say ""
       say "The container target is excluded from 'all' because it needs"
@@ -221,7 +251,7 @@ main() {
       ;;
     *)
       fail "unknown target: ${target}"
-      say "       valid targets: all, lint, checks, unit, container"
+      say "       valid targets: all, lint, checks, pins, unit, container"
       return 1
       ;;
   esac

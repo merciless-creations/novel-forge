@@ -147,6 +147,9 @@ jobs:
         working-directory: validator
         run: make test
 
+      - name: Verify the pins describe this tree
+        run: ./tests/check-validator-pins.sh
+
       - name: Cross-compile every release target
         if: runner.os == 'Linux'
         working-directory: validator
