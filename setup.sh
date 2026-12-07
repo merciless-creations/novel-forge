@@ -259,6 +259,30 @@ run_preflight_checks() {
     preflight_version "git" "$git_version" "${NF_MIN_GIT_VERSION}" \
       "Upgrade git with ${NF_PKG_MANAGER} and re-run setup." || return 1
   fi
+
+  preflight_review_provider || return 1
+}
+
+preflight_review_provider() {
+  local state=0
+
+  nf_review_provider_configured || state=$?
+  case $state in
+    0)
+      log_ok "OpenCode has at least one provider credential"
+      ;;
+    1)
+      log_error "OpenCode has no provider credentials."
+      log_error "Run 'opencode auth login', choose a provider, then re-run setup."
+      log_error "Setup proves a chapter can actually be reviewed before it finishes, so"
+      log_error "it would stop at that step after installing everything."
+      return 1
+      ;;
+    *)
+      log_warn "Could not read OpenCode's credential list."
+      log_warn "The review check at the end of setup will settle it."
+      ;;
+  esac
 }
 
 # ─── Pre-flight Checks ─────────────────────────────────────────────────────

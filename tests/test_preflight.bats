@@ -60,3 +60,66 @@ run_preflight_checks_in_sandbox() {
   [[ "$output" == *"git "*"(minimum 2.20.0)"* ]]
   [[ "$output" == *"Detected curl "* ]]
 }
+
+write_opencode_credentials_stub() {
+  local summary="$1"
+  {
+    printf '%s\n' '#!/usr/bin/env bash'
+    printf '%s\n' 'if [[ "${1:-}" == auth ]]; then'
+    printf '  printf %s\n' "'%s\\n' '${summary}'"
+    printf '%s\n' '  exit 0'
+    printf '%s\n' 'fi'
+    printf '%s\n' 'echo 1.19.3'
+  } > "${NF_FAKE_BIN}/opencode"
+  chmod +x "${NF_FAKE_BIN}/opencode"
+}
+
+@test "preflight refuses an OpenCode with no provider credentials" {
+  write_opencode_credentials_stub '0 credentials'
+
+  run_preflight_checks_in_sandbox
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no provider credentials"* ]]
+  [[ "$output" == *"opencode auth login"* ]]
+}
+
+@test "preflight refusing a credential-less OpenCode changes nothing" {
+  write_opencode_credentials_stub '0 credentials'
+  local before after
+  before="$(find "${HOME}" -mindepth 1 -print | sort)"
+
+  run_preflight_checks_in_sandbox
+
+  [ "$status" -ne 0 ]
+  after="$(find "${HOME}" -mindepth 1 -print | sort)"
+  [ "$after" = "$before" ]
+}
+
+@test "preflight accepts an OpenCode that reports a credential" {
+  write_opencode_credentials_stub '2 credentials'
+
+  run_preflight_checks_in_sandbox
+
+  [[ "$output" == *"at least one provider credential"* ]]
+  [[ "$output" != *"opencode auth login"* ]]
+}
+
+@test "preflight continues when the credential list cannot be read" {
+  write_opencode_credentials_stub 'Credentials are elsewhere now'
+
+  run_preflight_checks_in_sandbox
+
+  [[ "$output" == *"Could not read OpenCode's credential list"* ]]
+  [[ "$output" != *"opencode auth login"* ]]
+}
+
+@test "preflight refuses a newer OpenCode reporting no authenticated integrations" {
+  write_opencode_credentials_stub 'No authenticated integrations'
+
+  run_preflight_checks_in_sandbox
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no provider credentials"* ]]
+  [[ "$output" == *"opencode auth login"* ]]
+}
