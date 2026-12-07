@@ -46,6 +46,18 @@ teardown() {
   [ "$(nf_manifest_field "$finding" target_path)" = "content/NOTES.MD" ]
 }
 
+@test "the source a published fence names still exists after publication" {
+  nf_drop_file "chapter.md" "Chapter text"
+
+  nf_process_drop "${NF_DROPZONE}/chapter.md"
+
+  local job named
+  job="$(nf_ready_jobs)"
+  named="$(sed -n 's/^Source: //p' "${job}/untrusted/chapter.md.untrusted.txt")"
+  [ -n "$named" ]
+  [ -e "${job}/${named}" ]
+}
+
 @test "watcher notification routes imported text through the fenced directory" {
   nf_drop_file "chapter.md" "Chapter text"
   nf_process_drop "${NF_DROPZONE}/chapter.md"

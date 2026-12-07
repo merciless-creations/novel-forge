@@ -103,7 +103,7 @@ nf_prepare_untrusted_content() {
   local job_tmp="$1"
   local content_dir="${job_tmp}/content"
   local wrapped_dir="${job_tmp}/untrusted"
-  local source relative wrapped scanned total=0
+  local source relative wrapped scanned published total=0
   local unrendered=""
 
   if ! nf_load_untrusted_boundary; then
@@ -115,8 +115,10 @@ nf_prepare_untrusted_content() {
   while IFS= read -r -d '' source; do
     relative="${source#"${content_dir}/"}"
     scanned="$source"
+    published="content/${relative}"
     if nf_content_is_convertible "$relative"; then
       scanned="${job_tmp}/rendered/${relative}.md"
+      published="rendered/${relative}.md"
       mkdir -p "$(dirname "$scanned")" || return 1
       if ! nf_render_untrusted_text "$source" "$scanned"; then
         rm -f "$scanned"
@@ -136,7 +138,7 @@ nf_prepare_untrusted_content() {
 
     wrapped="${wrapped_dir}/${relative}.untrusted.txt"
     mkdir -p "$(dirname "$wrapped")" || return 1
-    if ! nf_wrap_untrusted "$scanned" "imported document content/${relative}" > "$wrapped"; then
+    if ! nf_wrap_untrusted "$scanned" "imported document content/${relative}" "$published" > "$wrapped"; then
       NF_FAIL_REASON="untrusted_wrap_failed"
       return 1
     fi
