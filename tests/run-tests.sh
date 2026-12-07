@@ -168,6 +168,21 @@ run_checks() {
                 listing && NF == 0 { exit }' "${REPO_ROOT}/bin/novel-forge")
   [[ $status -eq 0 ]] && pass "documentation lists every author command"
 
+  # A skill that tells the agent to write findings without naming the record
+  # format gets Markdown, and the author command reads only *.json, so the
+  # findings exist on disk and the author never sees one. A real import did
+  # exactly that before this check existed.
+  local file
+  for file in "${REPO_ROOT}"/templates/skills/*/SKILL.md; do
+    [[ -f "$file" ]] || continue
+    grep -q 'staging/findings/' "$file" || continue
+    if ! grep -q '"identifier"' "$file"; then
+      fail "skill $(basename "$(dirname "$file")") writes findings without stating the JSON record format"
+      status=1
+    fi
+  done
+  [[ $status -eq 0 ]] && pass "every skill that writes findings states the record format"
+
   return $status
 }
 
