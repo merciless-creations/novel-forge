@@ -30,7 +30,8 @@ Author commands:
   revert <series> <promotion-id>    Revert a promotion transaction
   help                              Show this help
 
-<series> may be a series name under your novels directory or its full path.
+<series> may be its full path, or a folder name found in your novels
+directory or beside the directory you are standing in.
 EOF
 }
 
@@ -40,17 +41,35 @@ fail() {
   return 1
 }
 
+series_dir_is_series() {
+  [[ -d "$1" && -f "${1}/SERIES.yaml" ]]
+}
+
 resolve_series() {
-  local requested="$1"
+  local requested="${1%/}"
+  local searched=""
 
-  case "$requested" in
-    /*) NF_CLI_SERIES_DIR="${requested%/}" ;;
-    *) NF_CLI_SERIES_DIR="${NF_NOVELS_DIR}/${requested%/}" ;;
-  esac
+  if [[ "$requested" == /* ]]; then
+    NF_CLI_SERIES_DIR="$requested"
+    searched="$requested"
+  else
+    # A bare name is looked for under the configured novels directory first,
+    # then beside the author's current directory, because an author standing in
+    # their novels folder reasonably expects the folder they can see to resolve.
+    NF_CLI_SERIES_DIR="${NF_NOVELS_DIR}/${requested}"
+    searched="${NF_NOVELS_DIR}/${requested}"
+    if ! series_dir_is_series "$NF_CLI_SERIES_DIR"; then
+      if series_dir_is_series "${PWD}/${requested}"; then
+        NF_CLI_SERIES_DIR="${PWD}/${requested}"
+      else
+        searched="${searched} and ${PWD}/${requested}"
+      fi
+    fi
+  fi
 
-  if [[ ! -d "$NF_CLI_SERIES_DIR" || ! -f "${NF_CLI_SERIES_DIR}/SERIES.yaml" ]]; then
-    fail "'${requested}' is not a Novel Forge series." \
-      "Use the series folder name shown in your novels directory."
+  if ! series_dir_is_series "$NF_CLI_SERIES_DIR"; then
+    fail "'${requested}' is not a Novel Forge series; looked in ${searched}." \
+      "Use a series folder that contains a SERIES.yaml, or give its full path."
     return 1
   fi
 

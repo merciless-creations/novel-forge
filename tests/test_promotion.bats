@@ -527,3 +527,36 @@ book/manuscript/chapter-01-one.md:100
 book/manuscript/chapter-02-two.md:3
 book/manuscript/chapter-02-two.md:7" ]
 }
+
+@test "a bare series name resolves under the configured novels directory" {
+  printf '%s\n' 'name: Test Series' > "${NF_SERIES_DIR}/SERIES.yaml"
+  install_flat_cli
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" "$NF_INSTALLED_CLI" findings test-series
+
+  [ "$status" -eq 0 ]
+}
+
+@test "a bare series name resolves beside the author's current directory" {
+  printf '%s\n' 'name: Test Series' > "${NF_SERIES_DIR}/SERIES.yaml"
+  install_flat_cli
+  local elsewhere="${NF_TEST_TMP}/elsewhere"
+  mkdir -p "$elsewhere"
+
+  cd "$NF_NOVELS_DIR"
+  run env HOME="$HOME" NF_NOVELS_DIR="$elsewhere" "$NF_INSTALLED_CLI" findings test-series
+
+  [ "$status" -eq 0 ]
+}
+
+@test "an unresolvable series names every directory that was searched" {
+  install_flat_cli
+  local elsewhere="${NF_TEST_TMP}/elsewhere"
+  mkdir -p "$elsewhere"
+
+  cd "$elsewhere"
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" "$NF_INSTALLED_CLI" findings absent-series
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"${NF_NOVELS_DIR}/absent-series"* ]]
+  [[ "$output" == *"${elsewhere}/absent-series"* ]]
+}
