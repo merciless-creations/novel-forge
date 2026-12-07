@@ -113,13 +113,18 @@ func ManuscriptFiles(input string, manifest Manifest) ([]string, error) {
 }
 
 func pathWithinDeclaredManuscript(path string, manifest Manifest) bool {
+	_, found := BookForManuscript(path, manifest)
+	return found
+}
+
+func BookForManuscript(path string, manifest Manifest) (Book, bool) {
 	cleanPath := filepath.Clean(path)
 	for _, book := range manifest.Books {
 		directory := filepath.Clean(filepath.Join(manifest.Root, filepath.FromSlash(book.Path), filepath.FromSlash(book.Manuscript)))
 		relative, err := filepath.Rel(directory, cleanPath)
 		if err == nil && relative != ".." && !filepath.IsAbs(relative) && relative != "." && len(relative) >= 3 && relative[:3] != ".."+string(filepath.Separator) {
-			return true
+			return book, true
 		}
 	}
-	return false
+	return Book{}, false
 }

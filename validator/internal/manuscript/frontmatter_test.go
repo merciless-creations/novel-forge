@@ -33,7 +33,7 @@ func Test_Parse_reports_front_matter_invariants(t *testing.T) {
 				t.Fatalf("read fixture: %v", readErr)
 			}
 
-			_, problems := manuscript.Parse(test.path, data, constraints)
+			_, problems := manuscript.Parse(test.path, data, manuscript.FrontMatterPolicy{Constraints: constraints, RequirePart: true})
 
 			if len(problems) != len(test.wantRules) {
 				t.Fatalf("problems = %#v, want rules %#v", problems, test.wantRules)
@@ -53,7 +53,7 @@ func Test_Parse_reports_malformed_yaml_location(t *testing.T) {
 		t.Fatalf("read fixture: %v", err)
 	}
 
-	_, problems := manuscript.Parse("chapter-02-malformed.md", data, nil)
+	_, problems := manuscript.Parse("chapter-02-malformed.md", data, manuscript.FrontMatterPolicy{})
 
 	if len(problems) != 1 || problems[0].Line != 2 || problems[0].Column != 1 {
 		t.Fatalf("problems = %#v", problems)

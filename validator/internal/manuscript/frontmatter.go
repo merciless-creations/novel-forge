@@ -13,9 +13,14 @@ import (
 
 var chapterFilename = regexp.MustCompile(`^chapter-([0-9]{2})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$`)
 
-var requiredFields = []string{"title", "chapter", "story", "series", "part", "pov", "word_count", "status"}
+var requiredFields = []string{"title", "chapter", "story", "series", "pov", "word_count", "status"}
 
-func Parse(path string, data []byte, constraints map[string][]string) (Chapter, []Problem) {
+type FrontMatterPolicy struct {
+	Constraints map[string][]string
+	RequirePart bool
+}
+
+func Parse(path string, data []byte, policy FrontMatterPolicy) (Chapter, []Problem) {
 	chapter := Chapter{Path: path}
 	frontMatter, body, bodyLine, err := splitFrontMatter(data)
 	if err != nil {
@@ -28,7 +33,7 @@ func Parse(path string, data []byte, constraints map[string][]string) (Chapter, 
 		line := yamlErrorLine(err) + 1
 		return chapter, []Problem{{Rule: "frontmatter.malformed", Line: line, Column: 1, Matched: filepath.Base(path), Message: err.Error()}}
 	}
-	problems := validateFields(document, constraints)
+	problems := validateFields(document, policy)
 	assignChapterFields(&chapter, document)
 	problems = append(problems, validateFilename(path, chapter, document)...)
 	sort.SliceStable(problems, func(i, j int) bool {
@@ -54,7 +59,7 @@ func splitFrontMatter(data []byte) ([]byte, string, int, error) {
 	return nil, "", 0, fmt.Errorf("front matter has no closing --- delimiter")
 }
 
-func validateFields(document *yamlmini.Node, constraints map[string][]string) []Problem {
+func validateFields(document *yamlmini.Node, policy FrontMatterPolicy) []Problem {
 	problems := make([]Problem, 0)
 	for _, field := range requiredFields {
 		if _, found := document.Field(field); !found {
@@ -64,8 +69,14 @@ func validateFields(document *yamlmini.Node, constraints map[string][]string) []
 			})
 		}
 	}
-	fields := make([]string, 0, len(constraints))
-	for field := range constraints {
+	if _, found := document.Field("part"); policy.RequirePart && !found {
+		problems = append(problems, Problem{
+			Rule: "frontmatter.required", Line: 1, Column: 1, Matched: "part",
+			Message: "required front matter field \"part\" is absent",
+		})
+	}
+	fields := make([]string, 0, len(policy.Constraints))
+	for field := range policy.Constraints {
 		fields = append(fields, field)
 	}
 	sort.Strings(fields)
@@ -74,10 +85,10 @@ func validateFields(document *yamlmini.Node, constraints map[string][]string) []
 		if !found || valueNode.Kind != yamlmini.Scalar {
 			continue
 		}
-		if !contains(constraints[field], valueNode.Value) {
+		if !contains(policy.Constraints[field], valueNode.Value) {
 			problems = append(problems, Problem{
 				Rule: "frontmatter.enum", Line: valueNode.Line + 1, Column: 1, Matched: valueNode.Value,
-				Message: fmt.Sprintf("front matter field %q must be one of: %s", field, strings.Join(constraints[field], ", ")),
+				Message: fmt.Sprintf("front matter field %q must be one of: %s", field, strings.Join(policy.Constraints[field], ", ")),
 			})
 		}
 	}

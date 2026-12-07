@@ -25,6 +25,12 @@ type Book struct {
 	Manuscript string
 }
 
+// UsesParts derives the series convention from the documented <part>/<book>
+// path instead of adding a second manifest setting that could disagree.
+func (b Book) UsesParts() bool {
+	return len(strings.FieldsFunc(b.Path, func(r rune) bool { return r == '/' || r == '\\' })) > 1
+}
+
 type Manifest struct {
 	Root       string
 	SeriesName string

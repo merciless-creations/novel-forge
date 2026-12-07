@@ -63,7 +63,12 @@ func RunReport(input string, config Config, registry *rules.Registry) (Result, e
 	result := Result{ExcludedRules: excluded}
 	chapters := make([]manuscript.Chapter, 0, len(paths))
 	for _, path := range paths {
-		chapter, malformed, chapterResult, err := validateChapter(path, root, constraints, terms, active, names, namesAvailable, config, collector)
+		book, found := series.BookForManuscript(path, inspection.Manifest)
+		if !found {
+			return Result{}, fmt.Errorf("resolve manifest book for manuscript %s", path)
+		}
+		policy := manuscript.FrontMatterPolicy{Constraints: constraints, RequirePart: book.UsesParts()}
+		chapter, malformed, chapterResult, err := validateChapter(path, root, policy, terms, active, names, namesAvailable, config, collector)
 		if err != nil {
 			return Result{}, err
 		}
@@ -84,7 +89,7 @@ func RunReport(input string, config Config, registry *rules.Registry) (Result, e
 	return result, nil
 }
 
-func validateChapter(path, root string, constraints map[string][]string, terms []canon.Term, active []rules.Rule, names []string, namesAvailable bool, config Config, collector *findingCollector) (manuscript.Chapter, bool, Result, error) {
+func validateChapter(path, root string, policy manuscript.FrontMatterPolicy, terms []canon.Term, active []rules.Rule, names []string, namesAvailable bool, config Config, collector *findingCollector) (manuscript.Chapter, bool, Result, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return manuscript.Chapter{}, false, Result{}, fmt.Errorf("read manuscript %s: %w", path, err)
@@ -94,7 +99,7 @@ func validateChapter(path, root string, constraints map[string][]string, terms [
 		return manuscript.Chapter{}, false, Result{}, fmt.Errorf("resolve manuscript path: %w", err)
 	}
 	relative = filepath.ToSlash(relative)
-	chapter, problems := manuscript.Parse(relative, data, constraints)
+	chapter, problems := manuscript.Parse(relative, data, policy)
 	malformed := false
 	for _, problem := range problems {
 		collector.add(problem.Rule, relative, problem.Line, problem.Column, problem.Matched, problem.Message, problem.Message, "")

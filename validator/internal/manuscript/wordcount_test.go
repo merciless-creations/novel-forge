@@ -33,7 +33,7 @@ func Test_Parse_extracts_body_without_front_matter(t *testing.T) {
 		t.Fatalf("read fixture: %v", err)
 	}
 
-	chapter, problems := manuscript.Parse("chapter-01-valid.md", data, nil)
+	chapter, problems := manuscript.Parse("chapter-01-valid.md", data, manuscript.FrontMatterPolicy{})
 
 	if len(problems) != 0 {
 		t.Fatalf("problems = %#v", problems)
