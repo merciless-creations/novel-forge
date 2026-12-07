@@ -19,21 +19,37 @@ case "${1:-}" in
       echo '1 credentials'
     fi
     ;;
+  models)
+    echo 'opencode/free-model'
+    if [[ "${NF_E2E_REVIEW_MODE:-success}" != missing-provider ]]; then
+      echo 'fixture-provider/fixture-model'
+    fi
+    ;;
   run)
     if [[ "${NF_E2E_REVIEW_MODE:-success}" == missing-provider ]]; then
       echo 'No provider configured' >&2
       exit 1
     fi
     fixture=""
+    model=""
     shift
     while [[ $# -gt 0 ]]; do
       if [[ "$1" == --file ]]; then
         fixture="$2"
         shift 2
+      elif [[ "$1" == --model ]]; then
+        model="$2"
+        shift 2
       else
         shift
       fi
     done
+    case "$model" in
+      ''|opencode/*)
+        echo 'review must name a credential-backed model, not a free built-in' >&2
+        exit 4
+        ;;
+    esac
     [[ -f "$fixture" && "$fixture" == */fixtures/review/chapter.md ]] || {
       echo 'bundled review fixture was not supplied' >&2
       exit 3

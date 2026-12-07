@@ -4,6 +4,9 @@ case "${1:-}" in
   auth)
     printf '%s\n' '[{"provider":"fixture"}]'
     ;;
+  models)
+    printf '%s\n' 'opencode/free-model' 'fixture/deterministic'
+    ;;
   run)
     printf '%s\n' '{"type":"text","part":{"text":"NOVEL_FORGE_REVIEW_RESULT {\"provider\":\"fixture\",\"model\":\"deterministic\",\"findings\":[{\"severity\":\"warning\"}]}"}}'
     ;;
