@@ -16,6 +16,7 @@
 #   missing_observed_text  observed text is empty
 #   missing_canon_source   justifying canon source is empty
 #   finding_not_found      resolution names no staged finding
+#   invalid_utf8_field     a JSON field is not valid UTF-8
 
 # shellcheck disable=SC2034
 
@@ -94,6 +95,14 @@ nf_finding_validate() {
     NF_FINDING_FAIL_REASON="missing_observed_text"
   elif [[ -z "$NF_FINDING_CANON_SOURCE" ]]; then
     NF_FINDING_FAIL_REASON="missing_canon_source"
+  elif ! nf_utf8_valid "$NF_FINDING_RULE_ID" ||
+       ! nf_utf8_valid "$NF_FINDING_SEVERITY" ||
+       ! nf_utf8_valid "$NF_FINDING_TARGET_PATH" ||
+       ! nf_utf8_valid "$NF_FINDING_LOCATION" ||
+       ! nf_utf8_valid "$NF_FINDING_OBSERVED_TEXT" ||
+       ! nf_utf8_valid "$NF_FINDING_PROPOSED_REPLACEMENT" ||
+       ! nf_utf8_valid "$NF_FINDING_CANON_SOURCE"; then
+    NF_FINDING_FAIL_REASON="invalid_utf8_field"
   else
     return 0
   fi
@@ -141,6 +150,10 @@ nf_mark_finding_resolved() {
   local finding_path resolution_path temporary
 
   NF_FINDING_FAIL_REASON=""
+  if ! nf_utf8_valid "$finding_id" || ! nf_utf8_valid "$resolution_reference"; then
+    NF_FINDING_FAIL_REASON="invalid_utf8_field"
+    return 1
+  fi
   finding_path="${staging_dir}/findings/${finding_id}.json"
   if [[ ! -f "$finding_path" ]]; then
     NF_FINDING_FAIL_REASON="finding_not_found"

@@ -63,6 +63,18 @@ append_transition() {
   [[ "$(nf_manifest_field "$ledger" timestamp)" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
 }
 
+@test "a transition containing invalid UTF-8 is rejected before the ledger changes" {
+  local ledger="${NF_SERIES_DIR}/.forge/lifecycle.jsonl"
+  local before
+  before="$(nf_sha256 "$ledger")"
+
+  if append_transition $'book/broken-\xe2.md' "abc123" "imported" "accepted"; then
+    false
+  fi
+  [ "$NF_LEDGER_FAIL_REASON" = "invalid_utf8_field" ]
+  [ "$(nf_sha256 "$ledger")" = "$before" ]
+}
+
 @test "latest lookup returns the newest entry for one path" {
   append_transition "book/manuscript/chapter-01.md" "first" "imported" "proposed"
   append_transition "book/manuscript/chapter-02.md" "other" "imported" "accepted"

@@ -656,6 +656,10 @@ nf_promotion_write_audit() {
   local timestamp target prior new finding supersedes
 
   audit="${audit_dir}/$(basename "$transaction").jsonl"
+  nf_ledger_require_utf8 "$(basename "$transaction")" "$identifier" || return 1
+  while IFS='|' read -r target prior new finding supersedes; do
+    nf_ledger_require_utf8 "$target" "$prior" "$new" || return 1
+  done < "${transaction}/work.tsv"
   mkdir -p "$audit_dir" || return 1
   timestamp="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
   : > "$audit"

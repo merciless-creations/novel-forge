@@ -39,6 +39,18 @@ nf_ledger_json_escape() {
   printf '%s' "$value"
 }
 
+nf_ledger_require_utf8() {
+  local value
+
+  for value in "$@"; do
+    if ! nf_utf8_valid "$value"; then
+      NF_LEDGER_FAIL_REASON="invalid_utf8_field"
+      NF_LEDGER_FAIL_DETAIL="a lifecycle JSON field is not valid UTF-8"
+      return 1
+    fi
+  done
+}
+
 nf_ledger_json_value() {
   local line="$1"
   local key="$2"
@@ -244,6 +256,10 @@ nf_ledger_append() {
 
   NF_LEDGER_FAIL_REASON=""
   NF_LEDGER_FAIL_DETAIL=""
+  nf_ledger_require_utf8 "$NF_LEDGER_DOCUMENT_PATH" "$NF_LEDGER_CONTENT_HASH" \
+    "$NF_LEDGER_PRIOR_STATE" "$NF_LEDGER_NEW_STATE" "$NF_LEDGER_ACTOR" \
+    "$NF_LEDGER_CONFIRMATION_REF" "$NF_LEDGER_TRANSACTION_ID" \
+    "$NF_LEDGER_SOURCE_ARTEFACT" "$NF_LEDGER_SUPERSEDED_BY" || return 1
   nf_ledger_init_series "$series_dir" || return 1
 
   if [[ -z "$NF_LEDGER_DOCUMENT_PATH" || -z "$NF_LEDGER_CONTENT_HASH" ||
@@ -269,6 +285,9 @@ nf_ledger_append_rejected() {
   local ledger="${series_dir}/.forge/lifecycle.jsonl"
   local timestamp
 
+  NF_LEDGER_FAIL_REASON=""
+  NF_LEDGER_FAIL_DETAIL=""
+  nf_ledger_require_utf8 "$document_path" "$actor" "$reason" || return 1
   nf_ledger_init_series "$series_dir" || return 1
   timestamp="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
   printf '{"path":"%s","content_hash":"","prior_state":"","new_state":"","timestamp":"%s","actor":"%s","confirmation_ref":"","transaction_id":"","source_artefact":"","superseded_by":"","outcome":"rejected","reason":"%s","supported_operation":"promotion"}\n' \

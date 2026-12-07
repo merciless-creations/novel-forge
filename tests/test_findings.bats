@@ -109,6 +109,17 @@ finding_ids_for_adverbs() {
   [ "$output" = "False" ]
 }
 
+@test "a finding containing invalid UTF-8 is rejected before JSON is written" {
+  local staging="${NF_NOVELS_DIR}/series/.forge/staging"
+  NF_FINDING_OBSERVED_TEXT=$'broken-\xe2'
+
+  if nf_write_finding "$staging"; then
+    false
+  fi
+  [ "$NF_FINDING_FAIL_REASON" = "invalid_utf8_field" ]
+  [ ! -d "${staging}/findings" ]
+}
+
 @test "accepting a proposal records a resolved marker beside the staged finding" {
   local staging="${NF_NOVELS_DIR}/series/.forge/staging"
   nf_write_finding "$staging"
