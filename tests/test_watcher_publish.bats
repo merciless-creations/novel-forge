@@ -93,7 +93,7 @@ teardown() {
   job="$(nf_ready_jobs | head -1)"
   wrapped="${job}/untrusted/CHAPTER.DOCX.untrusted.txt"
   finding="$(find "${job}/findings" -maxdepth 1 -type f -name '*.json' -print -quit)"
-  manifest_entry="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["entries"][0])' "${job}/manifest.json")"
+  manifest_entry="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["entries"][0])' "${job}/manifest.json")"
   [ "$NF_DROP_EXTENSION" = "docx" ]
   [ "$(nf_manifest_field "${job}/manifest.json" source_extension)" = "docx" ]
   [ "$manifest_entry" = "CHAPTER.DOCX" ]

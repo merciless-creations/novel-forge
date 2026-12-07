@@ -335,7 +335,7 @@ teardown() {
   [ "$(nf_manifest_field "$manifest" reason)" = "None" ]
   [ "$(nf_manifest_field "$manifest" duplicate_of)" = "None" ]
 
-  run python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["entries"]))' "$manifest"
+  run python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1], encoding="utf-8"))["entries"]))' "$manifest"
   [ "$output" = "3" ]
 }
 

@@ -104,7 +104,7 @@ finding_ids_for_adverbs() {
 
   nf_write_finding "$staging"
 
-  run python3 -c 'import json,sys; print("proposed_replacement" in json.load(open(sys.argv[1])))' "$NF_FINDING_PATH"
+  run python3 -c 'import json,sys; print("proposed_replacement" in json.load(open(sys.argv[1], encoding="utf-8")))' "$NF_FINDING_PATH"
   [ "$status" -eq 0 ]
   [ "$output" = "False" ]
 }
