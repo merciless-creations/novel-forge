@@ -497,3 +497,33 @@ RUNNER
   [[ "$NF_PROMOTION_FAIL_DETAIL" == *"$second_transaction"* ]]
   grep -q 'second' "${NF_SERIES_DIR}/canon/shared.md"
 }
+
+stage_finding() {
+  NF_FINDING_RULE_ID="prose.adverb"
+  NF_FINDING_SEVERITY="note"
+  NF_FINDING_TARGET_PATH="$1"
+  NF_FINDING_LOCATION="line $2"
+  NF_FINDING_OBSERVED_TEXT="$3"
+  NF_FINDING_PROPOSED_REPLACEMENT=""
+  NF_FINDING_CANON_SOURCE="canon/characters.md"
+  nf_write_finding "${NF_SERIES_DIR}/.forge/staging"
+}
+
+@test "findings are listed in the order they appear in the manuscript" {
+  stage_finding "book/manuscript/chapter-02-two.md" 7 "quickly"
+  stage_finding "book/manuscript/chapter-01-one.md" 100 "softly"
+  stage_finding "book/manuscript/chapter-02-two.md" 3 "gently"
+  stage_finding "book/manuscript/chapter-01-one.md" 9 "sadly"
+
+  printf '%s\n' 'name: Test Series' > "${NF_SERIES_DIR}/SERIES.yaml"
+  install_flat_cli
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" "$NF_INSTALLED_CLI" findings "$NF_SERIES_DIR"
+
+  [ "$status" -eq 0 ]
+  local listed
+  listed="$(printf '%s\n' "$output" | sed -n 's/.*\] \(.*\) (line \([0-9]*\))$/\1:\2/p')"
+  [ "$listed" = "book/manuscript/chapter-01-one.md:9
+book/manuscript/chapter-01-one.md:100
+book/manuscript/chapter-02-two.md:3
+book/manuscript/chapter-02-two.md:7" ]
+}

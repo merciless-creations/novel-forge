@@ -70,9 +70,24 @@ finding_value() {
   nf_ledger_json_value "$document" "$key"
 }
 
+finding_line_number() {
+  local location="$1"
+  local digits
+
+  digits="${location#"${location%%[0-9]*}"}"
+  digits="${digits%%[^0-9]*}"
+  printf '%s' "${digits:-0}"
+}
+
+# An author works through a chapter from the top, so this lists findings in the
+# order they appear in the manuscript. Listing the directory gives identifier
+# order instead, and an identifier is a content hash, so one chapter's findings
+# arrive scattered through every other chapter's. At the volume a real import
+# produces -- a six chapter novel measured 268 -- that is not a work queue.
 list_findings() {
   local series="$1"
-  local directory path identifier severity target location count=0
+  local directory path document identifier severity target location
+  local collected="" count=0
 
   resolve_series "$series" || return 1
   directory="${NF_CLI_SERIES_DIR}/.forge/staging/findings"
@@ -83,21 +98,30 @@ list_findings() {
 
   while IFS= read -r path; do
     [[ "$path" != *.resolved.json ]] || continue
-    identifier="$(finding_value "$path" identifier)" || continue
+    document="$(tr '\n' ' ' < "$path")" || continue
+    identifier="$(nf_ledger_json_value "$document" identifier)" || continue
     [[ ! -f "${directory}/${identifier}.resolved.json" ]] || continue
-    severity="$(finding_value "$path" severity)" || continue
-    target="$(finding_value "$path" target_path)" || continue
-    location="$(finding_value "$path" location)" || continue
-    printf '%s  [%s] %s (%s)\n' "$identifier" "$severity" "$target" "$location"
+    severity="$(nf_ledger_json_value "$document" severity)" || continue
+    target="$(nf_ledger_json_value "$document" target_path)" || continue
+    location="$(nf_ledger_json_value "$document" location)" || continue
+    collected="${collected}${target//$'\n'/ }	$(finding_line_number "$location")	${identifier}	${severity}	${location//$'\n'/ }
+"
     count=$((count + 1))
-  done < <(find "$directory" -maxdepth 1 -type f -name '*.json' -print | LC_ALL=C sort)
+  done < <(find "$directory" -maxdepth 1 -type f -name '*.json' -print)
 
   if [[ $count -eq 0 ]]; then
     printf 'No open findings for %s.\n' "$(basename "$NF_CLI_SERIES_DIR")"
-  else
-    printf '\n%d open finding(s). Use "novel-forge finding %s <finding-id>" for details.\n' \
-      "$count" "$series"
+    return 0
   fi
+
+  printf '%s' "$collected" \
+    | LC_ALL=C sort -t'	' -k1,1 -k2,2n -k3,3 \
+    | while IFS='	' read -r target _line identifier severity location; do
+        printf '%s  [%s] %s (%s)\n' "$identifier" "$severity" "$target" "$location"
+      done
+
+  printf '\n%d open finding(s). Use "novel-forge finding %s <finding-id>" for details.\n' \
+    "$count" "$series"
 }
 
 show_finding() {
