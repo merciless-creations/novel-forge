@@ -68,6 +68,13 @@ func parseBlock(lines []sourceLine, start, indent int) (*Node, int, error) {
 	if strings.HasPrefix(lines[start].text, "- ") || lines[start].text == "-" {
 		return parseSequence(lines, start, indent)
 	}
+	if strings.HasPrefix(lines[start].text, "{") {
+		return nil, start, fmt.Errorf("line %d: flow mappings are not supported", lines[start].number)
+	}
+	if strings.HasPrefix(lines[start].text, "[") {
+		node, err := scalar(lines[start].text, lines[start].number)
+		return node, start + 1, err
+	}
 	return parseMapping(lines, start, indent)
 }
 
@@ -108,6 +115,9 @@ func parseSequence(lines []sourceLine, start, indent int) (*Node, int, error) {
 			node.Sequence = append(node.Sequence, child)
 			index = next
 			continue
+		}
+		if strings.HasPrefix(rest, "{") {
+			return nil, index, fmt.Errorf("line %d: flow mappings are not supported", lines[index].number)
 		}
 		if strings.Contains(rest, ":") {
 			item, next, err := parseSequenceMapping(lines, index, indent, rest)

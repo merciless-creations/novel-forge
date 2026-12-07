@@ -61,8 +61,11 @@ func scalar(raw string, line int) (*Node, error) {
 	if value == "{}" {
 		return &Node{Kind: Mapping, Line: line, Mapping: make(map[string]*Node)}, nil
 	}
-	if value == "[]" {
-		return &Node{Kind: Sequence, Line: line}, nil
+	if strings.HasPrefix(value, "{") {
+		return nil, fmt.Errorf("line %d: flow mappings are not supported", line)
+	}
+	if strings.HasPrefix(value, "[") {
+		return parseFlowSequence(value, line)
 	}
 	if len(value) >= 2 && ((value[0] == '"' && value[len(value)-1] == '"') || (value[0] == '\'' && value[len(value)-1] == '\'')) {
 		if value[0] == '\'' {
