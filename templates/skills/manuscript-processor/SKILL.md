@@ -137,6 +137,8 @@ status: "imported"
 
 Omit `part` only when the series does not use parts. A new external manuscript is always `imported`: it is untrusted and not authoritative. Never set it to `accepted`; only promotion may do that after explicit author confirmation.
 
+`word_count` must equal the validator's count exactly, not your estimate of it. The validator counts a word as a run of letters or digits, keeping an apostrophe or hyphen inside a word only when letters or digits sit on both sides of it, so an em-dash between two words separates them and a possessive does not. Your estimate will drift from this by a few words on a chapter-length body, and a word count that differs by even one is an invariant violation that refuses promotion. Write your best count, run `novel-forge-validator <series-dir>`, and correct `word_count` to the computed value it reports before you report the import finished.
+
 Name staged chapter files `chapter-NN-slug-from-title.md`. Record each intended repository-relative target in `report.md`, but do not write that target.
 
 ---
