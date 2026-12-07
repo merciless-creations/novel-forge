@@ -106,7 +106,7 @@ func validateChapter(path, root string, constraints map[string][]string, terms [
 		return chapter, true, Result{}, nil
 	}
 	if problem := manuscript.WordCountProblem(chapter, config.WordCountTolerance); problem != nil {
-		collector.add(problem.Rule, relative, problem.Line, problem.Column, problem.Matched, problem.Message, chapter.Body, "")
+		collector.add(problem.Rule, relative, problem.Line, problem.Column, problem.Matched, problem.Message, problem.Message, "")
 	}
 	for _, discrepancy := range canon.Match(chapter.Body, terms) {
 		collector.add(
