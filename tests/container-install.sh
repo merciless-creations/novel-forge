@@ -29,6 +29,10 @@ note() { echo "${YELLOW}note${NC} $1"; }
 fail() { echo "${RED}FAIL${NC} $1"; FAILURES=$((FAILURES + 1)); }
 
 cleanup() {
+  if [[ -n "${NF_CONTAINER_KEEP:-}" ]]; then
+    note "keeping diagnostic container: ${CONTAINER}"
+    return 0
+  fi
   docker rm --force "$CONTAINER" > /dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -133,10 +137,12 @@ copy_repo() {
 }
 
 stage_validator_artifact() {
-  # Novel Forge publishes no release yet, so the pinned download URL 404s. The
-  # binary is built from the source in this very checkout and injected through
-  # the same local-artefact path setup already supports, so the install still
-  # exercises checksum verification rather than skipping the validator.
+  # The binary is built from the source in this very checkout rather than
+  # downloaded, so the test describes the commit under test instead of whatever
+  # was last released. Any commit that changes validator source moves the pins
+  # ahead of the published release, and a download would then fetch the wrong
+  # binary or none at all. Injection goes through the same local-artefact path
+  # setup already supports, so checksum verification still runs.
   echo "Building the manuscript validator for the container..."
   local version
   version="$(grep '^NF_VALIDATOR_VERSION=' "${REPO_ROOT}/pins.env" | cut -d= -f2)"
@@ -166,12 +172,43 @@ nf_sha256_of() {
     shasum -a 256 "$1" | awk '{print $1}'
 }
 
+stage_provider_credential() {
+  [[ "$EXPECT" == verified ]] || return 0
+
+  # A missing credential here is a hard stop rather than a fallback to the
+  # unverified path. Falling back would turn "prove the install completes" into
+  # "prove the install refuses", pass, and report a result for a run that never
+  # happened.
+  local auth="${NF_CONTAINER_AUTH_FILE:-}"
+  if [[ -z "$auth" ]]; then
+    fail "NF_CONTAINER_EXPECT=verified needs NF_CONTAINER_AUTH_FILE set to an opencode auth.json"
+    exit 1
+  fi
+  if [[ ! -r "$auth" ]]; then
+    fail "cannot read the provider credential at ${auth}"
+    exit 1
+  fi
+
+  echo "Staging a provider credential so review verification can run..."
+
+  # The directory tree is created as the author rather than by root, because a
+  # root-owned ~/.local stops OpenCode creating its own state directory later
+  # and the install fails for a reason that has nothing to do with the product.
+  as_novelist 'mkdir -p ~/.local/share/opencode && chmod 700 ~/.local/share/opencode'
+  docker cp "$auth" \
+    "${CONTAINER}:/home/novelist/.local/share/opencode/auth.json" > /dev/null
+  in_container chown novelist:novelist \
+    /home/novelist/.local/share/opencode/auth.json
+  in_container chmod 0600 /home/novelist/.local/share/opencode/auth.json
+}
+
 main() {
   require_docker
   build_image
   start_container
   copy_repo
   stage_validator_artifact
+  stage_provider_credential
 
   echo ""
   echo "Running setup.sh end to end (optional components declined)..."
