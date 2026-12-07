@@ -297,8 +297,9 @@ cross-session editorial recall when selected.
 
 ### The `novel-forge` Command
 
-Installed to `~/.local/bin/novel-forge`. `<series>` is either a series name
-under your novels directory or a full path.
+Installed to `~/.local/bin/novel-forge`. `<series>` is a full path, or a folder
+name found in your novels directory or beside the directory you are standing in.
+When a name matches neither, the error names both places it looked.
 
 | Command | What it does |
 |---------|--------------|
