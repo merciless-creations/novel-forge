@@ -460,7 +460,14 @@ nf_stub_unzip_entries() {
   local filename_hex="62726f6b656e2de22e6d64"
   local escaped_name="hex:${filename_hex}"
   local filename=$'broken-\xe2.md'
-  nf_drop_file_with_hex_name "$filename_hex" "text"
+  local created=0
+  nf_drop_file_with_hex_name "$filename_hex" "text" || created=$?
+
+  if [ "$created" -eq 3 ]; then
+    [ ! -e "${NF_DROPZONE}/${filename}" ]
+    return 0
+  fi
+  [ "$created" -eq 0 ]
 
   nf_process_drop "${NF_DROPZONE}/${filename}"
 

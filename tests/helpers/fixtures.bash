@@ -99,12 +99,28 @@ nf_drop_file() {
   printf '%s\n' "$content" > "${NF_DROPZONE}/${filename}"
 }
 
+# Returns 3, rather than failing, when the filesystem refuses the byte sequence
+# outright. APFS enforces UTF-8 filenames and rejects these names with EILSEQ,
+# so a caller has to tell that platform limit apart from a broken fixture.
 nf_drop_file_with_hex_name() {
   local filename_hex="$1"
   local content="${2:-placeholder content}"
 
   mkdir -p "$NF_DROPZONE"
   NF_FIXTURE_NAME_HEX="$filename_hex" NF_FIXTURE_CONTENT="$content" \
-    NF_FIXTURE_DROPZONE="$NF_DROPZONE" python3 -c \
-    'import os; path = os.path.join(os.fsencode(os.environ["NF_FIXTURE_DROPZONE"]), bytes.fromhex(os.environ["NF_FIXTURE_NAME_HEX"])); open(path, "wb").write(os.environ["NF_FIXTURE_CONTENT"].encode("utf-8") + b"\n")'
+    NF_FIXTURE_DROPZONE="$NF_DROPZONE" python3 -c '
+import errno, os, sys
+
+path = os.path.join(
+    os.fsencode(os.environ["NF_FIXTURE_DROPZONE"]),
+    bytes.fromhex(os.environ["NF_FIXTURE_NAME_HEX"]),
+)
+try:
+    with open(path, "wb") as handle:
+        handle.write(os.environ["NF_FIXTURE_CONTENT"].encode("utf-8") + b"\n")
+except OSError as error:
+    if error.errno == errno.EILSEQ:
+        sys.exit(3)
+    raise
+'
 }
