@@ -184,51 +184,56 @@ main() {
 
   # Everything before review verification must have actually happened,
   # whichever way the run ended.
-  assert_dir  /home/novelist/novels "the novels repository was created"
-  assert_dir  /home/novelist/novels/.git "the novels repository is a git repository"
-  assert_file /home/novelist/novels/AGENTS.md "the editorial instructions were deployed"
-  assert_file "/home/novelist/novels/AI Prompt.md" "the prose style rules were deployed"
-  assert_dir  /home/novelist/novels/.inbox/tmp "the intake staging directory exists"
-  assert_dir  /home/novelist/novels/.inbox/ready "the intake ready directory exists"
-  assert_dir  /home/novelist/novels/.inbox/quarantine "the intake quarantine directory exists"
-  assert_file /home/novelist/.local/bin/novel-forge-watcher "the watcher launcher was installed"
-  assert_file /home/novelist/novels/.novel-forge/intake.sh "the intake library was deployed"
+  # Only the verified path installs anything. When no provider is signed in
+  # setup refuses during preflight, and asserting that files exist would be
+  # asserting that the refusal failed to refuse.
+  if [[ "$EXPECT" == verified ]]; then
+    assert_dir  /home/novelist/novels "the novels repository was created"
+    assert_dir  /home/novelist/novels/.git "the novels repository is a git repository"
+    assert_file /home/novelist/novels/AGENTS.md "the editorial instructions were deployed"
+    assert_file "/home/novelist/novels/AI Prompt.md" "the prose style rules were deployed"
+    assert_dir  /home/novelist/novels/.inbox/tmp "the intake staging directory exists"
+    assert_dir  /home/novelist/novels/.inbox/ready "the intake ready directory exists"
+    assert_dir  /home/novelist/novels/.inbox/quarantine "the intake quarantine directory exists"
+    assert_file /home/novelist/.local/bin/novel-forge-watcher "the watcher launcher was installed"
+    assert_file /home/novelist/novels/.novel-forge/intake.sh "the intake library was deployed"
 
-  local skill_count
-  skill_count="$(in_container bash -c 'ls -1 /home/novelist/novels/.opencode/skills 2>/dev/null | wc -l' | tr -d '[:space:]')"
-  if [[ "$skill_count" == "7" ]]; then
-    pass "all seven editorial skills were deployed"
-  else
-    fail "all seven editorial skills were deployed (found ${skill_count})"
+    local skill_count
+    skill_count="$(in_container bash -c 'ls -1 /home/novelist/novels/.opencode/skills 2>/dev/null | wc -l' | tr -d '[:space:]')"
+    if [[ "$skill_count" == "7" ]]; then
+      pass "all seven editorial skills were deployed"
+    else
+      fail "all seven editorial skills were deployed (found ${skill_count})"
+    fi
+
+    if in_container bash -c 'ls -1 /home/novelist/novels/.opencode/skills 2>/dev/null' | grep -q '^openspec-'; then
+      fail "contributor tooling stayed out of the author's repository"
+    else
+      pass "contributor tooling stayed out of the author's repository"
+    fi
+
+    local commits
+    commits="$(as_novelist 'git -C ~/novels rev-list --count HEAD' | tr -d '[:space:]')"
+    if [[ "${commits:-0}" -ge 1 ]]; then
+      pass "the novels repository has an initial commit"
+    else
+      fail "the novels repository has an initial commit (found ${commits})"
+    fi
+
+    assert_file /home/novelist/.config/systemd/user/novel-forge-watcher.service "the watcher unit was written"
+    assert_file /home/novelist/.config/systemd/user/novel-forge-opencode.service "the opencode unit was written"
+    if as_novelist 'systemctl --user is-enabled novel-forge-watcher.service' > /dev/null 2>&1; then
+      pass "the watcher unit was enabled"
+    else
+      fail "the watcher unit was enabled"
+    fi
+
+    # The secret store consolidation: nothing writes credentials to a shell rc.
+    local bashrc
+    bashrc="$(in_container bash -c 'cat /home/novelist/.bashrc 2>/dev/null || true')"
+    assert_absent "$bashrc" "OPENAI_API_KEY" "no API key was written to the shell configuration"
+    assert_absent "$bashrc" "MEM0_API_KEY" "the withdrawn Mem0 credential was not reintroduced"
   fi
-
-  if in_container bash -c 'ls -1 /home/novelist/novels/.opencode/skills 2>/dev/null' | grep -q '^openspec-'; then
-    fail "contributor tooling stayed out of the author's repository"
-  else
-    pass "contributor tooling stayed out of the author's repository"
-  fi
-
-  local commits
-  commits="$(as_novelist 'git -C ~/novels rev-list --count HEAD' | tr -d '[:space:]')"
-  if [[ "${commits:-0}" -ge 1 ]]; then
-    pass "the novels repository has an initial commit"
-  else
-    fail "the novels repository has an initial commit (found ${commits})"
-  fi
-
-  assert_file /home/novelist/.config/systemd/user/novel-forge-watcher.service "the watcher unit was written"
-  assert_file /home/novelist/.config/systemd/user/novel-forge-opencode.service "the opencode unit was written"
-  if as_novelist 'systemctl --user is-enabled novel-forge-watcher.service' > /dev/null 2>&1; then
-    pass "the watcher unit was enabled"
-  else
-    fail "the watcher unit was enabled"
-  fi
-
-  # The secret store consolidation: nothing writes credentials to a shell rc.
-  local bashrc
-  bashrc="$(in_container bash -c 'cat /home/novelist/.bashrc 2>/dev/null || true')"
-  assert_absent "$bashrc" "OPENAI_API_KEY" "no API key was written to the shell configuration"
-  assert_absent "$bashrc" "MEM0_API_KEY" "the withdrawn Mem0 credential was not reintroduced"
 
   # Declined optional components must leave nothing behind.
   if in_container test -d /home/novelist/.local/share/mcp-servers/graphiti; then
@@ -253,15 +258,16 @@ main() {
       assert_file /home/novelist/.config/novel-forge/install-state "the install marker was written"
       ;;
     unverified-review)
-      note "no model provider is configured, so a failed review verification is the expected outcome"
+      note "no model provider is signed in, so setup is expected to refuse this machine"
       if [[ $status -ne 0 ]]; then
-        pass "the install refused to finish without a verified review capability"
+        pass "the install refused a machine with no model provider"
       else
-        fail "the install refused to finish without a verified review capability (exit 0)"
+        fail "the install refused a machine with no model provider (exit 0)"
       fi
-      assert_contains "$output" "no usable model provider" "the failure named the missing provider"
+      assert_contains "$output" "no provider credentials" "the failure named the missing provider"
       assert_contains "$output" "opencode auth login" "the failure stated an actionable next step"
       assert_absent "$output" "Setup complete" "no completion banner was printed"
+      assert_absent "$output" "Novels directory created" "the refusal came before anything was created"
       if in_container test -f /home/novelist/.config/novel-forge/install-state; then
         fail "no install marker claims a version the install never reached"
       else
