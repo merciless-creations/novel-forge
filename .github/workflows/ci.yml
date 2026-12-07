@@ -61,11 +61,11 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends bats
+          sudo apt-get install --yes --no-install-recommends bats pandoc
 
       - name: Install bats (macOS)
         if: runner.os == 'macOS'
-        run: brew install bats-core
+        run: brew install bats-core pandoc
 
       - uses: actions/setup-go@v5
         with:
@@ -101,6 +101,11 @@ jobs:
     # disposable image, so that half stays covered by the bats suites.
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.4"
+          cache: false
 
       - name: Run the installer in a throwaway image
         run: ./tests/run-tests.sh container
