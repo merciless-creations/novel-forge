@@ -260,6 +260,19 @@ nf_file_size() {
   stat -c%s "$1" 2>/dev/null || stat -f%z "$1" 2>/dev/null
 }
 
+# JSON text is UTF-8 by contract. Validate bytes before values from the
+# filesystem or external tools cross into a persisted JSON record.
+nf_utf8_valid() {
+  LC_ALL=C printf '%s' "$1" | iconv -f UTF-8 -t UTF-8 > /dev/null 2>&1
+}
+
+nf_bytes_hex() {
+  local encoded
+
+  encoded="$(LC_ALL=C printf '%s' "$1" | od -An -tx1 | tr -d ' \n')" || return 1
+  printf 'hex:%s' "$encoded"
+}
+
 nf_file_mode() {
   stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"
 }
