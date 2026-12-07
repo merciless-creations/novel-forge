@@ -172,11 +172,33 @@ nf_review_error_is_unreachable() {
      "$normalized" == *"unreachable"* ]]
 }
 
+# Answers configured (0), none (1), or cannot tell (2).
+#
+# `opencode auth list` has no machine-readable mode, so the credential count in
+# its closing summary is the only signal there is. A version that stops
+# printing it must leave the answer unknown rather than report zero: the review
+# attempt is authoritative, and guessing wrong here reports a provider outage
+# as a missing login and sends the author to re-run a command that will not
+# help.
 nf_review_provider_configured() {
-  local auth_file="$1"
+  local output count
 
-  "${NF_OPENCODE}" auth list --format json > "$auth_file" 2>&1 || return 1
-  jq -e 'length > 0' "$auth_file" > /dev/null
+  output="$("${NF_OPENCODE}" auth list 2>&1)" || return 2
+
+  # Two releases, two vocabularies: 1.19 closes with "N credentials" and 2.4
+  # says "No authenticated integrations" when it has none. Only a definite
+  # answer is reported; a third phrasing must fall through to unknown.
+  case "$(printf '%s' "$output" | tr '[:upper:]' '[:lower:]')" in
+    *"no authenticated"*) return 1 ;;
+  esac
+
+  count="$(printf '%s\n' "$output" | tr -d '\r' | sed -n '
+    s/.*[^0-9]\([0-9][0-9]*\) credential.*/\1/p
+    s/^\([0-9][0-9]*\) credential.*/\1/p
+  ' | tail -1)"
+
+  [[ -n "$count" ]] || return 2
+  [[ $((10#$count)) -gt 0 ]]
 }
 
 nf_review_error_is_missing_provider() {
@@ -198,27 +220,33 @@ nf_review_result_json() {
 }
 
 nf_verify_review() {
-  local work_dir auth_file output_file error_file prompt result
+  local work_dir output_file error_file prompt result
   local provider model findings status
 
   work_dir="${TMPDIR:-/tmp}/novel-forge-review.$$"
-  auth_file="${work_dir}/auth.json"
   output_file="${work_dir}/output.jsonl"
   error_file="${work_dir}/error.log"
   mkdir -p "$work_dir"
 
-  local provider_configured=true
-  nf_review_provider_configured "$auth_file" || provider_configured=false
+  local provider_state=0
+  nf_review_provider_configured || provider_state=$?
 
   prompt='Review the attached fixture as fiction using the installed editorial instructions. Return at least one genuine finding for its deliberate violations. End with exactly one line beginning NOVEL_FORGE_REVIEW_RESULT followed by compact JSON with provider, model, and a findings array. Do not include that marker earlier.'
   status=0
-  nf_run_with_timeout "$NF_VERIFICATION_TIMEOUT" \
-    "${NF_OPENCODE}" run --format json --dir "${NF_NOVELS_DIR}" \
-    --file "$NF_REVIEW_FIXTURE" "$prompt" > "$output_file" 2> "$error_file" || status=$?
+  # Changing directory rather than passing --dir: that flag exists in some
+  # OpenCode releases and not others, and a verification step that cannot
+  # survive a routine upgrade of the tool it verifies is worthless. Running a
+  # command somewhere is the shell's job and every version agrees on it.
+  (
+    cd "${NF_NOVELS_DIR}" || exit 1
+    nf_run_with_timeout "$NF_VERIFICATION_TIMEOUT" \
+      "${NF_OPENCODE}" run --format json \
+      --file "$NF_REVIEW_FIXTURE" "$prompt"
+  ) > "$output_file" 2> "$error_file" || status=$?
 
   if [[ $status -ne 0 ]]; then
     result="$(< "$error_file")"
-    if [[ "$provider_configured" == false ]] || nf_review_error_is_missing_provider "$result"; then
+    if [[ $provider_state -eq 1 ]] || nf_review_error_is_missing_provider "$result"; then
       log_error "Review verification failed: OpenCode has no usable model provider configured."
       log_error "Run 'opencode auth login' to complete provider setup, then re-run verification."
       NF_REVIEW_STATUS="failed"
