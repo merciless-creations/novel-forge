@@ -1,0 +1,67 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build and publish (for example v0.9.0)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Publish the manuscript validator
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Pinned for the same reason ShellCheck is: a runner image bump must not
+      # silently change the bytes we publish. The checksums in pins.env were
+      # produced by this toolchain, and the installer refuses anything else.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.4"
+          cache: false
+
+      - name: Resolve the version being released
+        id: version
+        run: |
+          set -euo pipefail
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          version="${tag#v}"
+          pinned="$(awk -F= '$1 == "NF_VALIDATOR_VERSION" { print $2 }' pins.env)"
+          if [[ "$version" != "$pinned" ]]; then
+            echo "Tag ${tag} does not match NF_VALIDATOR_VERSION=${pinned} in pins.env." >&2
+            echo "Run ./tests/update-validator-pins.sh ${version} and commit before tagging." >&2
+            exit 1
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Build every release target
+        run: make -C validator build VERSION="${{ steps.version.outputs.version }}"
+
+      # Without this the project can publish a release that every installer
+      # refuses: the installer verifies the download against pins.env, so an
+      # artefact that disagrees with the pins is worse than no artefact at all.
+      - name: Refuse to publish artefacts the installer would reject
+        run: ./tests/check-validator-pins.sh
+
+      - name: Write the checksum manifest
+        working-directory: validator/dist
+        run: sha256sum novel-forge-validator-* > SHA256SUMS
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "${{ steps.version.outputs.tag }}" \
+            --title "Novel Forge ${{ steps.version.outputs.tag }}" \
+            --generate-notes \
+            validator/dist/*
