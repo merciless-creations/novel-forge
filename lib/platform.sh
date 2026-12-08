@@ -553,11 +553,12 @@ nf_acl_grant_tree_read_write() {
 }
 
 # A single, non-recursive, non-default grant for one existing leaf path
-# (never a directory tree): the OpenCode binary (2.11) and (macOS only) the
-# secret-store env file (2.13) below. A pre-created
-# `.inbox/ready/<job>/processed.json` (Task 2.8) is a third leaf-grant use of
-# this same primitive, built when that task's watcher-side provisioning
-# lands — not added here with no caller of its own.
+# (never a directory tree): the OpenCode binary (2.11), (macOS only) the
+# secret-store env file (2.13), and the pre-created
+# `.inbox/ready/<job>/processed.json` the watcher provisions per job (2.8).
+# That last one is why the write grant is a leaf grant and not a tree grant:
+# the agent must close its own job and must not gain create or write rights
+# anywhere else under `.inbox/`.
 nf_acl_grant_leaf() {
   local path="$1" account="$2" mode="$3"
 
@@ -582,6 +583,10 @@ nf_acl_grant_binary_read_execute() {
 
 nf_acl_grant_file_read_only() {
   nf_acl_grant_leaf "$1" "$2" read_only
+}
+
+nf_acl_grant_file_read_write() {
+  nf_acl_grant_leaf "$1" "$2" read_write
 }
 
 # Walks from dirname(target) up to and including stop_at (defaulting to

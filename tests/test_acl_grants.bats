@@ -274,6 +274,39 @@ account_cannot() {
   account_cannot w "$bin"
 }
 
+@test "a leaf read-write grant lets the account close its own job file" {
+  local job="${NF_WORK}/ready/job-1"
+  mkdir -p "$job"
+  chmod 711 "${NF_WORK}/ready" "$job"
+  local record="${job}/processed.json"
+  : > "$record"
+  chmod 600 "$record"
+
+  nf_acl_grant_file_read_write "$record" "$NF_ACL_TEST_ACCOUNT"
+
+  account_can r "$record"
+  account_can w "$record"
+  sudo -n -u "$NF_ACL_TEST_ACCOUNT" \
+    bash -c "printf '{\"job\":\"job-1\"}' > '$record'"
+  [ "$(cat "$record")" = '{"job":"job-1"}' ]
+}
+
+@test "the job-file grant confers no create or write right on the job directory" {
+  local job="${NF_WORK}/ready/job-2"
+  mkdir -p "$job"
+  chmod 711 "${NF_WORK}/ready"
+  chmod 700 "$job"
+  local record="${job}/processed.json"
+  : > "$record"
+
+  nf_acl_grant_file_read_write "$record" "$NF_ACL_TEST_ACCOUNT"
+
+  account_cannot w "$job"
+  run sudo -n -u "$NF_ACL_TEST_ACCOUNT" touch "${job}/smuggled.md"
+  [ "$status" -ne 0 ]
+  [ ! -e "${job}/smuggled.md" ]
+}
+
 @test "a leaf grant refuses a symlink target" {
   local real="${NF_WORK}/real-binary"
   local link="${NF_WORK}/opencode"

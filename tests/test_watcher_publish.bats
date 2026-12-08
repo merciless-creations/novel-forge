@@ -17,6 +17,7 @@ teardown() {
   export NF_SERVICE_ACCOUNT_NAME
   NF_SERVICE_ACCOUNT_NAME="$(id -un)"
   local granted_path="" granted_account=""
+  declare -F nf_acl_grant_file_read_write > /dev/null
   nf_acl_grant_file_read_write() {
     granted_path="$1"
     granted_account="$2"
@@ -35,6 +36,7 @@ teardown() {
   nf_drop_file "chapter.md" "Chapter text"
   export NF_SERVICE_ACCOUNT_NAME
   NF_SERVICE_ACCOUNT_NAME="$(id -un)"
+  declare -F nf_acl_grant_file_read_write > /dev/null
   nf_acl_grant_file_read_write() {
     return 1
   }
