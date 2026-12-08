@@ -187,6 +187,14 @@ nf_e2e_prepare() {
   # skips this step. The real conversion (stop legacy, install system unit,
   # verify, remove legacy) is covered by lib/migrations.sh's own tests.
   nf_migrate_opencode_service_to_system_account() { :; }
+  # Uninstall's privileged half mirrors the install half stubbed above:
+  # restoring recorded ACLs and withdrawing the service account both need
+  # administrator privilege and the real OS account this harness never
+  # creates, and neither tool exists on every platform this suite runs on.
+  # The artefact removal and content-preservation logic these tests exist
+  # to check stays real.
+  uninstall_restore_protected_metadata() { :; }
+  uninstall_service_account() { :; }
   install_validator() {
     mkdir -p "$(dirname "$NF_VALIDATOR_BIN")"
     printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$NF_VALIDATOR_BIN"
