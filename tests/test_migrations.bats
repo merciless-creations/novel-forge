@@ -940,6 +940,7 @@ nf_migration_test_account_setup() {
 }
 
 @test "migration captures metadata before granting ACLs, preserves content exactly, and converges on rerun" {
+  nf_require_os_account_support
   nf_migration_test_account_setup
   local series="${NF_NOVELS_DIR}/series-a"
   mkdir -p "${series}/canon"
@@ -979,6 +980,7 @@ nf_migration_test_account_setup() {
 }
 
 @test "an ACL grant interrupted partway through converges to full coverage on retry without touching the metadata record" {
+  nf_require_os_account_support
   nf_migration_test_account_setup
   nf_service_account_ensure
   mkdir -p "${NF_NOVELS_DIR}/series-a/canon" "${NF_NOVELS_DIR}/series-b/canon"
@@ -1002,15 +1004,16 @@ nf_migration_test_account_setup() {
   }
   run nf_service_account_apply_acls
   [ "$status" -ne 0 ]
-  ! sudo -n -u "$NF_MIGRATION_TEST_ID" test -w "${NF_NOVELS_DIR}/series-b/.forge/staging/probe" 2> /dev/null
+  run nf_acl_account_can "$NF_MIGRATION_TEST_ID" w "${NF_NOVELS_DIR}/series-b/.forge/staging/probe"
+  [ "$status" -eq 1 ]
 
   eval "$real_sweep"
   run nf_service_account_apply_acls
   [ "$status" -eq 0 ]
 
   touch "${NF_NOVELS_DIR}/series-a/.forge/staging/probe" "${NF_NOVELS_DIR}/series-b/.forge/staging/probe"
-  sudo -n -u "$NF_MIGRATION_TEST_ID" test -w "${NF_NOVELS_DIR}/series-a/.forge/staging/probe"
-  sudo -n -u "$NF_MIGRATION_TEST_ID" test -w "${NF_NOVELS_DIR}/series-b/.forge/staging/probe"
+  nf_acl_account_can "$NF_MIGRATION_TEST_ID" w "${NF_NOVELS_DIR}/series-a/.forge/staging/probe"
+  nf_acl_account_can "$NF_MIGRATION_TEST_ID" w "${NF_NOVELS_DIR}/series-b/.forge/staging/probe"
 
   # Task 11.14: the metadata record captured before either apply_acls call
   # is neither lost nor duplicated by the ACL step itself.

@@ -60,8 +60,13 @@ teardown() {
 }
 
 account_can() {
-  local flag="$1" path="$2"
-  sudo -n -u "$NF_ACL_TEST_ACCOUNT" test "-${flag}" "$path" 2> /dev/null
+  local flag="$1" path="$2" probe=0
+  nf_acl_account_can "$NF_ACL_TEST_ACCOUNT" "$flag" "$path" || probe=$?
+  if [[ $probe -eq 2 ]]; then
+    echo "probe could not run as ${NF_ACL_TEST_ACCOUNT}: ${NF_ACL_PROBE_DETAIL}" >&2
+    return 1
+  fi
+  return "$probe"
 }
 
 # A bare `! account_can ...` line is invisible to bats' errexit-based failure
@@ -74,8 +79,14 @@ account_can() {
 # check instead.
 account_cannot() {
   local flag="$1" path="$2"
-  run sudo -n -u "$NF_ACL_TEST_ACCOUNT" test "-${flag}" "$path"
-  [ "$status" -ne 0 ]
+  run nf_acl_account_can "$NF_ACL_TEST_ACCOUNT" "$flag" "$path"
+  # Status 2 means the question was never asked. Accepting it here would let
+  # every "the account must not be able to" assertion in this file pass on a
+  # host where the probe is broken, proving nothing about any ACL.
+  [ "$status" -eq 1 ] || {
+    echo "expected a denial, got status ${status}: ${output}" >&2
+    return 1
+  }
 }
 
 # ─── Filesystem capability detection (Task 2.5) ─────────────────────────────
