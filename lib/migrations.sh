@@ -18,6 +18,7 @@ NF_MIGRATIONS=(
   "0.7.0:migrate_0_7_0_region_boundary"
   "0.8.0:migrate_0_8_0_installer_boundary_hardening"
   "0.9.0:migrate_0_9_0_seal_existing_ledgers"
+  "0.10.0:migrate_0_10_0_remove_ai_writers_workshop"
 )
 
 migrate_0_2_0_adopt_install_marker() {
@@ -465,6 +466,149 @@ migrate_0_9_0_seal_existing_ledgers() {
     printf 'Adoption records the history that was already on disk; it cannot prove that history was never edited.\n'
   fi
   marker_set "lifecycle_seal_migration" "0.9.0"
+}
+
+# The result globals let migration and direct uninstall report only outcomes
+# that this ownership predicate actually verified.
+NF_OWNED_DIRECTORY_RESULT=""
+NF_OWNED_DIRECTORY_DETAIL=""
+
+nf_withdraw_owned_directory() {
+  local marker_key="$1"
+  local token_key="$2"
+  local expected="$3"
+  local recorded token actual
+
+  NF_OWNED_DIRECTORY_RESULT="absent"
+  NF_OWNED_DIRECTORY_DETAIL=""
+  [[ -e "$expected" ]] || return 0
+
+  recorded="$(marker_get "$marker_key")" || {
+    NF_OWNED_DIRECTORY_RESULT="preserved"
+    NF_OWNED_DIRECTORY_DETAIL="the install marker does not record an owned path"
+    log_warn "Left ${expected} in place because ${NF_OWNED_DIRECTORY_DETAIL}."
+    return 0
+  }
+  if [[ "${recorded%/}" != "${expected%/}" ]]; then
+    NF_OWNED_DIRECTORY_RESULT="preserved"
+    NF_OWNED_DIRECTORY_DETAIL="the recorded ownership path is ${recorded}, not ${expected}"
+    log_warn "Left ${expected} in place because ${NF_OWNED_DIRECTORY_DETAIL}."
+    return 0
+  fi
+  token="$(marker_get "$token_key")" || {
+    NF_OWNED_DIRECTORY_RESULT="preserved"
+    NF_OWNED_DIRECTORY_DETAIL="the install marker has no ownership token"
+    log_warn "Left ${expected} in place because ${NF_OWNED_DIRECTORY_DETAIL}."
+    return 0
+  }
+  if [[ ! -f "${expected}/.novel-forge-owner" ]]; then
+    NF_OWNED_DIRECTORY_RESULT="preserved"
+    NF_OWNED_DIRECTORY_DETAIL="its on-disk ownership marker is absent"
+    log_warn "Left ${expected} in place because ${NF_OWNED_DIRECTORY_DETAIL}."
+    return 0
+  fi
+  actual="$(< "${expected}/.novel-forge-owner")"
+  if [[ "$actual" != "$token" ]]; then
+    NF_OWNED_DIRECTORY_RESULT="preserved"
+    NF_OWNED_DIRECTORY_DETAIL="its on-disk ownership token does not match the install record"
+    log_warn "Left ${expected} in place because ${NF_OWNED_DIRECTORY_DETAIL}."
+    return 0
+  fi
+
+  rm -rf -- "$expected" || return 1
+  NF_OWNED_DIRECTORY_RESULT="removed"
+}
+
+NF_WORKSHOP_CONFIG_RESULT=""
+NF_WORKSHOP_CONFIG_BACKUP=""
+
+migrate_remove_writers_workshop_config() {
+  local config="$1"
+  local novels="$2"
+  local tmp jq_error jq_status
+
+  NF_WORKSHOP_CONFIG_RESULT="absent"
+  NF_WORKSHOP_CONFIG_BACKUP=""
+  [[ -f "$config" ]] || return 0
+  if ! command -v jq > /dev/null 2>&1; then
+    log_error "Cannot remove AI Writers Workshop from ${config}: jq is unavailable."
+    return 1
+  fi
+  if jq_error="$(jq -e . "$config" 2>&1 > /dev/null)"; then
+    :
+  else
+    jq_status=$?
+    if [[ "$jq_error" == *"parse error:"* ]]; then
+      log_error "Cannot remove AI Writers Workshop: ${config} is not valid JSON: ${jq_error}"
+    elif [[ $jq_status -eq 4 && -z "$jq_error" ]]; then
+      log_error "Cannot remove AI Writers Workshop: ${config} does not contain a JSON value."
+    else
+      log_error "Cannot validate ${config} with jq: ${jq_error}"
+    fi
+    return 1
+  fi
+  if ! jq -e '.mcp | type == "object" and has("ai-writers-workshop")' \
+       "$config" > /dev/null; then
+    return 0
+  fi
+
+  NF_WORKSHOP_CONFIG_BACKUP="$(migrate_backup_mem0_file \
+    "$config" "$novels" "opencode.json")" || return 1
+  tmp="${config}.writers-workshop-removal.$$"
+  jq 'del(.mcp["ai-writers-workshop"])' "$config" > "$tmp" || {
+    rm -f "$tmp"
+    return 1
+  }
+  mv "$tmp" "$config" || {
+    rm -f "$tmp"
+    return 1
+  }
+  NF_WORKSHOP_CONFIG_RESULT="removed"
+}
+
+migrate_0_10_0_remove_ai_writers_workshop() {
+  local novels="${NF_NOVELS_DIR:-${HOME}/novels}"
+  local payload="${NF_PAYLOAD_DIR:-}"
+  local checkout="${NF_LEGACY_WRITERS_WORKSHOP_DIR:-${HOME}/.local/share/mcp-servers/ai_writers_workshop}"
+
+  command -v nf_deploy_file > /dev/null 2>&1 || {
+    echo "migrate_0_10_0: deploy.sh is not loaded" >&2
+    return 1
+  }
+  if [[ -z "$payload" || ! -f "${payload}/references/narrative-patterns.md" ]]; then
+    echo "migrate_0_10_0: replacement narrative reference is unavailable" >&2
+    return 1
+  fi
+
+  nf_deploy_reset || return 1
+  nf_deploy_file "${payload}/references/narrative-patterns.md" "$novels" \
+    ".opencode/references/narrative-patterns.md" || return 1
+  nf_deploy_file "${payload}/skills/narrative-workshop/SKILL.md" "$novels" \
+    ".opencode/skills/narrative-workshop/SKILL.md" || return 1
+  nf_deploy_file "${payload}/AGENTS.md" "$novels" "AGENTS.md" || return 1
+  log_info "Deployed the local narrative reference, narrative-workshop skill, and editorial instructions."
+
+  migrate_remove_writers_workshop_config "${novels}/opencode.json" "$novels" || return 1
+  nf_withdraw_owned_directory owned_writers_workshop_dir \
+    owned_writers_workshop_token "$checkout" || return 1
+
+  marker_unset "with_writers_workshop" || return 1
+  marker_unset "pin_writers_workshop" || return 1
+  marker_unset "owned_writers_workshop_dir" || return 1
+  marker_unset "owned_writers_workshop_token" || return 1
+
+  if [[ "$NF_WORKSHOP_CONFIG_RESULT" == "removed" ]]; then
+    log_info "Removed the AI Writers Workshop MCP configuration entry."
+    log_warn "AI Writers Workshop configuration backup: ${NF_WORKSHOP_CONFIG_BACKUP}"
+  fi
+  case "$NF_OWNED_DIRECTORY_RESULT" in
+    removed)
+      log_info "Removed framework-owned AI Writers Workshop checkout: ${checkout}"
+      ;;
+    preserved)
+      log_warn "Preserved AI Writers Workshop checkout: ${NF_OWNED_DIRECTORY_DETAIL}."
+      ;;
+  esac
 }
 
 # ─── Dispatcher ─────────────────────────────────────────────────────────────

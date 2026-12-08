@@ -69,6 +69,30 @@ pathlib.Path(sys.argv[2]).write_bytes(b"".join(
   nf_sha256 "$stripped"
 }
 
+nf_make_workshop_0_9_install() {
+  local checkout="$NF_LEGACY_WRITERS_WORKSHOP_DIR"
+  local skill=".opencode/skills/narrative-workshop/SKILL.md"
+
+  mkdir -p "${NF_NOVELS_DIR}/.novel-forge" \
+    "${NF_NOVELS_DIR}/.opencode/skills/narrative-workshop" "$checkout"
+  printf '%s\n' 'old server-dependent instructions' > "${NF_NOVELS_DIR}/AGENTS.md"
+  printf '%s\n' 'old server-dependent skill' > "${NF_NOVELS_DIR}/${skill}"
+  printf '%s\n' 'author work survives' > "${NF_NOVELS_DIR}/author-notes.md"
+  printf '%s\n' \
+    '{"theme":"author-theme","mcp":{"ai-writers-workshop":{"enabled":true},"author-server":{"enabled":true}}}' \
+    > "${NF_NOVELS_DIR}/opencode.json"
+  nf_manifest_record "$NF_NOVELS_DIR" AGENTS.md \
+    "$(nf_sha256 "${NF_NOVELS_DIR}/AGENTS.md")"
+  nf_manifest_record "$NF_NOVELS_DIR" "$skill" \
+    "$(nf_sha256 "${NF_NOVELS_DIR}/${skill}")"
+  printf '%s\n' 'author customization' >> "${NF_NOVELS_DIR}/AGENTS.md"
+  printf '%s\n' 'author customization' >> "${NF_NOVELS_DIR}/${skill}"
+  printf '%s\n' workshop-token > "${checkout}/.novel-forge-owner"
+  mkdir -p "$NF_CONFIG_DIR"
+  printf 'framework_version=0.9.0\nwith_writers_workshop=true\npin_writers_workshop=legacy-pin\nowned_writers_workshop_dir=%s\nowned_writers_workshop_token=workshop-token\n' \
+    "$checkout" > "$NF_INSTALL_MARKER"
+}
+
 nf_make_utf8_lifecycle_series() {
   local series="${NF_NOVELS_DIR}/utf8-series"
   local chapter="${series}/1-cafe/manuscript/chapter-01-resume.md"
@@ -408,6 +432,97 @@ nf_backup_has_checksum() {
   [ "$status" -ne 0 ]
   [[ "$output" == *"jq is unavailable"* ]]
   [[ "$output" != *"not valid JSON"* ]]
+}
+
+@test "the 0.10.0 upgrade deploys and records local replacements before withdrawal" {
+  nf_make_workshop_0_9_install
+  NF_MIGRATIONS=("0.10.0:migrate_0_10_0_remove_ai_writers_workshop")
+
+  run run_migrations 0.9.0
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Deployed the local narrative reference"*"Removed the AI Writers Workshop MCP configuration entry"* ]]
+  local relative
+  for relative in \
+    .opencode/references/narrative-patterns.md \
+    .opencode/skills/narrative-workshop/SKILL.md \
+    AGENTS.md; do
+    [ "$(nf_manifest_lookup "$NF_NOVELS_DIR" "$relative")" = \
+      "$(nf_sha256 "${NF_NOVELS_DIR}/${relative}")" ]
+  done
+  [ "$(jq -r '.theme' "${NF_NOVELS_DIR}/opencode.json")" = author-theme ]
+  [ "$(jq -r '.mcp | has("author-server")' "${NF_NOVELS_DIR}/opencode.json")" = true ]
+  [ "$(jq -r '.mcp | has("ai-writers-workshop")' "${NF_NOVELS_DIR}/opencode.json")" = false ]
+  [ -f "${NF_NOVELS_DIR}/author-notes.md" ]
+  [ ! -e "$NF_LEGACY_WRITERS_WORKSHOP_DIR" ]
+  [ "$(marker_get framework_version)" = 0.10.0 ]
+  ! marker_get with_writers_workshop > /dev/null
+  ! marker_get pin_writers_workshop > /dev/null
+  ! marker_get owned_writers_workshop_dir > /dev/null
+  ! marker_get owned_writers_workshop_token > /dev/null
+  grep -rl 'old server-dependent instructions' "${NF_NOVELS_DIR}/.novel-forge/backups" > /dev/null
+  grep -rl 'old server-dependent skill' "${NF_NOVELS_DIR}/.novel-forge/backups" > /dev/null
+
+  local installed_skill="${NF_NOVELS_DIR}/.opencode/skills/narrative-workshop/SKILL.md"
+  local installed_reference="${NF_NOVELS_DIR}/.opencode/references/narrative-patterns.md"
+  local section
+  while IFS= read -r section; do
+    grep -Fqx "## ${section}" "$installed_reference"
+  done < <(awk -F'`' '/^Reference sections:$/ { listing=1; next }
+                      listing && /^- `[^`]+`$/ { print $2; next }
+                      listing { exit }' "$installed_skill")
+}
+
+@test "a replacement deployment failure preserves runtime state and rerun resumes" {
+  nf_make_workshop_0_9_install
+  local incomplete_payload="${NF_TEST_TMP}/incomplete-payload"
+  cp -R "$NF_PAYLOAD_DIR" "$incomplete_payload"
+  rm "${incomplete_payload}/skills/narrative-workshop/SKILL.md"
+  NF_MIGRATIONS=("0.10.0:migrate_0_10_0_remove_ai_writers_workshop")
+  NF_PAYLOAD_DIR="$incomplete_payload"
+
+  run run_migrations 0.9.0
+
+  [ "$status" -ne 0 ]
+  [ "$(marker_get framework_version)" = 0.9.0 ]
+  [ "$(jq -r '.mcp | has("ai-writers-workshop")' "${NF_NOVELS_DIR}/opencode.json")" = true ]
+  [ -d "$NF_LEGACY_WRITERS_WORKSHOP_DIR" ]
+  [ "$(marker_get with_writers_workshop)" = true ]
+
+  NF_PAYLOAD_DIR="${NF_REPO_ROOT}/templates"
+  run run_migrations 0.9.0
+
+  [ "$status" -eq 0 ]
+  [ "$(marker_get framework_version)" = 0.10.0 ]
+  [ ! -e "$NF_LEGACY_WRITERS_WORKSHOP_DIR" ]
+}
+
+@test "a withdrawal failure keeps the deployed replacement resumable without advancing version" {
+  nf_make_workshop_0_9_install
+  printf '%s\n' '{' > "${NF_NOVELS_DIR}/opencode.json"
+  NF_MIGRATIONS=("0.10.0:migrate_0_10_0_remove_ai_writers_workshop")
+
+  run run_migrations 0.9.0
+
+  [ "$status" -ne 0 ]
+  [ "$(marker_get framework_version)" = 0.9.0 ]
+  [ -d "$NF_LEGACY_WRITERS_WORKSHOP_DIR" ]
+  [ "$(marker_get with_writers_workshop)" = true ]
+  [ "$(nf_manifest_lookup "$NF_NOVELS_DIR" .opencode/references/narrative-patterns.md)" = \
+    "$(nf_sha256 "${NF_NOVELS_DIR}/.opencode/references/narrative-patterns.md")" ]
+  cmp -s "${NF_PAYLOAD_DIR}/skills/narrative-workshop/SKILL.md" \
+    "${NF_NOVELS_DIR}/.opencode/skills/narrative-workshop/SKILL.md"
+  cmp -s "${NF_PAYLOAD_DIR}/AGENTS.md" "${NF_NOVELS_DIR}/AGENTS.md"
+
+  printf '%s\n' \
+    '{"theme":"author-theme","mcp":{"ai-writers-workshop":{"enabled":true},"author-server":{"enabled":true}}}' \
+    > "${NF_NOVELS_DIR}/opencode.json"
+  run run_migrations 0.9.0
+
+  [ "$status" -eq 0 ]
+  [ "$(marker_get framework_version)" = 0.10.0 ]
+  [ "$(jq -r '.mcp | has("author-server")' "${NF_NOVELS_DIR}/opencode.json")" = true ]
+  [ ! -e "$NF_LEGACY_WRITERS_WORKSHOP_DIR" ]
 }
 
 @test "the lifecycle migration assigns states and records migration ledger entries" {
