@@ -224,3 +224,189 @@ baseline_entry_for() {
   nf_metadata_read_entry "$(baseline_entry_for "${staging}/link-to-dir")"
   [ "$NF_METADATA_READ_TYPE" = "symlink" ]
 }
+
+# ─── Integrity (Task 11.5) ──────────────────────────────────────────────────
+
+@test "a capture seals the baseline with its size, digest and record count" {
+  mkdir -p "${NF_WORK}/tree"
+  printf 'a\n' > "${NF_WORK}/tree/one.md"
+  printf 'b\n' > "${NF_WORK}/tree/two.md"
+
+  run nf_metadata_capture_tree "$NF_BASELINE" "${NF_WORK}/tree"
+  [ "$status" -eq 0 ]
+
+  run nf_metadata_verify_integrity "$NF_BASELINE"
+  [ "$status" -eq 0 ]
+
+  local seal="${NF_BASELINE}.seal"
+  [ -f "$seal" ]
+  [ "$(nf_metadata_seal_field "$seal" entries)" = "$(grep -c '^.' "$NF_BASELINE")" ]
+  [ "$(nf_metadata_seal_field "$seal" bytes)" = "$(nf_file_size "$NF_BASELINE")" ]
+  [ "$(nf_metadata_seal_field "$seal" sha256)" = "$(nf_sha256 "$NF_BASELINE")" ]
+}
+
+@test "a baseline that lost its last record is refused as truncated" {
+  mkdir -p "${NF_WORK}/tree"
+  printf 'a\n' > "${NF_WORK}/tree/one.md"
+  printf 'b\n' > "${NF_WORK}/tree/two.md"
+  nf_metadata_capture_tree "$NF_BASELINE" "${NF_WORK}/tree"
+
+  # Every surviving line still parses, which is exactly why a reader that
+  # did not check the seal would restore the part it can see.
+  local kept
+  kept="$(sed '$d' "$NF_BASELINE")"
+  printf '%s\n' "$kept" > "$NF_BASELINE"
+
+  run nf_metadata_verify_integrity "$NF_BASELINE"
+  [ "$status" -ne 0 ]
+  nf_metadata_verify_integrity "$NF_BASELINE" || true
+  [ "$NF_METADATA_FAIL_REASON" = "baseline_truncated" ]
+}
+
+@test "a baseline edited without changing its length is refused as corrupted" {
+  mkdir -p "${NF_WORK}/tree"
+  printf 'a\n' > "${NF_WORK}/tree/one.md"
+  nf_metadata_capture_tree "$NF_BASELINE" "${NF_WORK}/tree"
+
+  local before after
+  before="$(nf_file_size "$NF_BASELINE")"
+  sed 's/"type":"regular"/"type":"symlink"/' "$NF_BASELINE" > "${NF_BASELINE}.edited"
+  mv "${NF_BASELINE}.edited" "$NF_BASELINE"
+  after="$(nf_file_size "$NF_BASELINE")"
+  [ "$before" = "$after" ]
+
+  run nf_metadata_verify_integrity "$NF_BASELINE"
+  [ "$status" -ne 0 ]
+  nf_metadata_verify_integrity "$NF_BASELINE" || true
+  [ "$NF_METADATA_FAIL_REASON" = "baseline_corrupted" ]
+}
+
+@test "a baseline with no integrity record beside it is refused" {
+  mkdir -p "${NF_WORK}/tree"
+  printf 'a\n' > "${NF_WORK}/tree/one.md"
+  nf_metadata_capture_tree "$NF_BASELINE" "${NF_WORK}/tree"
+  rm -f "${NF_BASELINE}.seal"
+
+  run nf_metadata_verify_integrity "$NF_BASELINE"
+  [ "$status" -ne 0 ]
+  nf_metadata_verify_integrity "$NF_BASELINE" || true
+  [ "$NF_METADATA_FAIL_REASON" = "seal_missing" ]
+}
+
+# ─── Resume state (Task 11.6) ───────────────────────────────────────────────
+
+@test "a completed capture is reported complete and an interrupted one is not" {
+  mkdir -p "${NF_WORK}/tree"
+  printf 'a\n' > "${NF_WORK}/tree/one.md"
+
+  nf_metadata_capture_tree "$NF_BASELINE" "${NF_WORK}/tree"
+  run nf_metadata_capture_is_complete "$NF_BASELINE"
+  [ "$status" -eq 0 ]
+
+  nf_metadata_write_seal "$NF_BASELINE" false
+  run nf_metadata_capture_is_complete "$NF_BASELINE"
+  [ "$status" -ne 0 ]
+}
+
+@test "a resumed capture keeps what a converted path looked like before conversion" {
+  mkdir -p "${NF_WORK}/tree"
+  printf 'a\n' > "${NF_WORK}/tree/one.md"
+  printf 'b\n' > "${NF_WORK}/tree/two.md"
+  chmod 644 "${NF_WORK}/tree/one.md"
+
+  nf_metadata_capture_tree "$NF_BASELINE" "${NF_WORK}/tree"
+  local recorded
+  recorded="$(grep -F "${NF_WORK}/tree/one.md" "$NF_BASELINE")"
+  nf_metadata_read_entry "$recorded"
+  [ "$NF_METADATA_READ_MODE" = "644" ]
+
+  # Stand in for the conversion step having already changed this path.
+  chmod 600 "${NF_WORK}/tree/one.md"
+
+  NF_METADATA_CAPTURE_MODE=resume nf_metadata_capture_tree "$NF_BASELINE" "${NF_WORK}/tree"
+  [ "$NF_METADATA_RESUMED_COUNT" -gt 0 ]
+
+  recorded="$(grep -F "${NF_WORK}/tree/one.md" "$NF_BASELINE")"
+  nf_metadata_read_entry "$recorded"
+  [ "$NF_METADATA_READ_MODE" = "644" ]
+}
+
+@test "a default capture replaces a record rather than resuming past it" {
+  mkdir -p "${NF_WORK}/tree"
+  printf 'a\n' > "${NF_WORK}/tree/one.md"
+  chmod 644 "${NF_WORK}/tree/one.md"
+  nf_metadata_capture_tree "$NF_BASELINE" "${NF_WORK}/tree"
+
+  chmod 600 "${NF_WORK}/tree/one.md"
+  nf_metadata_capture_tree "$NF_BASELINE" "${NF_WORK}/tree"
+
+  [ "$(grep -cF "${NF_WORK}/tree/one.md" "$NF_BASELINE")" -eq 1 ]
+  local recorded
+  recorded="$(grep -F "${NF_WORK}/tree/one.md" "$NF_BASELINE")"
+  nf_metadata_read_entry "$recorded"
+  [ "$NF_METADATA_READ_MODE" = "600" ]
+}
+
+@test "a capture interrupted mid-walk keeps the batches it committed" {
+  mkdir -p "${NF_WORK}/tree"
+  local i
+  for i in 1 2 3 4 5 6 7 8 9; do
+    printf 'x\n' > "${NF_WORK}/tree/file-${i}.md"
+  done
+
+  NF_METADATA_COMMIT_BATCH=2
+  nf_metadata_capture_tree "$NF_BASELINE" "${NF_WORK}/tree"
+  local full
+  full="$(grep -c '^.' "$NF_BASELINE")"
+
+  # Rewind to a partial, honestly-sealed baseline, the shape an interrupted
+  # batched walk leaves behind.
+  head -n 3 "$NF_BASELINE" > "${NF_BASELINE}.partial"
+  mv "${NF_BASELINE}.partial" "$NF_BASELINE"
+  nf_metadata_write_seal "$NF_BASELINE" false
+  [ "$(grep -c '^.' "$NF_BASELINE")" -eq 3 ]
+
+  NF_METADATA_CAPTURE_MODE=resume nf_metadata_capture_tree "$NF_BASELINE" "${NF_WORK}/tree"
+  [ "$NF_METADATA_RESUMED_COUNT" -eq 3 ]
+  [ "$(grep -c '^.' "$NF_BASELINE")" -eq "$full" ]
+  run nf_metadata_verify_integrity "$NF_BASELINE"
+  [ "$status" -eq 0 ]
+  run nf_metadata_capture_is_complete "$NF_BASELINE"
+  [ "$status" -eq 0 ]
+}
+
+# ─── Record schema compatibility (Task 11.8) ────────────────────────────────
+
+@test "a record from a newer framework is refused rather than read with fields dropped" {
+  local newer
+  newer='{"schema":99,"path":"/tmp/x","path_encoding":"utf8","type":"regular","owner_uid":"0","owner_user":"root","owner_gid":"0","owner_group":"root","mode":"644","acl":"","captured_at":"2026-01-01T00:00:00Z"}'
+
+  run nf_metadata_read_entry "$newer"
+  [ "$status" -ne 0 ]
+  nf_metadata_upgrade_entry "$newer" || true
+  [ "$NF_METADATA_FAIL_REASON" = "baseline_schema_unsupported" ]
+}
+
+@test "a record in an older format is brought forward and read" {
+  local older
+  older='{"schema":0,"path":"/tmp/x","path_encoding":"utf8","type":"regular","owner_uid":"0","owner_gid":"0","mode":"644","acl":"","captured_at":"2026-01-01T00:00:00Z"}'
+
+  run nf_metadata_read_entry "$older"
+  [ "$status" -eq 0 ]
+
+  nf_metadata_read_entry "$older"
+  [ "$NF_METADATA_READ_DECODED_PATH" = "/tmp/x" ]
+  [ "$NF_METADATA_READ_MODE" = "644" ]
+  [ "$NF_METADATA_READ_OWNER_UID" = "0" ]
+  [ "$NF_METADATA_READ_OWNER_USER" = "" ]
+}
+
+@test "a record whose schema no rule reaches is refused by name" {
+  local orphan
+  orphan='{"schema":"nonsense","path":"/tmp/x","path_encoding":"utf8","type":"regular","owner_uid":"0","owner_gid":"0","mode":"644","acl":"","captured_at":"2026-01-01T00:00:00Z"}'
+
+  run nf_metadata_upgrade_entry "$orphan"
+  [ "$status" -ne 0 ]
+  nf_metadata_upgrade_entry "$orphan" || true
+  [ "$NF_METADATA_FAIL_REASON" = "baseline_schema_unknown" ]
+}
