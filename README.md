@@ -789,7 +789,7 @@ bash setup.sh --upgrade
 ```
 
 Runs the migration steps between your version and this one. The framework is at
-**0.10.0** and nine migrations are registered, running in order from 0.2.0 upward. An
+**0.12.0** and eleven migrations are registered, running in order from 0.2.0 upward. An
 installation made before version markers existed is recognised by the files it left
 behind and routed here automatically, which is also what a plain `bash setup.sh` does
 when it detects an older install.
