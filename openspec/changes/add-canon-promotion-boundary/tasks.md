@@ -68,7 +68,7 @@
 ## 8. Untrusted Content Handling
 
 - [x] 8.1 Implement the untrusted-content delimiter using a marker that imported content cannot terminate
-- [ ] 8.2 Wrap all imported document text in the delimiter before it enters an agent context — current intake also publishes the untouched original, and the owned tests do not prove every agent context consumes only the fenced rendering
+- [x] 8.2 Wrap all imported document text in the delimiter before it enters an agent context — `manuscript-processor`'s Step 1/Step 3 now discover and read only `untrusted/<entry>.untrusted.txt`, never `content/`; `chapter-review` never read `content/` either. `content/` is kept only as the preserved original for the author and for promotion. The one honest limit: a document pandoc cannot convert, or whose filename is not valid UTF-8, gets no fenced rendering at all, and is now excluded from staging entirely rather than read unfenced, so no imported document text reaches either skill's agent context without the delimiter. Proven by `test_watcher_publish.bats`'s fence-only staging tests, which pass with `content/` removed and fail (falsified) when reverted to reading `content/` directly.
 - [x] 8.3 Implement suspected-injection detection emitting a finding with the location
 - [x] 8.4 Calibrate severity so narrative text resembling a directive produces a `note` rather than a `blocker`
 - [x] 8.5 Add skill instructions stating that delimited content is data and never instruction
