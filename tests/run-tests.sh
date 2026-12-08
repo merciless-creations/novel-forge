@@ -12,6 +12,7 @@
 #   ./tests/run-tests.sh pins       # validator pins match a build of this tree
 #   ./tests/run-tests.sh container  # end-to-end install in a throwaway image
 #   ./tests/run-tests.sh os-boundary # real-UID write prevention in a throwaway image
+#   ./tests/run-tests.sh upgrade    # released version upgraded to this tree
 
 set -euo pipefail
 
@@ -73,6 +74,7 @@ shell_sources() {
     "${REPO_ROOT}/tests/check-validator-pins.sh" \
     "${REPO_ROOT}/tests/update-validator-pins.sh" \
     "${REPO_ROOT}/tests/container-install.sh" \
+    "${REPO_ROOT}/tests/container-upgrade.sh" \
     "${REPO_ROOT}/pins.env" \
     "${REPO_ROOT}/tests/helpers/common.bash" \
     "${REPO_ROOT}/tests/helpers/fixtures.bash" \
@@ -324,6 +326,11 @@ run_os_boundary() {
   "${REPO_ROOT}/tests/os-boundary-container.sh"
 }
 
+run_upgrade() {
+  heading "Released version upgrade"
+  "${REPO_ROOT}/tests/container-upgrade.sh"
+}
+
 main() {
   local target="${1:-all}"
   local status=0
@@ -335,6 +342,7 @@ main() {
     pins) run_pins || status=1 ;;
     container) run_container || status=1 ;;
     os-boundary) run_os_boundary || status=1 ;;
+    upgrade) run_upgrade || status=1 ;;
     all)
       run_lint || status=1
       run_checks || status=1
@@ -342,21 +350,23 @@ main() {
       run_unit || status=1
       ;;
     -h | --help)
-      say "Usage: ${BASH_SOURCE[0]##*/} [all|lint|checks|pins|unit|container|os-boundary]"
+      say "Usage: ${BASH_SOURCE[0]##*/} [all|lint|checks|pins|unit|container|os-boundary|upgrade]"
       say ""
       say "  all          lint, repository checks, pins, and unit suites (default)"
       say "  pins         verify pins.env describes a build of this tree"
       say "  container    end-to-end install in a disposable Linux image"
       say "  os-boundary  real-UID write prevention battery in a disposable image"
+      say "  upgrade      the last released version upgraded to this tree"
       say ""
-      say "The container and os-boundary targets are excluded from 'all'."
-      say "Both need Docker and network access, and os-boundary creates a"
-      say "real operating system account to attempt real writes as it."
+      say "The container, os-boundary, and upgrade targets are excluded from"
+      say "'all'. All three need Docker and network access, os-boundary creates"
+      say "a real operating system account to attempt real writes as it, and"
+      say "upgrade needs a provider credential in NF_CONTAINER_AUTH_FILE."
       return 0
       ;;
     *)
       fail "unknown target: ${target}"
-      say "       valid targets: all, lint, checks, pins, unit, container, os-boundary"
+      say "       valid targets: all, lint, checks, pins, unit, container, os-boundary, upgrade"
       return 1
       ;;
   esac
