@@ -802,17 +802,19 @@ RUNNER
 # ─── 0.11.0: enforce-canon-os-boundary (Tasks 11.1, 11.9-11.16) ────────────
 
 @test "the 0.11.0 migration is registered after 0.10.0 in the real migration list" {
-  local versions=() entry
+  local versions=() entry i position_0_10_0=-1
   for entry in "${NF_MIGRATIONS[@]}"; do
     versions+=("${entry%%:*}")
   done
-  local last=$((${#versions[@]} - 1))
-  [ "${versions[$last]}" = "0.11.0" ]
-  [ "${versions[$((last - 1))]}" = "0.10.0" ]
+  for ((i = 0; i < ${#versions[@]}; i++)); do
+    [[ "${versions[$i]}" == "0.10.0" ]] && position_0_10_0=$i
+  done
+  [ "$position_0_10_0" -ge 0 ]
+  [ "${versions[$((position_0_10_0 + 1))]}" = "0.11.0" ]
 
   run pending_migrations 0.10.0
   [ "$status" -eq 0 ]
-  [ "$output" = "0.11.0:migrate_0_11_0_enforce_canon_os_boundary" ]
+  [ "$(head -n 1 <<< "$output")" = "0.11.0:migrate_0_11_0_enforce_canon_os_boundary" ]
 }
 
 @test "the 0.11.0 migration provisions the account, deploys the watcher, captures metadata, grants ACLs, then converts the service, in that order" {
@@ -1038,7 +1040,14 @@ nf_install_units_for_audit() {
   NF_HEALTH_LOG_FILE="${NF_TEST_TMP}/health.log"
   NF_OPENCODE="${HOME}/.opencode/bin/opencode"
   SCRIPT_DIR="$NF_REPO_ROOT"
-  mkdir -p "$NF_SERVICE_DIR" "$NF_OPENCODE_SERVICE_DIR"
+  mkdir -p "$NF_SERVICE_DIR" "$NF_OPENCODE_SERVICE_DIR" "$(dirname "$NF_OPENCODE")"
+  cat > "$NF_OPENCODE" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+  --help) echo "  opencode web                 start opencode server and open web interface" ;;
+esac
+STUB
+  chmod +x "$NF_OPENCODE"
 
   systemctl() { :; }
   nf_sa_priv() { "$@"; }
@@ -1113,6 +1122,94 @@ nf_install_units_for_audit() {
   [[ "$output" == *"install the 'acl' package"* ]]
   [ ! -e "$provisioned" ]
   run marker_get enforce_canon_os_boundary_migration
+  [ "$status" -ne 0 ]
+}
+
+# ─── 0.10.0 completion token ────────────────────────────────────────────────
+
+@test "the 0.10.0 migration records a completion token matching its siblings" {
+  nf_make_workshop_0_9_install
+  NF_FRAMEWORK_VERSION=0.10.0
+  NF_MIGRATIONS=("0.10.0:migrate_0_10_0_remove_ai_writers_workshop")
+
+  run run_migrations 0.9.0
+
+  [ "$status" -eq 0 ]
+  [ "$(marker_get remove_ai_writers_workshop_migration)" = "0.10.0" ]
+}
+
+# ─── 0.12.0: opencode serve-command detection reaches an existing install ──
+
+nf_write_fake_opencode_help() {
+  local path="$1"
+  local body="$2"
+
+  mkdir -p "$(dirname "$path")"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'cat <<'"'"'HELP'"'"'\n'
+    printf '%s\n' "$body"
+    printf 'HELP\n'
+  } > "$path"
+  chmod +x "$path"
+}
+
+@test "the 0.12.0 migration is registered after 0.11.0 in the real migration list" {
+  local versions=() entry
+  for entry in "${NF_MIGRATIONS[@]}"; do
+    versions+=("${entry%%:*}")
+  done
+  local last=$((${#versions[@]} - 1))
+  [ "${versions[$last]}" = "0.12.0" ]
+  [ "${versions[$((last - 1))]}" = "0.11.0" ]
+
+  run pending_migrations 0.11.0
+  [ "$status" -eq 0 ]
+  [ "$output" = "0.12.0:migrate_0_12_0_service_command" ]
+}
+
+@test "the 0.12.0 migration re-renders the systemd unit with the detected serve command and redeploys every skill" {
+  nf_write_fake_opencode_help "${NF_TEST_TMP}/opencode" \
+'Commands:
+  opencode acp                 start ACP server
+  opencode service             manage background services
+  opencode serve               Start the v2 API and web server'
+  NF_OPENCODE="${NF_TEST_TMP}/opencode"
+  NF_SERVICE_MANAGER=systemd
+  NF_OPENCODE_SERVICE_DIR="${NF_TEST_TMP}/system-services"
+  mkdir -p "$NF_OPENCODE_SERVICE_DIR" "$NF_NOVELS_DIR"
+  : > "${NF_OPENCODE_SERVICE_DIR}/novel-forge-opencode.service"
+
+  install_opencode_systemd_service() { : > "${NF_TEST_TMP}/rendered"; }
+  nf_sa_priv() { "$@"; }
+  nf_verify_opencode_service_systemd() { :; }
+  systemctl() { :; }
+
+  run migrate_0_12_0_service_command
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"detected OpenCode subcommand 'serve'"* ]]
+  [ -f "${NF_TEST_TMP}/rendered" ]
+  [ "$(marker_get service_command_migration)" = "0.12.0" ]
+  local name
+  for name in continuity-checker prose-auditor world-bible manuscript-processor \
+    narrative-workshop story-memory chapter-review; do
+    [ -f "${NF_NOVELS_DIR}/.opencode/skills/${name}/SKILL.md" ]
+  done
+}
+
+@test "the 0.12.0 migration refuses when OpenCode offers neither web nor serve, recording no completion" {
+  nf_write_fake_opencode_help "${NF_TEST_TMP}/opencode" \
+'Commands:
+  opencode acp                 start ACP server
+  opencode mcp                 manage MCP servers'
+  NF_OPENCODE="${NF_TEST_TMP}/opencode"
+
+  run migrate_0_12_0_service_command
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"neither 'web' nor 'serve'"* ]]
+  run marker_get service_command_migration
   [ "$status" -ne 0 ]
 }
 

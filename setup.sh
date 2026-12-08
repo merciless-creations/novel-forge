@@ -1830,6 +1830,13 @@ install_opencode_systemd_service() {
   local unit="${NF_OPENCODE_SERVICE_DIR}/novel-forge-opencode.service"
   local staged="${NF_CONFIG_DIR}/novel-forge-opencode.service.$$"
   local account="$NF_SERVICE_ACCOUNT_NAME"
+  local serve_command
+
+  nf_detect_opencode_serve_command "$NF_OPENCODE" || {
+    log_error "Could not determine how to start ${NF_OPENCODE} headlessly: ${NF_OPENCODE_SERVE_COMMAND_FAIL_DETAIL}"
+    return 1
+  }
+  serve_command="$NF_OPENCODE_SERVE_COMMAND"
 
   mkdir -p "${NF_CONFIG_DIR}" || return 1
   cp "${SCRIPT_DIR}/services/novel-forge-opencode.service" "$staged" || return 1
@@ -1837,6 +1844,7 @@ install_opencode_systemd_service() {
   sed_i "s|__NOVELS_DIR__|${NF_NOVELS_DIR}|g" "$staged" || { rm -f "$staged"; return 1; }
   sed_i "s|__HOME__|${HOME}|g" "$staged" || { rm -f "$staged"; return 1; }
   sed_i "s|__HEALTH_LOG__|${NF_HEALTH_LOG_FILE}|g" "$staged" || { rm -f "$staged"; return 1; }
+  sed_i "s|__OPENCODE_SERVE_COMMAND__|${serve_command}|g" "$staged" || { rm -f "$staged"; return 1; }
   sed_i "s|--port 4096|--port ${NF_OPENCODE_PORT}|" "$staged" || { rm -f "$staged"; return 1; }
   # The template's binary path is the literal default; rewritten further
   # only when the author's actual binary lives somewhere else, exactly as
@@ -1896,12 +1904,20 @@ write_opencode_launchd_daemon_plist() {
   local staged="${NF_CONFIG_DIR}/com.novel-forge.opencode.plist.$$"
   local daemon="${NF_OPENCODE_SERVICE_DIR}/com.novel-forge.opencode.plist"
   local account="$NF_SERVICE_ACCOUNT_NAME"
+  local serve_command
+
+  nf_detect_opencode_serve_command "$NF_OPENCODE" || {
+    log_error "Could not determine how to start ${NF_OPENCODE} headlessly: ${NF_OPENCODE_SERVE_COMMAND_FAIL_DETAIL}"
+    return 1
+  }
+  serve_command="$NF_OPENCODE_SERVE_COMMAND"
 
   mkdir -p "${NF_CONFIG_DIR}" || return 1
   sed "s|__HOME__|${HOME}|g" "${SCRIPT_DIR}/services/com.novel-forge.opencode.plist" > "$staged" || return 1
   sed_i "s|__SERVICE_ACCOUNT__|${account}|g" "$staged" || { rm -f "$staged"; return 1; }
   sed_i "s|__NOVELS_DIR__|${NF_NOVELS_DIR}|g" "$staged" || { rm -f "$staged"; return 1; }
   sed_i "s|__HEALTH_LOG__|${NF_HEALTH_LOG_FILE}|g" "$staged" || { rm -f "$staged"; return 1; }
+  sed_i "s|__OPENCODE_SERVE_COMMAND__|${serve_command}|g" "$staged" || { rm -f "$staged"; return 1; }
   sed_i "s|--port 4096|--port ${NF_OPENCODE_PORT}|g" "$staged" || { rm -f "$staged"; return 1; }
   # The template's binary path is the literal default; rewritten further
   # only when the author's actual binary lives somewhere else, exactly as
@@ -2191,6 +2207,7 @@ run_upgrade() {
   local state="$1"
 
   restore_optional_component_selection || return 1
+  install_system_deps || return 1
   nf_migrate_launchd_secret_loading || {
     log_error "Upgrade stopped before shell configuration cleanup because launchd agents could not be rewritten."
     return 1
@@ -2466,14 +2483,20 @@ nf_acl_restore_linux() {
 
 # Unverified from this Linux development machine, the same caveat already
 # recorded for every other macOS ACL branch in this codebase: `chmod -N`
-# strips every existing ACE, then each recorded ACE line (already in
-# `chmod +a`'s own grammar, since lib/platform.sh's nf_acl_text() captures
-# macOS ACLs via `ls -le`) is replayed in order.
+# strips every existing ACE, then each recorded ACE line is replayed in
+# recorded order. The lines are in `chmod +a`'s grammar because
+# lib/platform.sh's nf_acl_text() removes the display index `ls -lde`
+# prefixes them with; capturing through anything that leaves that index
+# attached breaks every restoration here.
 nf_acl_restore_macos() {
   local path="$1" acl="$2"
   local line
 
-  nf_sa_priv chmod -N "$path" 2> /dev/null
+  # Replaying recorded entries on top of entries that are still present
+  # produces a union of the two, which is a wider grant than was recorded,
+  # so a strip that fails must fail the restoration rather than be stepped
+  # over on the way to adding more.
+  nf_sa_priv chmod -N "$path" || return 1
   [[ -z "$acl" ]] && return 0
   while IFS= read -r line; do
     [[ -n "$line" ]] || continue

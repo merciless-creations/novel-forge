@@ -23,6 +23,7 @@ run_setup_cli() {
     NF_TEST_SETUP="$NF_SETUP" bash -c '
       set -- "$@"
       source "$NF_TEST_SETUP" > /dev/null
+      install_system_deps() { :; }
       nf_service_account_ensure() { NF_SERVICE_ACCOUNT_RESULT=hardened; }
       nf_service_account_apply_acls() { :; }
       nf_migrate_opencode_service_to_system_account() { :; }
@@ -117,6 +118,7 @@ make_installer_dir() {
         nf_deploy_file "$NF_TEST_PAYLOAD/second" "$NF_NOVELS_DIR" "AI Prompt.md"
       }
       restore_optional_component_selection() { :; }
+      install_system_deps() { :; }
       nf_migrate_launchd_secret_loading() { :; }
       nf_import_shell_secrets() { :; }
       nf_cleanup_shell_secrets() { :; }
@@ -216,14 +218,50 @@ make_installer_dir() {
 @test "upgrade refuses to downgrade a newer installation" {
   mkdir -p "${NF_CONFIG_DIR}"
   printf 'framework_version=99.0.0\n' > "${NF_INSTALL_MARKER}"
-  run bash "${NF_SETUP}" --upgrade
+  run_setup_cli --upgrade
   [ "$status" -ne 0 ]
   run grep '^framework_version=' "${NF_INSTALL_MARKER}"
   [ "$output" = "framework_version=99.0.0" ]
 }
 
 @test "upgrade refuses an installation that is not there" {
-  run bash "${NF_SETUP}" --upgrade
+  run_setup_cli --upgrade
+  [ "$status" -ne 0 ]
+  [ ! -e "${NF_INSTALL_MARKER}" ]
+}
+
+@test "upgrade installs system dependencies before running migrations" {
+  nf_fake_legacy_install
+
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="$NF_SETUP" NF_DEPS_PROBE="${NF_TEST_TMP}/deps-ran" bash -c '
+      set -- --upgrade
+      source "$NF_TEST_SETUP" > /dev/null
+      nf_service_account_ensure() { NF_SERVICE_ACCOUNT_RESULT=hardened; }
+      nf_service_account_apply_acls() { :; }
+      nf_migrate_opencode_service_to_system_account() { :; }
+      install_system_deps() { : > "$NF_DEPS_PROBE"; }
+      main
+    '
+
+  [ "$status" -eq 0 ]
+  [ -f "${NF_TEST_TMP}/deps-ran" ]
+}
+
+@test "upgrade stops before migrating when system dependency installation fails" {
+  nf_fake_legacy_install
+
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="$NF_SETUP" bash -c '
+      set -- --upgrade
+      source "$NF_TEST_SETUP" > /dev/null
+      nf_service_account_ensure() { NF_SERVICE_ACCOUNT_RESULT=hardened; }
+      nf_service_account_apply_acls() { :; }
+      nf_migrate_opencode_service_to_system_account() { :; }
+      install_system_deps() { return 1; }
+      main
+    '
+
   [ "$status" -ne 0 ]
   [ ! -e "${NF_INSTALL_MARKER}" ]
 }
@@ -390,6 +428,99 @@ make_installer_dir() {
   [ "$status" -eq 1 ]
   grep -q '^dropzone$' "${NF_TEST_TMP}/marker-log"
   ! grep -q '^pin_graphiti$' "${NF_TEST_TMP}/marker-log"
+}
+
+# ─── OpenCode serve-command detection (lib/platform.sh) ─────────────────────
+# OpenCode 2.x dropped the `web` subcommand that every prior unit template
+# hardcoded; the detector asks the real binary's own `--help` listing rather
+# than branching on a version number.
+
+nf_write_fake_opencode_help() {
+  local path="$1"
+  local body="$2"
+
+  mkdir -p "$(dirname "$path")"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'cat <<'"'"'HELP'"'"'\n'
+    printf '%s\n' "$body"
+    printf 'HELP\n'
+  } > "$path"
+  chmod +x "$path"
+}
+
+@test "the serve-command detector prefers web when both web and serve exist" {
+  nf_write_fake_opencode_help "${NF_TEST_TMP}/opencode" \
+'Commands:
+  opencode acp                 start ACP (Agent Client Protocol) server
+  opencode run [message..]     run opencode with a message
+  opencode serve               starts a headless opencode server
+  opencode web                 start opencode server and open web interface'
+
+  run bash -c '
+    platform="$1"; bin="$2"
+    set --
+    source "$platform" > /dev/null
+    nf_detect_opencode_serve_command "$bin"
+    echo "$NF_OPENCODE_SERVE_COMMAND"
+  ' _ "${NF_REPO_ROOT}/lib/platform.sh" "${NF_TEST_TMP}/opencode"
+
+  [ "$status" -eq 0 ]
+  [ "$output" = "web" ]
+}
+
+@test "the serve-command detector falls back to serve when web is absent" {
+  nf_write_fake_opencode_help "${NF_TEST_TMP}/opencode" \
+'Commands:
+  opencode acp                 start ACP server
+  opencode api                 manage the API
+  opencode mcp                 manage MCP servers
+  opencode service             manage background services
+  opencode serve               Start the v2 API and web server'
+
+  run bash -c '
+    platform="$1"; bin="$2"
+    set --
+    source "$platform" > /dev/null
+    nf_detect_opencode_serve_command "$bin"
+    echo "$NF_OPENCODE_SERVE_COMMAND"
+  ' _ "${NF_REPO_ROOT}/lib/platform.sh" "${NF_TEST_TMP}/opencode"
+
+  [ "$status" -eq 0 ]
+  [ "$output" = "serve" ]
+}
+
+@test "the serve-command detector hard-fails when neither web nor serve exists" {
+  nf_write_fake_opencode_help "${NF_TEST_TMP}/opencode" \
+'Commands:
+  opencode acp                 start ACP server
+  opencode mcp                 manage MCP servers'
+
+  run bash -c '
+    platform="$1"; bin="$2"
+    set --
+    source "$platform" > /dev/null
+    nf_detect_opencode_serve_command "$bin"
+  ' _ "${NF_REPO_ROOT}/lib/platform.sh" "${NF_TEST_TMP}/opencode"
+
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+}
+
+@test "the serve-command detector reports a failure detail naming the cause" {
+  nf_write_fake_opencode_help "${NF_TEST_TMP}/opencode" \
+'Commands:
+  opencode acp                 start ACP server'
+
+  run bash -c '
+    platform="$1"; bin="$2"
+    set --
+    source "$platform" > /dev/null
+    nf_detect_opencode_serve_command "$bin"
+    echo "$NF_OPENCODE_SERVE_COMMAND_FAIL_DETAIL"
+  ' _ "${NF_REPO_ROOT}/lib/platform.sh" "${NF_TEST_TMP}/opencode"
+
+  [[ "$output" == *"neither 'web' nor 'serve'"* ]]
 }
 
 @test "the installer directory guard rejects the home directory" {

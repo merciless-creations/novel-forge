@@ -40,7 +40,7 @@
     <array>
         <string>/bin/bash</string>
         <string>-c</string>
-        <string>if [[ -f __HOME__/.config/novel-forge/env ]]; then set -a; source __HOME__/.config/novel-forge/env; set +a; fi; bash __NOVELS_DIR__/.novel-forge/health_probe.sh check && exec __HOME__/.opencode/bin/opencode web --port 4096</string>
+        <string>if [[ -f __HOME__/.config/novel-forge/env ]]; then set -a; source __HOME__/.config/novel-forge/env; set +a; fi; bash __NOVELS_DIR__/.novel-forge/health_probe.sh check && exec __HOME__/.opencode/bin/opencode __OPENCODE_SERVE_COMMAND__ --port 4096</string>
     </array>
 
     <key>WorkingDirectory</key>

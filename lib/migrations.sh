@@ -20,6 +20,7 @@ NF_MIGRATIONS=(
   "0.9.0:migrate_0_9_0_seal_existing_ledgers"
   "0.10.0:migrate_0_10_0_remove_ai_writers_workshop"
   "0.11.0:migrate_0_11_0_enforce_canon_os_boundary"
+  "0.12.0:migrate_0_12_0_service_command"
 )
 
 migrate_0_2_0_adopt_install_marker() {
@@ -657,6 +658,8 @@ migrate_0_10_0_remove_ai_writers_workshop() {
       log_warn "Preserved AI Writers Workshop checkout: ${NF_OWNED_DIRECTORY_DETAIL}."
       ;;
   esac
+
+  marker_set "remove_ai_writers_workshop_migration" "0.10.0"
 }
 
 # enforce-canon-os-boundary Task 11.1: the migration that actually reaches an
@@ -772,6 +775,95 @@ migrate_0_11_0_enforce_canon_os_boundary() {
   fi
 
   marker_set "enforce_canon_os_boundary_migration" "0.11.0"
+}
+
+# The unit 0.11.0 just installed (or that an older install already carries)
+# has "opencode web" baked into ExecStart/ProgramArguments: it predates
+# nf_detect_opencode_serve_command, and a 2.x OpenCode upgraded into place
+# under that unit crash-restart-loops forever on "Unrecognized flag: --port"
+# because `web` no longer exists. Detection has to reach an install that
+# already exists, not just a fresh one, which is what re-rendering and
+# reinstalling the unit here does: install_opencode_systemd_service()/
+# install_opencode_launchd_daemon() already call the detector and substitute
+# its answer (this file's own setup.sh-level edit), so running them again is
+# the whole fix. Guarded with `command -v` the same way every setup.sh-level
+# step in migrate_0_11_0_enforce_canon_os_boundary above is, for the same
+# lib-only-sourcing reason.
+migrate_0_12_0_service_command() {
+  local novels="${NF_NOVELS_DIR:-${HOME}/novels}"
+  local payload="${NF_PAYLOAD_DIR:-}"
+  local serve_command label
+
+  command -v nf_detect_opencode_serve_command > /dev/null 2>&1 || {
+    echo "migrate_0_12_0: platform.sh is not loaded" >&2
+    return 1
+  }
+  nf_detect_opencode_serve_command "$NF_OPENCODE" || {
+    echo "migrate_0_12_0: ${NF_OPENCODE_SERVE_COMMAND_FAIL_DETAIL}" >&2
+    return 1
+  }
+  serve_command="$NF_OPENCODE_SERVE_COMMAND"
+  echo "migrate_0_12_0: detected OpenCode subcommand '${serve_command}'"
+
+  case "$NF_SERVICE_MANAGER" in
+    systemd)
+      if command -v install_opencode_systemd_service > /dev/null 2>&1 &&
+         [[ -e "${NF_OPENCODE_SERVICE_DIR}/novel-forge-opencode.service" ]]; then
+        install_opencode_systemd_service || return 1
+        # daemon-reload (inside install_opencode_systemd_service) updates
+        # systemd's stored unit definition, but a unit already active keeps
+        # running the process it already started until asked to restart —
+        # exactly the already-crash-looping unit this migration exists to
+        # fix, which would otherwise sit on the stale definition until its
+        # next crash cycle happens to land after the reload.
+        if command -v nf_sa_priv > /dev/null 2>&1; then
+          nf_sa_priv systemctl restart novel-forge-opencode.service || return 1
+        fi
+        command -v nf_verify_opencode_service_systemd > /dev/null 2>&1 &&
+          { nf_verify_opencode_service_systemd || return 1; }
+      fi
+      ;;
+    launchd)
+      label="com.novel-forge.opencode"
+      # NOT executable or verifiable from this Linux development machine;
+      # written to launchd.plist(5)'s documented load/unload semantics and
+      # must be confirmed on a real macOS host — the same caveat
+      # lib/service_account.sh already carries for its dscl branches.
+      # launchd reads a job's definition at load time, so rewriting the
+      # plist file on disk (write_opencode_launchd_daemon_plist, called
+      # from install_opencode_launchd_daemon below) does not by itself
+      # change what an already-loaded job is running; it has to be
+      # unloaded first.
+      if command -v install_opencode_launchd_daemon > /dev/null 2>&1 &&
+         [[ -e "${NF_OPENCODE_SERVICE_DIR}/${label}.plist" ]]; then
+        if command -v nf_sa_priv > /dev/null 2>&1 &&
+           nf_sa_priv launchctl list "$label" > /dev/null 2>&1; then
+          nf_sa_priv launchctl unload "${NF_OPENCODE_SERVICE_DIR}/${label}.plist" || return 1
+        fi
+        install_opencode_launchd_daemon || return 1
+        command -v nf_verify_opencode_service_launchd > /dev/null 2>&1 &&
+          { nf_verify_opencode_service_launchd || return 1; }
+      fi
+      ;;
+  esac
+
+  # templates/skills/manuscript-processor/SKILL.md's Step 1/Step 7
+  # processed.json closure-record schema is new since 0.9.0: an install
+  # upgraded straight through still carries the pre-boundary copy telling
+  # the agent to stage rather than honour the service account's
+  # write-exactly-one-pre-existing-file boundary 0.11.0 installs. Redeployed
+  # the same idempotent, backup-safe way migrate_0_4_0_deploy_every_skill
+  # redeploys every skill.
+  if command -v nf_deploy_skills > /dev/null 2>&1; then
+    if [[ -z "$payload" || ! -d "${payload}/skills" ]]; then
+      echo "migrate_0_12_0: no payload directory at '${payload}/skills'" >&2
+      return 1
+    fi
+    nf_deploy_reset
+    nf_deploy_skills "$payload" "$novels" > /dev/null || return 1
+  fi
+
+  marker_set "service_command_migration" "0.12.0"
 }
 
 # ─── Dispatcher ─────────────────────────────────────────────────────────────

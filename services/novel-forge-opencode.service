@@ -27,7 +27,7 @@ WorkingDirectory=__NOVELS_DIR__
 # does not verify. Runs as the same User=/Group= as ExecStart, i.e. as the
 # agent UID — verification only, per Task 4.5; see lib/health_probe.sh.
 ExecStartPre=/bin/bash __NOVELS_DIR__/.novel-forge/health_probe.sh check
-ExecStart=__HOME__/.opencode/bin/opencode web --port 4096
+ExecStart=__HOME__/.opencode/bin/opencode __OPENCODE_SERVE_COMMAND__ --port 4096
 Restart=on-failure
 RestartSec=10
 

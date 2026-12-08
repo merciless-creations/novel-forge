@@ -415,3 +415,32 @@ baseline_entry_for() {
   nf_metadata_upgrade_entry "$orphan" || true
   [ "$NF_METADATA_FAIL_REASON" = "baseline_schema_unknown" ]
 }
+
+@test "the macOS ACL read asks for the directory itself and drops the display index" {
+  local fake_bin="${NF_TEST_TMP}/bin"
+  local argv="${NF_TEST_TMP}/ls-argv"
+  mkdir -p "$fake_bin"
+  cat > "${fake_bin}/ls" <<STUB
+#!/usr/bin/env bash
+printf '%s\n' "\$*" > "$argv"
+cat <<'OUT'
+drwxr-xr-x+ 2 author staff 64 Jan  1 00:00 canon
+ 0: user:novel-forge-agent allow read,search
+ 1: group:everyone deny delete
+OUT
+STUB
+  chmod +x "${fake_bin}/ls"
+
+  run env PATH="${fake_bin}:${PATH}" NF_REPO_ROOT="$NF_REPO_ROOT" bash -c '
+    set --
+    source "${NF_REPO_ROOT}/lib/platform.sh"
+    NF_OS=macos
+    nf_acl_text /some/canon
+  '
+
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$argv")" == *-lde* ]]
+  [[ "$output" == *"user:novel-forge-agent allow read,search"* ]]
+  [[ "$output" != *"0:"* ]]
+  [[ "$output" != *"drwxr-xr-x"* ]]
+}

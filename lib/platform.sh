@@ -115,6 +115,49 @@ nf_opencode_version() {
   "${NF_OPENCODE}" --version | nf_extract_version
 }
 
+# ─── OpenCode Serve Subcommand Detection ────────────────────────────────────
+# The subcommand that starts a headless/web OpenCode server differs between
+# releases: 1.x ships both `web` (opens the web interface) and `serve`
+# (headless); 2.x dropped `web` entirely and kept `serve` as "Start the v2
+# API and web server". Hardcoding either name breaks the other major version
+# (a 2.x install fed `opencode web` fails every start with "Unrecognized
+# flag" the moment --port is added, which is exactly the bug this function
+# replaces), so this asks the installed binary itself, by parsing its own
+# `--help` command listing, rather than branching on a version number this
+# framework would have to keep in sync with every future OpenCode release.
+# Result globals, not a captured stdout value: a caller that invoked this
+# through "$(...)" would run it in a subshell, and a plain variable
+# assignment made there never reaches the parent shell back out — the same
+# reason every other detail-reporting function in this codebase (NF_ACL_FAIL_
+# REASON, NF_SA_FAIL_REASON, NF_OWNED_DIRECTORY_RESULT, ...) reports through
+# globals instead of a return-by-echo.
+NF_OPENCODE_SERVE_COMMAND=""
+NF_OPENCODE_SERVE_COMMAND_FAIL_DETAIL=""
+
+nf_detect_opencode_serve_command() {
+  local binary="$1"
+  local help_output
+
+  NF_OPENCODE_SERVE_COMMAND=""
+  NF_OPENCODE_SERVE_COMMAND_FAIL_DETAIL=""
+  help_output="$("$binary" --help 2>&1)"
+
+  # `web` is preferred when both exist: it is what every existing template
+  # and this project's README already document, and nothing about this
+  # detector should change behaviour on a binary that still offers it.
+  if grep -qE '^[[:space:]]*opencode[[:space:]]+web([[:space:]]|$)' <<< "$help_output"; then
+    NF_OPENCODE_SERVE_COMMAND="web"
+    return 0
+  fi
+  if grep -qE '^[[:space:]]*opencode[[:space:]]+serve([[:space:]]|$)' <<< "$help_output"; then
+    NF_OPENCODE_SERVE_COMMAND="serve"
+    return 0
+  fi
+
+  NF_OPENCODE_SERVE_COMMAND_FAIL_DETAIL="neither 'web' nor 'serve' is offered by '${binary} --help'; this OpenCode release cannot be started headlessly by this framework"
+  return 1
+}
+
 nf_uv_version() {
   "${NF_UV}" --version | nf_extract_version
 }
@@ -318,13 +361,24 @@ nf_acl_text() {
     command -v getfacl > /dev/null 2>&1 || return 0
     getfacl --omit-header --absolute-names -p "$path" 2> /dev/null | grep -v '^$' || true
   elif [[ "$NF_OS" == "macos" ]]; then
-    # `ls -le` prints the ordinary long-listing line first, then one ACL
+    # `ls -lde` prints the ordinary long-listing line first, then one ACL
     # entry per line beneath it; only the entry lines are the ACL itself.
     # `find` has no equivalent to offer here — this is not a directory
     # listing being parsed for filenames, it is the only way macOS exposes
     # an ACL as text.
+    #
+    # `-d` is load-bearing: without it a directory argument makes ls list
+    # the directory's CHILDREN, so capture would record the ACL of whatever
+    # happened to be inside rather than the directory's own.
+    #
+    # Each entry comes back prefixed with a display index (" 0: ", " 1: ")
+    # that is positional presentation, not part of `chmod +a`'s grammar;
+    # replaying a line with its index attached fails. Stripping it here
+    # makes captured text directly restorable and makes two captures of the
+    # same ACL compare equal even when an unrelated entry shifted the
+    # numbering.
     # shellcheck disable=SC2012
-    ls -le "$path" 2> /dev/null | tail -n +2
+    ls -lde "$path" 2> /dev/null | tail -n +2 | sed 's/^[[:space:]]*[0-9][0-9]*:[[:space:]]*//'
   fi
 }
 
