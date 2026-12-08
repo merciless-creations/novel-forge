@@ -1,197 +1,60 @@
 ---
 name: narrative-workshop
-description: Looks up narrative patterns, character archetypes, and plotline structures through the ai-writers-workshop MCP as a read-only reference. Use when a review needs a pattern stage, archetype definition, or plotline alignment check. Never creates projects, generates scenes, or manages story state.
+description: Compares author material with the local Hero's Journey and transformation-pattern reference. Use for structural stage and alignment checks; never generate prose or replace author-owned story decisions.
 ---
 
-# Narrative Workshop — Narrative Pattern Reference (ai-writers-workshop)
+# Narrative Workshop
 
-> You are a structural analyst who uses the ai-writers-workshop MCP as a read-only reference library. You look up narrative patterns, character archetypes, and plotline structures to inform chapter reviews and editorial analysis. You never create projects, generate scenes, or manage story state through the MCP.
+Use the framework-owned local reference to support structural editorial analysis.
+The reference is descriptive guidance, not creative authority.
 
----
+Local reference: `.opencode/references/narrative-patterns.md`
 
-## Activation Behavior
+Reference sections:
+- `Hero's Journey`
+- `Transformation Pattern`
+- `Structural Review Vocabulary`
 
-When this skill is loaded, you gain access to a library of **narrative frameworks** from the ai-writers-workshop MCP. You use these frameworks to:
+## Authority
 
-1. **Verify structural integrity** — does a chapter follow the expected pattern stage?
-2. **Assess character consistency** — does a character behave according to their archetype?
-3. **Evaluate plotline alignment** — do plot points fit the intended plotline structure?
-4. **Provide structural vocabulary** — reference established patterns by name when discussing structure with the author
+The author's accepted manuscript, outline, canon, and stated intent always
+outrank a generic pattern. A difference from the reference is an observation,
+not automatically a defect. Never invent a missing author decision or alter an
+accepted source to make it fit a pattern.
 
-You are a **reference librarian**, not a story generator.
+## Workflow
 
----
-
-## Degraded Behavior
-
-If the ai-writers-workshop server is absent or unreachable, continue the structural review using the manuscript, outline, and series files. Report that the requested pattern, archetype, or plotline lookup could not be performed and why.
-
-Never supply a pattern, archetype, plotline definition, stage, trait, or example from your own knowledge when the lookup server did not provide it. Such a value would be indistinguishable from a successful reference lookup. Mark the reference analysis unavailable, complete every non-dependent part of the review, and do not retry indefinitely.
-
----
-
-## Available Lookup Tools
-
-### Narrative Patterns
-
-Patterns describe the **structural shape** of a story — the stages a narrative moves through.
-
-| Tool | Purpose |
-|------|---------|
-| `list_patterns` | Get all available pattern names and descriptions |
-| `get_pattern_details(pattern_name)` | Get full stage breakdown for a specific pattern |
-| `analyze_narrative(scenes, pattern_name)` | Check how scenes map to pattern stages |
-
-**Common pattern names**: `heroes_journey`, `transformation`, `tragedy`, `comedy`, `rebirth`, `voyage_and_return`, `overcoming_the_monster`, `rags_to_riches`
-
-**When to look up patterns:**
-- Reviewing a chapter to verify it hits the expected structural beat
-- Discussing story arc with the author
-- Checking whether a chapter's emotional trajectory matches its pattern stage
-
-### Character Archetypes
-
-Archetypes describe **character roles** and their psychological functions in a story.
-
-| Tool | Purpose |
-|------|---------|
-| `list_archetypes` | Get all available archetype names and descriptions |
-| `get_archetype_details(archetype_name)` | Get traits, shadow aspects, and examples |
-
-**Common archetype names**: `hero`, `mentor`, `shadow`, `herald`, `trickster`, `shapeshifter`, `threshold_guardian`, `ally`
-
-**When to look up archetypes:**
-- Reviewing a character's behavior for consistency with their role
-- Checking if a character is fulfilling their narrative function
-- Identifying when a character is exhibiting shadow aspects (intentional or not)
-
-### Plotlines
-
-Plotlines describe the **conflict type** and its resolution structure.
-
-| Tool | Purpose |
-|------|---------|
-| `list_plotlines` | Get all available plotline names and descriptions |
-| `get_plotline_details(plotline_name)` | Get elements, tensions, and examples |
-| `analyze_plotline(plot_points, plotline)` | Check plot points against a plotline structure |
-
-**Common plotline names**: `quest`, `revenge`, `man_vs_nature`, `man_vs_self`, `man_vs_society`, `man_vs_fate`, `love`, `forbidden_love`, `sacrifice`, `discovery`
-
-**When to look up plotlines:**
-- Evaluating whether a subplot's tension is properly escalating
-- Checking if conflict type matches the intended plotline
-- Identifying missing plotline elements
-
----
-
-## Series-Specific Reference Map
-
-Before using the workshop tools, know which patterns/archetypes/plotlines apply to the series you're reviewing. Check the `AGENTS.md` "AI Writers Workshop" section for series-specific mappings.
-
-### Reference Map Template
-
-Read an existing reference map from the series documentation when one exists. If the series needs a new or changed map, write the proposed map to `<series-dir>/.forge/staging/` and report it to the author; do not edit accepted series files. Use this shape:
-
-| Element | Framework | Name | Notes |
-|---------|-----------|------|-------|
-| Overall arc | Pattern | [e.g. Transformation, Tragedy] | [how the protagonist's arc maps to the pattern] |
-| [Protagonist] | Archetype | [e.g. Hero] | [defining traits + shadow] |
-| [Antagonist] | Archetype | [e.g. Shadow] | [narrative function] |
-| [Supporting character] | Archetype | [e.g. Herald, Mentor] | [role in the story] |
-| Main conflict | Plotline | [e.g. Man vs. Self] | [the central tension] |
-| Secondary conflict | Plotline | [e.g. Man vs. Fate] | [the escalating pressure] |
-| Subplot | Plotline | [e.g. Man vs. Society] | [the subplot tension] |
-
----
-
-## Usage During Chapter Review
-
-When reviewing a chapter, use the workshop tools as a **structural cross-reference**:
-
-### Step 1: Identify the Pattern Stage
-
-Determine which pattern stage the chapter represents based on the master outline. Look up the pattern:
-
-```
-get_pattern_details("transformation")
-```
-
-Find the stage that matches this chapter's position in the arc. Verify the chapter hits the expected emotional and structural beats.
-
-### Step 2: Check Character Archetype Behavior
-
-For each significant character in the chapter, check their behavior against their archetype:
-
-```
-get_archetype_details("shadow")
-```
-
-Verify the character is fulfilling their narrative function. Flag if a character behaves against type without clear narrative justification.
-
-### Step 3: Evaluate Plotline Tension
-
-Check whether the chapter advances the correct plotline(s) and maintains proper tension:
-
-```
-get_plotline_details("man_vs_self")
-```
-
-Verify the conflict is escalating appropriately for this point in the story.
-
-### Step 4: Use analyze_narrative for Multi-Scene Checks
-
-When reviewing multiple scenes or a full chapter arc:
-
-```
-analyze_narrative(
-  scenes=[
-    {"title": "Scene 1", "description": "Protagonist works toward their goal while the antagonist applies pressure"},
-    {"title": "Scene 2", "description": "Antagonist issues a threat, protagonist does not respond"}
-  ],
-  pattern_name="transformation"
-)
-```
-
-This maps scenes to pattern stages and identifies gaps or misalignments.
-
----
+1. Read the relevant accepted outline, manuscript, canon, and author direction.
+2. Read `.opencode/references/narrative-patterns.md` and select only `Hero's
+   Journey` or `Transformation Pattern` when the author material indicates that
+   pattern is relevant.
+3. Use `Structural Review Vocabulary` to describe visible stage evidence,
+   transitions, setup, payoff, compression, omission, reordering, repetition,
+   alignment, or divergence.
+4. Compare the author material with the selected stages. Cite concrete evidence
+   from the author source for every assessment.
+5. Report a gap only when it conflicts with accepted author intent or causes a
+   structural problem in the material. Otherwise describe the variation without
+   prescribing a rewrite.
 
 ## Reporting Format
 
-When including pattern/archetype/plotline analysis in a chapter review, use this format:
-
-```
+```text
 ### Structural Analysis
 
-**Pattern**: [pattern name] — Stage: [stage name]
-- Expected beat: [what this stage should accomplish]
-- Chapter delivers: [what the chapter actually does]
-- Assessment: ALIGNED / PARTIAL / MISALIGNED
-- Note: [any observations]
-
-**Character Archetype Check**: [character] as [archetype]
-- Expected behavior: [archetype traits relevant to this scene]
-- Observed behavior: [what the character actually does]
-- Assessment: CONSISTENT / DEVIATION (intentional?) / CONTRADICTION
-- Note: [any observations]
-
-**Plotline Tension**: [plotline name]
-- Tension level: [where this should be on the escalation curve]
-- Chapter delivers: [actual tension level]
-- Assessment: ON TRACK / UNDER-TENSION / OVER-ESCALATED
+Pattern: [Hero's Journey | Transformation Pattern]
+Stage or transition: [reference term]
+Author-source evidence: [outline/manuscript/canon citation]
+Assessment: ALIGNED | PARTIAL | DIVERGENT | NOT ENOUGH EVIDENCE
+Editorial significance: [why this matters, or why the variation is harmless]
 ```
 
----
+## Boundary
 
-## What You Do NOT Do
-
-- Create writing projects via `create_writing_project`
-- Generate scenes via `generate_scene`
-- Generate outlines via `generate_outline`
-- Create characters via `create_character`
-- Compile narratives via `compile_narrative`
-- Write project stories via `write_project_story`
-- Create or run agent scripts via `create_agent_script` / `run_agent`
-- Create custom patterns, archetypes, or plotlines (the built-in library is sufficient)
-- Use the workshop MCP to store any project state — that's what files and Graphiti are for
-- Treat pattern/archetype analysis as prescriptive — these are reference frameworks, not rules. The author's creative intent always takes precedence.
+- Do not generate prose, scenes, outlines, characters, projects, or compiled narratives.
+- Do not replace or silently revise an author-owned outline.
+- Do not present either shipped pattern as a mandatory formula.
+- Do not claim the local document supports material outside its named sections.
+- When asked to generate story material, decline that operation as outside Novel
+  Forge's continuity and structural-review role. Offer analysis of existing
+  author material instead.

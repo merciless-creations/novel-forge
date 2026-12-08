@@ -37,7 +37,7 @@ novels/
 │   ├── prose-auditor/SKILL.md         # Generic prose style audit procedure
 │   ├── world-bible/SKILL.md           # Generic world-building reference procedure
 │   ├── story-memory/SKILL.md          # Graphiti knowledge graph interaction protocol
-│   ├── narrative-workshop/SKILL.md    # ai-writers-workshop reference lookups
+│   ├── narrative-workshop/SKILL.md    # Local narrative-pattern reference
 │   ├── chapter-review/SKILL.md        # Staged review pipeline orchestrator
 │   └── manuscript-processor/SKILL.md  # Automated manuscript processing pipeline
 ├── .novel-forge/                      # Framework support files
@@ -305,40 +305,19 @@ Load the `story-memory` skill when persistent recall or storage is relevant; it 
 
 ---
 
-## AI Writers Workshop (Reference Tool)
+## Local Narrative Pattern Reference
 
-The optional `ai-writers-workshop` MCP provides a library of **narrative patterns**, **character archetypes**, and **plotline structures**. It is available as a **lookup/analysis tool only** — do NOT use it to create projects, generate scenes, or manage story state.
+`.opencode/references/narrative-patterns.md` provides two framework-owned,
+offline structural references: **Hero's Journey** and **Transformation Pattern**.
+Use their stages and review vocabulary only when those patterns are relevant to
+the author's accepted material.
 
-If the server is absent or unreachable, complete the review portions supported by manuscript, outline, and canon files and report the reference lookup as unavailable. Never provide a pattern, archetype, or plotline definition from your own knowledge when the server did not supply it.
+The author's accepted manuscript, outline, canon, and stated intent remain
+authoritative. A departure from a generic pattern is not automatically a defect.
+Novel Forge does not use this reference to generate prose, scenes, outlines,
+characters, projects, or compiled narratives.
 
-### When to Use
-
-- **During chapter review**: Look up the narrative pattern a chapter follows to verify structural integrity
-- **During character analysis**: Check a character against archetype definitions to assess consistency
-- **During plotline evaluation**: Analyze whether plot points align with the intended plotline structure
-- **When discussing structure with the author**: Reference established patterns by name and stage
-
-### Available Lookups
-
-| Tool | Use For |
-|------|---------|
-| `list_patterns` / `get_pattern_details` | Narrative patterns (Hero's Journey, Transformation, Tragedy, etc.) |
-| `list_archetypes` / `get_archetype_details` | Character archetypes (Hero, Mentor, Shadow, Herald, Trickster, etc.) |
-| `list_plotlines` / `get_plotline_details` | Plotline types (Quest, Revenge, Man vs. Nature, Man vs. Self, etc.) |
-| `analyze_narrative` | Check a set of scenes against a pattern structure |
-| `analyze_plotline` | Check plot points against a plotline type |
-
-Each series should define its own pattern/archetype/plotline reference map in its series-level documentation (see the `narrative-workshop` skill's Reference Map Template).
-
-### What You Do NOT Do with This Tool
-
-- Create writing projects (`create_writing_project`) — manuscripts live in files
-- Generate scenes (`generate_scene`) or outlines (`generate_outline`) — that's the prose generator / master outline
-- Create characters (`create_character`) — characters live in `canon/characters.md`
-- Compile narratives (`compile_narrative`) — the manuscript lives in chapter files
-- Run agent scripts (`run_agent`)
-
-Load the `narrative-workshop` skill for structured, read-only interaction with this MCP.
+Load the `narrative-workshop` skill for the local comparison workflow.
 
 ---
 
@@ -370,11 +349,11 @@ When activated, the agent indexes the series' lore documents (referenced in `SER
 ```
 When activated, the agent follows a structured protocol for interacting with the optional Graphiti knowledge graph, or its documented degraded path when the server is absent. It scopes every operation to the series and never treats failed recall as an empty result.
 
-### 5. `narrative-workshop` — Narrative Pattern Reference (ai-writers-workshop)
+### 5. `narrative-workshop` — Local Narrative Pattern Reference
 ```
 .opencode/skills/narrative-workshop/SKILL.md
 ```
-When activated, the agent uses the ai-writers-workshop MCP as a **read-only reference library** for narrative patterns, character archetypes, and plotline structures. It looks up pattern stages during chapter reviews, checks characters against archetype definitions, and analyzes plotline alignment. It never creates projects, generates scenes, or manages story state through the MCP.
+When activated, the agent reads the local Hero's Journey and transformation-pattern stages, compares them with accepted author sources, and reports structural alignment or deliberate divergence without generating story material.
 
 ### 6. `chapter-review` — Staged Chapter Review Pipeline (Orchestrator)
 ```
