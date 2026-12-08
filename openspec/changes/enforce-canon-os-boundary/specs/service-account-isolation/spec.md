@@ -126,7 +126,7 @@ Installation SHALL create the repository-root `.forge/received/` directory, and 
 
 ### Requirement: A Series Created After Installation Receives Its Staging And Received ACL Without Re-Running Full Installation
 
-A series the author creates after installation, following the manual series-setup steps already documented in `AGENTS.md`, SHALL receive the service account's write ACL on its `.forge/staging/` and `.forge/received/` directories without requiring the author to grant it manually and without a novels-directory-wide default ACL that would apply write access to paths beyond those two directories. This SHALL be achieved through two existing, author-owned mechanisms, not a new administrator-gated one: the per-series directory-creation sweep that already runs on every `setup.sh` install, upgrade, and `--repair` invocation SHALL also apply the write ACL to `.forge/staging/` and `.forge/received/` for every series it finds; and the DropZone watcher's per-job provisioning SHALL also ensure, idempotently, that its target series' `.forge/staging/` and `.forge/received/` directories exist and carry that ACL before the job is published. Neither mechanism SHALL require administrator privilege, because the author already owns any series directory they create.
+A series the author creates after installation, following the manual series-setup steps already documented in `AGENTS.md`, SHALL receive the service account's write ACL on its `.forge/staging/` and `.forge/received/` directories without requiring the author to grant it manually and without a novels-directory-wide default ACL that would apply write access to paths beyond those two directories. This SHALL be achieved through two existing, author-owned mechanisms, not a new administrator-gated one: the per-series directory-creation sweep that already runs on every `setup.sh` install, upgrade, and `--repair` invocation SHALL also apply the write ACL to `.forge/staging/` and `.forge/received/` for every series it finds; and, because the watcher has no way to identify which series a given job belongs to before publishing it — series identification happens afterward, inside the agent skill that processes the already-published job, not inside the watcher — the DropZone watcher SHALL, immediately before every publish, sweep every directory under the novels root carrying a `SERIES.yaml` and ensure, idempotently, that each one's `.forge/staging/` and `.forge/received/` directories exist and carry that ACL. Neither mechanism SHALL require administrator privilege, because the author already owns any series directory they create, and the watcher's sweep SHALL cover every discovered series regardless of which one the job being published turns out to target.
 
 #### Scenario: A newly created series gets its ACL from the next setup sweep
 
@@ -134,21 +134,47 @@ A series the author creates after installation, following the manual series-setu
 - **THEN** that series' `.forge/staging/` and `.forge/received/` directories SHALL carry the service account's write ACL afterward
 - **AND** no administrator privilege SHALL be required to apply it
 
-#### Scenario: A newly created series gets its ACL from its first watcher-dispatched job
+#### Scenario: A newly created series gets its ACL from the watcher's next publish, not from a per-job lookup
 
-- **WHEN** the author creates a new series directory manually and then drops a manuscript for it before ever running `setup.sh` again
-- **THEN** the watcher SHALL ensure that series' `.forge/staging/` and `.forge/received/` directories carry the service account's write ACL before publishing the job
+- **WHEN** the author creates a new series directory manually, and the watcher subsequently publishes any job, for any series, before `setup.sh` is run again
+- **THEN** the watcher's pre-publish sweep SHALL have ensured the new series' `.forge/staging/` and `.forge/received/` directories carry the service account's write ACL, because the sweep normalises every discovered `SERIES.yaml` rather than looking up only the publishing job's own series
 - **AND** no administrator privilege SHALL be required to apply it
 
-### Requirement: The Startup Health Probe Reapplies The Staging And Received ACL To Guard Against Non-Retroactive Inheritance
+### Requirement: An Author-Owned ACL Normaliser Reapplies Non-Retroactive ACL Inheritance, Distinct From The Agent-UID Verification Probe
 
-Because default and inherited ACL entries apply only to content created directly inside the granted directory, and not to a file moved or renamed into it from elsewhere, the startup health probe SHALL recursively reapply the expected write ACL to every path already under each series' `.forge/staging/` and `.forge/received/` trees and the repository-root `.forge/received/` tree, on every service start. This reapplication SHALL be idempotent and SHALL NOT gate startup; it is a remediation, not a verification check.
+Because default and inherited ACL entries apply only to content created directly inside the granted directory — never to a file moved or renamed into it from elsewhere — reapplying an ACL entry requires the path's owner or root, not merely a grantee named in an existing ACL entry on that path; this holds identically for POSIX ACLs on Linux and native ACLs on macOS. Reapplication SHALL therefore run under the author's own OS identity, never under the agent UID. The managed OpenCode service's startup health probe runs as the agent UID (per this capability's requirement that OpenCode runs as the service account) and SHALL NOT attempt to create, modify, or reapply any ACL entry; it is a verification check, and a probe running as the agent UID could not perform this reapplication even if specified to, because an ordinary read or write grant does not include the right to modify the ACL that grants it.
 
-#### Scenario: A file moved into staging is brought into ACL conformance on the next start
+This reapplication SHALL instead be performed by the DropZone watcher, which already runs under the author's own OS account (see `author-promotion-execution`'s process-ownership requirement) and is therefore the component with standing identity to alter ACLs on paths it, as the author, owns. The watcher SHALL perform this reapplication for every series discovered under the novels root (the same discovery this capability's series-sweep requirement performs): at every watcher startup; immediately before every job publish (the same trigger point as the series-sweep requirement); and at a bounded interval, no longer than a few minutes, during the watcher's otherwise-idle observation loop, so that a file moved into a protected tree is remediated even when no further drop occurs to trigger a publish. For each discovered series, the watcher SHALL recursively and idempotently:
 
-- **WHEN** a file is moved (rather than created directly) into a series' `.forge/staging/` or `.forge/received/` tree and therefore does not carry the directory's inherited ACL
-- **THEN** the next startup health probe run SHALL reapply the expected ACL to that file
-- **AND** this reapplication SHALL NOT prevent the service from starting
+1. reapply the service account's write ACL to every path already under that series' `.forge/staging/` and `.forge/received/` trees and the repository-root `.forge/received/` tree, remediating a file moved (rather than created directly) into either tree; and
+2. reapply the service account's read-and-traverse ACL to every path already under that series' `canon/`, `lore/`, `manuscript/`, and `outline/` directories, remediating a chapter, lore, or other file the author moves directly into a protected tree — ordinary novelist behaviour, not an edge case — which does not inherit the directory's ACL the way a file created directly inside it would.
+
+This reapplication SHALL NOT be gated on, or gate, service startup: it is a remediation performed by a separate, author-owned process, not a startup step of the agent-UID service. The protected-tree reapplication SHALL grant read-and-traverse access only; it SHALL NOT widen the service account's write grant to any path outside `.forge/staging/`, `.forge/received/`, and the service account's own state directory.
+
+#### Scenario: A file moved into staging is brought into ACL conformance by the watcher, not the probe
+
+- **WHEN** a file is moved (rather than created directly) into a series' `.forge/staging/` or `.forge/received/` tree and therefore does not carry the directory's inherited write ACL
+- **THEN** the watcher's normaliser SHALL reapply the expected write ACL to that file at its next run (startup, next publish, or next idle interval)
+- **AND** this reapplication SHALL run under the author's own OS identity, never under the agent UID
+
+#### Scenario: A chapter moved into manuscript/ becomes agent-readable without gaining write access
+
+- **WHEN** the author moves a chapter file directly into a series' `manuscript/` directory, rather than creating it there directly or importing it through intake
+- **THEN** the watcher's normaliser SHALL reapply the service account's read-and-traverse ACL to that file at its next run
+- **AND** the file SHALL NOT gain any write grant as a result
+
+#### Scenario: The agent-UID health probe verifies but never repairs
+
+- **WHEN** the managed OpenCode service's startup health probe runs
+- **THEN** it SHALL verify ACL and ownership state as specified elsewhere in this capability
+- **AND** it SHALL NOT attempt to create, modify, or reapply any ACL entry
+- **AND** any ACL remediation this capability specifies SHALL be attributed to the watcher's normaliser, never to the health probe
+
+#### Scenario: The normaliser runs even absent a publish
+
+- **WHEN** the watcher is idle and no job has been published for longer than its bounded reapplication interval
+- **THEN** the normaliser SHALL still run within that interval
+- **AND** a file moved into a protected tree during that idle period SHALL be remediated without requiring a drop to trigger it
 
 ### Requirement: The Service Account's Access Outside The Novels Repository Is Narrowly Enumerated
 
@@ -268,6 +294,12 @@ Before installation or upgrade changes the owning user, owning group, mode, or A
 - **WHEN** an existing install has a protected path with a non-default owning group, mode, or ACL already set by the author for their own reasons
 - **THEN** migration records that path's owning user, owning group, mode, and ACL before changing any of them
 
+#### Scenario: Fresh install captures baseline metadata before granting any ACL, not only migration
+
+- **WHEN** installation runs against a fresh host with no prior Novel Forge install
+- **THEN** installation SHALL capture every protected path's and every off-repository path's pre-existing owning user, owning group, mode, and ACL before applying any ACL grant
+- **AND** this capture SHALL use the identical mechanism, record format, and guarantees this requirement specifies for the upgrade path, so uninstall can restore a fresh install's baseline exactly as it would an upgraded install's
+
 #### Scenario: Off-repository grants are captured with the same treatment as repository paths
 
 - **WHEN** migration changes the ACL on the OpenCode binary, an ancestor directory, an OpenCode XDG application directory, or the macOS secret-store env file
@@ -326,7 +358,15 @@ Upgrading an existing install SHALL re-own and re-permission every protected pat
 
 ### Requirement: Uninstall Restores Full Author Ownership And Removes The Service Account
 
-Uninstallation SHALL remove the service account's ACL grants from every protected path under the novels repository and from every off-repository grant named in this capability, restore each of those paths to the owning user, owning group, mode, and ACL state recorded under this capability's metadata-capture requirement, stop and remove the service-account-owned managed service, and — only once this capability's ownership-proof requirement confirms Novel Forge created it — delete the service account, the `novel-forge-status` group, and the service account's home or state directory. An account, group, or state directory that does not verify as Novel-Forge-owned SHALL be left in place instead of deleted. Uninstallation SHALL NOT remove any author content as part of this process, consistent with the framework's existing non-destructive uninstall guarantee, and SHALL operate symlink-safely as described in the metadata-capture requirement.
+Uninstallation SHALL first stop and remove the service-account-owned managed service, before any ACL grant is removed or any path's ownership, mode, or ACL is restored. Only then SHALL it remove the service account's ACL grants from every protected path under the novels repository and from every off-repository grant named in this capability, restore each of those paths to the owning user, owning group, mode, and ACL state recorded under this capability's metadata-capture requirement, and — only once this capability's ownership-proof requirement confirms Novel Forge created it — delete the service account, the `novel-forge-status` group, and the service account's home or state directory. An account, group, or state directory that does not verify as Novel-Forge-owned SHALL be left in place instead of deleted. Uninstallation SHALL NOT remove any author content as part of this process, consistent with the framework's existing non-destructive uninstall guarantee, and SHALL operate symlink-safely as described in the metadata-capture requirement.
+
+Stopping the service before any ACL change or restoration matters because, while it is still running, the service-account-owned process may still be writing to its enumerated write areas (staging, received, its own state directory). Restoring ownership or an ACL while that process is still live risks a write landing mid-restoration under permissions that match neither the service's working grant nor the author's fully-restored original state, and risks the restore itself observing and reverting a file the service is concurrently writing.
+
+#### Scenario: The service is stopped before any ACL change or restoration
+
+- **WHEN** uninstallation runs
+- **THEN** the managed service SHALL be stopped before any ACL grant is removed or any path's ownership, mode, or ACL is restored
+- **AND** no ACL removal or restoration step SHALL begin while the service-account-owned process is still running
 
 #### Scenario: Uninstall restores recorded ownership and permissions, not a fixed default
 

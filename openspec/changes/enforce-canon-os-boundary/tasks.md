@@ -30,9 +30,13 @@
 - [ ] 2.13 Implement the platform-conditional grant for `~/.config/novel-forge/env`: no grant on Linux (the service manager reads it before switching to the service account); a read-only ACL entry on macOS (the launchd job sources it under the service account's own identity), including traverse-only access on `~/.config/novel-forge` as its immediate parent
 - [ ] 2.14 Add traverse-only ACL grants on every ancestor directory between the author's home (or the filesystem root, for a path outside it) and: the novels working directory substituted into the service unit, the startup health probe's heartbeat file, and the service's log output location — granting access to a leaf path does not itself confer the ability to reach it through a closed ancestor directory above it
 - [ ] 2.15 Extend the existing per-series `.forge/staging/` creation sweep (`nf_create_series_staging`, run by `setup.sh` on install, upgrade, and `--repair`) to also apply the write ACL to `.forge/staging/` and `.forge/received/` for every series it finds, so a series the author creates manually after installation is covered the next time `setup.sh` runs
-- [ ] 2.16 Extend the DropZone watcher's per-job provisioning (Task 2.8) to also ensure, idempotently, that its target series' `.forge/staging/` and `.forge/received/` directories exist and carry the service account's default write ACL before the job is published — covering a series created after installation on its very first drop, without requiring the author to re-run `setup.sh`
+- [ ] 2.16 Extend the DropZone watcher's per-publish provisioning (Task 2.8) to sweep every directory under the novels root carrying a `SERIES.yaml`, ensuring each one's `.forge/staging/` and `.forge/received/` directories exist and carry the service account's default write ACL before any job is published — since the watcher cannot identify a job's own series before publishing it (series identification happens afterward, inside the agent skill), this covers every discovered series, including one created after installation, on the very next publish regardless of which series' job triggers it, without requiring the author to re-run `setup.sh`
 - [ ] 2.17 Implement the full post-grant verification sweep across the novels repository confirming no protected path is writable by the service account UID beyond what is enumerated
 - [ ] 2.18 Implement the equivalent post-grant verification sweep across the off-repository grants in 2.11-2.14, confirming nothing beyond those enumerated paths is writable, and confirming every one of them is reachable through its ancestor directories
+- [ ] 2.19 Invoke this capability's metadata-capture routine (Tasks 11.2-11.8) against every protected path and every off-repository path on fresh install, before any ACL-grant task in this group (2.1-2.18) runs — not only on upgrade — so uninstall can restore a fresh install's baseline exactly as it restores an upgraded install's
+- [ ] 2.20 Implement the watcher's recursive, idempotent reapplication of the write ACL to every path already under each series' `.forge/staging/` and `.forge/received/` trees and the repository-root `.forge/received/` tree, remediating a file moved (rather than created directly) into either tree; this replaces the previously specified (and unimplementable) health-probe reapplication, since only the author-owned watcher, not the agent-UID probe, can alter an ACL entry
+- [ ] 2.21 Implement the watcher's recursive, idempotent reapplication of the read-and-traverse ACL to every path already under each series' `canon/`, `lore/`, `manuscript/`, and `outline/` directories, remediating a chapter or lore file the author moves directly into a protected tree, which does not inherit the directory's ACL the way a file created directly inside it would
+- [ ] 2.22 Trigger the reapplications in Tasks 2.20-2.21 at watcher startup, immediately before every publish (alongside Task 2.16's sweep), and at a bounded idle interval during the watcher's observation loop, so a file moved into a protected tree is remediated even when no further drop occurs to trigger a publish
 
 ## 3. Service Topology
 
@@ -50,14 +54,14 @@
 - [ ] 4.2 Implement the health probe's check of every off-repository grant (binary, XDG application directories, the macOS env-file grant) for writability beyond what is enumerated
 - [ ] 4.3 Fail service startup and report the specific writable path when either check in 4.1/4.2 finds one
 - [ ] 4.4 Integrate the probe's reconciliation summary (see Task Group 9) as advisory output that does not itself gate startup, including the plain statement that OS-level write denials are not observed or logged
-- [ ] 4.5 Implement the health probe's recursive, idempotent reapplication of the expected write ACL to every path already under each series' `.forge/staging/` and `.forge/received/` trees and the repository-root `.forge/received/` tree, on every service start, to remediate a file moved (rather than created directly) into either tree that therefore did not inherit the directory's default ACL; this reapplication SHALL NOT gate startup
+- [ ] 4.5 Document and enforce, in the health probe's implementation, that it performs verification only (Tasks 4.1-4.3) and SHALL NOT attempt to create, modify, or reapply any ACL entry — because it runs as the agent UID, and an ACL grantee cannot alter the ACL entries that grant it, on either platform; attribute all ACL reapplication for non-retroactive inheritance, across staging, received, and protected-tree content alike, to the watcher's normaliser (Tasks 2.19-2.22) instead
 
 ## 5. Author-Side Process Ownership
 
 - [ ] 5.1 Confirm and, where needed, adjust `bin/novel-forge` so every invocation (including `promote`) runs under the invoking author's own OS account with no privilege elevation toward the service account
 - [ ] 5.2 Confirm the DropZone watcher (`lib/watcher.sh`) continues to run as the author's OS account and retains ownership of `.inbox/`, the archive directory, and the intake lock path
 - [ ] 5.3 Audit the full set of installed processes after a migration to confirm only the managed OpenCode service runs as the service account
-- [ ] 5.4 Confirm the watcher's per-series ACL-ensure step (Task 2.16) runs under the watcher's own author OS identity and requires no administrator privilege, since the watcher already owns any series directory it touches
+- [ ] 5.4 Confirm the watcher's all-series ACL sweep and normaliser (Tasks 2.16, 2.20-2.22) run under the watcher's own author OS identity and require no administrator privilege, since the watcher already owns any series directory it touches
 
 ## 6. Git: No Service-Side Configuration
 
@@ -78,7 +82,7 @@
 - [ ] 7.10 Add the startup-health-probe failure scenario, deliberately leaving a protected path or an off-repository path writable by the service account and confirming the service refuses to start
 - [ ] 7.11 Run the adversarial-prompt manual QA pass and record its results separately from the syscall-level verification, per `design.md`'s framing that it is QA and not proof
 - [ ] 7.12 Implement the disposable Linux CI environment: an ephemeral privileged container capable of creating and removing real OS accounts, groups, and ACLs for the duration of a run, that the Linux half of the verification battery runs inside, as visible framework tooling rather than logic embedded solely in `tests/test_region_boundary.bats`
-- [ ] 7.13 Implement the disposable macOS CI environment: a freshly provisioned macOS CI runner instance capable of creating and removing the real service account, its groups, and ACLs for the duration of a run, and discarded or reset afterward, that the macOS half of the verification battery runs inside, as visible framework tooling
+- [ ] 7.13 Wire the macOS half of the verification battery into the existing `macos-latest` leg of the `test` job's matrix in `.github/workflows/ci.yml` (currently `os: [ubuntu-latest, macos-latest]`, around lines 50-56): no new macOS CI environment needs to be provisioned, since a GitHub-hosted `macos-latest` runner is already a fresh, single-use virtual machine with passwordless `sudo`, discarded after the job; the battery creates and removes the real service account, its groups, and ACLs within that existing job's lifetime, as visible framework tooling rather than logic embedded solely in `tests/test_region_boundary.bats`
 - [ ] 7.14 Add the real-UID verification scenario proving content the author creates directly under an existing series' protected tree while running under a restrictive umask (for example `077`) is still read-accessible to the service account via the inherited default ACL, not the plain mode bits, per `service-account-isolation`'s umask-survival scenario
 
 ## 8. Region-Boundary Test Replacement
@@ -109,7 +113,7 @@
 - [ ] 11.5 Implement integrity checking of the captured record (for example a checksum or an expected entry count) so a truncated or corrupted record is detected rather than silently trusted before restoration
 - [ ] 11.6 Implement resume-state tracking so an interrupted capture can determine which paths were already recorded and continue without re-capturing or duplicating entries
 - [ ] 11.7 Implement symlink handling in the capture step: record the symlink's own ownership and mode, never the target's, consistent with the metadata-capture requirement's symlink-safety guarantee
-- [ ] 11.8 Verify the captured record format is readable by the restoration step (Task 12.2) across a framework version that changed the record format, including an explicit migration of the record itself when the format changes
+- [ ] 11.8 Verify the captured record format is readable by the restoration step (Task 12.3) across a framework version that changed the record format, including an explicit migration of the record itself when the format changes
 - [ ] 11.9 Implement the idempotent conversion step that applies the ACL/ownership model to every protected path under the novels repository, without modifying content
 - [ ] 11.10 Implement the equivalent conversion step for the off-repository grants (binary, XDG application directories, the macOS env-file grant), using the off-repository metadata captured in 11.2-11.8 as its restoration baseline
 - [ ] 11.11 Implement the macOS recursive ACL retrofit (Task 2.4) as part of migration for every series' existing content
@@ -121,9 +125,9 @@
 
 ## 12. Uninstall
 
-- [ ] 12.1 Remove the service account's ACL grants from every protected path and from the off-repository grants in Task Group 2
-- [ ] 12.2 Restore each protected path's and each off-repository grant's owning user, owning group, mode, and ACL to the state recorded under Tasks 11.2-11.8, not to a fixed default, operating on symlinks themselves rather than their targets
-- [ ] 12.3 Stop and remove the service-account-owned managed service
+- [ ] 12.1 Stop and remove the service-account-owned managed service, before any ACL grant is removed or any path's ownership, mode, or ACL is restored, since the service may otherwise still be writing to its enumerated write areas while its access is being revoked
+- [ ] 12.2 Remove the service account's ACL grants from every protected path and from the off-repository grants in Task Group 2
+- [ ] 12.3 Restore each protected path's and each off-repository grant's owning user, owning group, mode, and ACL to the state recorded under Tasks 11.2-11.8, not to a fixed default, operating on symlinks themselves rather than their targets
 - [ ] 12.4 Delete the service account, the `novel-forge-status` group, and the service account's home/state directory, but only once the ownership-token verification from Tasks 1.8-1.10 confirms Novel Forge created each one; an object that does not verify SHALL be left in place and reported as preserved, not deleted
 - [ ] 12.5 Verify uninstall preserves content exactly (byte-for-byte, by content hash) while restoring metadata exactly (metadata-for-metadata, per Tasks 11.2-11.8's record), including for a deliberately interrupted uninstall
 - [ ] 12.6 Verify uninstall preserves all author content by default, consistent with the existing uninstall guarantee
