@@ -17,6 +17,10 @@ nf_pinned_validator_version() {
   awk -F= '$1 == "NF_VALIDATOR_VERSION" { print $2 }' "${NF_REPO_ROOT}/pins.env"
 }
 
+nf_sha256_hex() {
+  python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"
+}
+
 write_installable_validator() {
   cat > "$NF_ARTIFACT" <<STUB
 #!/usr/bin/env bash
@@ -207,4 +211,75 @@ stage_real_series() {
   [ -f "${NF_TRANSACTION}/validate/book-one/manuscript/chapter-01-clean.md" ]
   [ -f "${NF_TRANSACTION}/validate/book-one/manuscript/chapter-03-staged.md" ]
   [ ! -e "${NF_TRANSACTION}/validate/.forge" ]
+}
+
+run_refresh_validator() {
+  local checksum="$1"
+
+  run env HOME="$HOME" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="$NF_SETUP" NF_TEST_ARTIFACT="$NF_ARTIFACT" \
+    NF_TEST_CHECKSUM="$checksum" bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      NF_VALIDATOR_ARTIFACT_FILE="$NF_TEST_ARTIFACT"
+      case "$(nf_validator_target)" in
+        darwin-amd64) NF_VALIDATOR_SHA256_DARWIN_AMD64="$NF_TEST_CHECKSUM" ;;
+        darwin-arm64) NF_VALIDATOR_SHA256_DARWIN_ARM64="$NF_TEST_CHECKSUM" ;;
+        linux-amd64) NF_VALIDATOR_SHA256_LINUX_AMD64="$NF_TEST_CHECKSUM" ;;
+        linux-arm64) NF_VALIDATOR_SHA256_LINUX_ARM64="$NF_TEST_CHECKSUM" ;;
+        *) exit 1 ;;
+      esac
+      refresh_pinned_validator
+    '
+}
+
+install_validator_reporting() {
+  mkdir -p "$(dirname "$NF_INSTALLED_VALIDATOR")"
+  cat > "$NF_INSTALLED_VALIDATOR" <<STUB
+#!/usr/bin/env bash
+echo "novel-forge-validator $1 (rule-table 1)"
+exit 0
+STUB
+  chmod +x "$NF_INSTALLED_VALIDATOR"
+}
+
+@test "an upgrade installs the pinned validator when none is present" {
+  write_installable_validator
+  local checksum
+  checksum="$(nf_sha256_hex "$NF_ARTIFACT")"
+
+  run_refresh_validator "$checksum"
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Installing the pinned manuscript validator"* ]]
+  [ "$("$NF_INSTALLED_VALIDATOR" --version)" = "novel-forge-validator $(nf_pinned_validator_version) (rule-table 1)" ]
+  grep -q "^pin_validator=$(nf_pinned_validator_version)$" "$NF_INSTALL_MARKER"
+}
+
+@test "an upgrade replaces a validator left behind at an older version" {
+  install_validator_reporting 0.1.0
+  write_installable_validator
+  local checksum
+  checksum="$(nf_sha256_hex "$NF_ARTIFACT")"
+
+  run_refresh_validator "$checksum"
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Replacing manuscript validator 0.1.0"* ]]
+  [ "$("$NF_INSTALLED_VALIDATOR" --version)" = "novel-forge-validator $(nf_pinned_validator_version) (rule-table 1)" ]
+  grep -q "^pin_validator=$(nf_pinned_validator_version)$" "$NF_INSTALL_MARKER"
+}
+
+@test "an upgrade leaves a validator already at the pinned version untouched" {
+  install_validator_reporting "$(nf_pinned_validator_version)"
+  local before
+  before="$(nf_sha256_hex "$NF_INSTALLED_VALIDATOR")"
+  write_installable_validator
+
+  run_refresh_validator "deliberately-wrong-checksum"
+
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"Replacing manuscript validator"* ]]
+  [[ "$output" != *"Installing the pinned manuscript validator"* ]]
+  [ "$(nf_sha256_hex "$NF_INSTALLED_VALIDATOR")" = "$before" ]
 }

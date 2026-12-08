@@ -248,6 +248,39 @@ make_installer_dir() {
   [ -f "${NF_TEST_TMP}/deps-ran" ]
 }
 
+@test "upgrade carries the pinned validator to the installation" {
+  nf_fake_legacy_install
+
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="$NF_SETUP" NF_VALIDATOR_PROBE="${NF_TEST_TMP}/validator-refreshed" bash -c '
+      set -- --upgrade
+      source "$NF_TEST_SETUP" > /dev/null
+      nf_service_account_ensure() { NF_SERVICE_ACCOUNT_RESULT=hardened; }
+      nf_service_account_apply_acls() { :; }
+      nf_migrate_opencode_service_to_system_account() { :; }
+      install_system_deps() { :; }
+      install_validator() { : > "$NF_VALIDATOR_PROBE"; }
+      main
+    '
+
+  [ "$status" -eq 0 ]
+  [ -f "${NF_TEST_TMP}/validator-refreshed" ]
+}
+
+@test "upgrade refusing an absent installation never reaches the validator" {
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="$NF_SETUP" NF_VALIDATOR_PROBE="${NF_TEST_TMP}/validator-refreshed" bash -c '
+      set -- --upgrade
+      source "$NF_TEST_SETUP" > /dev/null
+      install_system_deps() { :; }
+      install_validator() { : > "$NF_VALIDATOR_PROBE"; }
+      main
+    '
+
+  [ "$status" -ne 0 ]
+  [ ! -e "${NF_TEST_TMP}/validator-refreshed" ]
+}
+
 @test "upgrade stops before migrating when system dependency installation fails" {
   nf_fake_legacy_install
 

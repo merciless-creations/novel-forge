@@ -597,6 +597,36 @@ install_validator() {
   check_validator_install
 }
 
+installed_validator_version() {
+  local reported
+
+  [[ -x "$NF_VALIDATOR_BIN" ]] || return 1
+  reported="$("$NF_VALIDATOR_BIN" --version 2> /dev/null)" || return 1
+  printf '%s\n' "$reported" | awk '{ print $2 }'
+}
+
+# An upgrade has to carry the pinned validator with it. The promotion gate runs
+# this binary, so an installation left on an older one enforces older rules than
+# the framework around it believes are in force.
+#
+# A migration is the wrong mechanism here even though one would work today:
+# migrations are keyed to a framework version and run exactly once, while this
+# question has to be re-asked on every upgrade, for every future pin change.
+refresh_pinned_validator() {
+  local installed
+
+  installed="$(installed_validator_version)" || installed=""
+  [[ "$installed" != "${NF_VALIDATOR_VERSION}" ]] || return 0
+
+  if [[ -n "$installed" ]]; then
+    log_info "Replacing manuscript validator ${installed} with the pinned ${NF_VALIDATOR_VERSION}..."
+  else
+    log_info "Installing the pinned manuscript validator ${NF_VALIDATOR_VERSION}..."
+  fi
+  install_validator || return 1
+  marker_set "pin_validator" "${NF_VALIDATOR_VERSION}" || return 1
+}
+
 # ─── Step 2: Docker & FalkorDB ─────────────────────────────────────────────
 
 install_docker_action() {
@@ -2227,6 +2257,7 @@ run_upgrade() {
     return 1
   fi
 
+  refresh_pinned_validator || return 1
   marker_set "novels_dir" "${NF_NOVELS_DIR}"
 
   if [[ "${NF_MIGRATIONS_APPLIED}" -eq 0 ]]; then
