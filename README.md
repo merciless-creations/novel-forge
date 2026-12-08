@@ -866,6 +866,28 @@ exports the same file first. Setup removes legacy copies from your shell profile
 it has verified the services load without them, which is why `echo $OPENAI_API_KEY`
 printing nothing is normal and not a fault.
 
+### What it costs
+
+Novel Forge charges you nothing and measures nothing. Whatever you spend, you spend
+with your model provider, under the account you signed into with `opencode auth login`.
+
+**Reviewing is the cost.** Every editorial pass sends a whole chapter to a model, and
+you pay for every pass — a chapter you revise four times is four reviews. If your
+provider is a flat-rate subscription, that is already covered. If it is a metered API
+key, it is metered per review, and a long manuscript reviewed often is not a trivial
+number of tokens.
+
+The forge does not pick your model, cannot cap what a review spends, and does not
+report what a run cost. If that matters to you, choose a provider whose own dashboard
+or plan gives you the ceiling, and set it there.
+
+Do not rely on the free model OpenCode falls back to when you have signed in to
+nothing. It is rate-limited hard enough to fail partway through a single review — that
+failure is what installation refuses to finish on.
+
+The Graphiti OpenAI key above is a separate, smaller, optional cost, and only if you
+turned Graphiti on. It is not what you will mostly be paying for.
+
 ---
 
 ## Optional: Graphiti Memory
