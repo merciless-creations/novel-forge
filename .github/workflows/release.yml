@@ -40,6 +40,12 @@ jobs:
             echo "Run ./tests/update-validator-pins.sh ${version} and commit before tagging." >&2
             exit 1
           fi
+          framework="$(awk -F'"' '/^NF_FRAMEWORK_VERSION=/ { print $2 }' lib/version.sh)"
+          if [[ "$version" != "$framework" ]]; then
+            echo "Tag ${tag} does not match NF_FRAMEWORK_VERSION=${framework} in lib/version.sh." >&2
+            echo "The installer and the validator ship as one version; bump both before tagging." >&2
+            exit 1
+          fi
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
