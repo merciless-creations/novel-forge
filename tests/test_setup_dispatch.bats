@@ -273,6 +273,7 @@ make_installer_dir() {
       run_preflight_checks() { :; }
       resolve_optional_components() { :; }
       install_system_deps() { :; }
+      nf_service_account_provision() { :; }
       install_mcp_servers() { :; }
       configure_api_keys() { :; }
       check_validator_install() { :; }

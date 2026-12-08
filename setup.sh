@@ -32,6 +32,8 @@ source "${SCRIPT_DIR}/lib/deploy.sh"
 source "${SCRIPT_DIR}/lib/version.sh"
 source "${SCRIPT_DIR}/lib/migrations.sh"
 source "${SCRIPT_DIR}/lib/lifecycle.sh"
+source "${SCRIPT_DIR}/lib/metadata.sh"
+source "${SCRIPT_DIR}/lib/service_account.sh"
 
 # ─── Configuration ──────────────────────────────────────────────────────────
 
@@ -1000,6 +1002,139 @@ setup_novels_repo() {
   echo ""
 }
 
+# ─── Service Account Provisioning (enforce-canon-os-boundary Task Group 1) ──
+#
+# Creates the hidden novel-forge-agent account, its primary group, the
+# novel-forge-status group, and its state directory — or re-hardens them in
+# place when they already exist and verify as Novel-Forge-owned. The actual
+# account-management logic lives in lib/service_account.sh; this wrapper only
+# turns its result globals into the install's fail-closed abort, matching how
+# every other install step in this file reports failure.
+#
+# ACL grants, service-unit conversion to the service account, and the
+# watcher's ACL normaliser are later waves (service-account-isolation Task
+# Groups 2-4) and are not performed here.
+nf_service_account_provision() {
+  log_info "Provisioning the ${NF_SERVICE_ACCOUNT_NAME} service account..."
+
+  if nf_service_account_ensure; then
+    case "$NF_SERVICE_ACCOUNT_RESULT" in
+      created)  log_ok "Created service account ${NF_SERVICE_ACCOUNT_NAME}" ;;
+      hardened) log_ok "Service account ${NF_SERVICE_ACCOUNT_NAME} already existed and verified as Novel Forge's; re-hardened" ;;
+    esac
+    return 0
+  fi
+
+  case "$NF_SA_FAIL_REASON" in
+    missing_privilege)
+      log_error "Cannot provision ${NF_SERVICE_ACCOUNT_NAME}: ${NF_SA_FAIL_DETAIL}"
+      log_error "Install sudo, or run setup as root, and re-run setup."
+      ;;
+    missing_tooling)
+      log_error "Cannot provision ${NF_SERVICE_ACCOUNT_NAME}: ${NF_SA_FAIL_DETAIL}"
+      log_error "Install the missing tool and re-run setup."
+      ;;
+    name_conflict)
+      log_error "Cannot provision ${NF_SERVICE_ACCOUNT_NAME}: ${NF_SA_FAIL_DETAIL}"
+      log_error "Novel Forge will not adopt, harden, or reuse an account or group it cannot prove it created."
+      log_error "Remove or rename the conflicting account/group yourself, then re-run setup."
+      ;;
+    uid_space_exhausted)
+      log_error "Cannot provision ${NF_SERVICE_ACCOUNT_NAME}: no unused UID below 500 is available on this host."
+      ;;
+    state_dir_failed | creation_failed | verification_failed | *)
+      log_error "Cannot provision ${NF_SERVICE_ACCOUNT_NAME}: ${NF_SA_FAIL_DETAIL:-provisioning failed (${NF_SA_FAIL_REASON})}"
+      ;;
+  esac
+  log_error "Installation SHALL NOT proceed with the author's own OS account running the managed service while claiming the OS-enforced boundary."
+  return 1
+}
+
+# ─── Pre-Existing Metadata Baseline (enforce-canon-os-boundary Task 2.19) ───
+#
+# Tasks 2.1-2.18 (the ACL grants this baseline exists to let uninstall
+# restore from) are a later wave and are not implemented here. This call
+# site is wired now, ahead of them, because the metadata-capture requirement
+# is explicit that a fresh install captures this baseline before any
+# ACL-grant step runs — not only on upgrade — and the capture mechanism
+# (lib/metadata.sh, Tasks 11.2-11.4) already exists. Nothing downstream
+# restores from this baseline yet; that is Task 12.3, a later wave.
+#
+# Captured once: the capture-before-mutate guarantee this baseline exists to
+# provide depends on it never reflecting state an ACL grant already changed,
+# so a baseline file that already exists is left alone rather than
+# recomputed from (possibly already-mutated) current state.
+NF_METADATA_BASELINE_FILE="${NF_METADATA_BASELINE_FILE:-${NF_CONFIG_DIR}/metadata-baseline.jsonl}"
+
+# Captures a path's own metadata plus every ancestor directory between it and
+# $HOME (or the filesystem root, for a path outside $HOME) — the same
+# ancestor-traversal shape the off-repository access requirement specifies
+# for the ACL grants themselves, captured here so that work has a baseline
+# for those ancestor directories too, not only for the leaf path.
+nf_capture_path_and_ancestors() {
+  local target="$1"
+  local dir chain=()
+
+  dir="$(dirname "$target")"
+  while [[ "$dir" != "$HOME" && "$dir" != "/" && "$dir" != "." ]]; do
+    chain+=("$dir")
+    dir="$(dirname "$dir")"
+  done
+  [[ "$dir" == "$HOME" ]] && chain+=("$HOME")
+
+  nf_metadata_capture_paths "$NF_METADATA_BASELINE_FILE" "$target" || return 1
+  if [[ ${#chain[@]} -gt 0 ]]; then
+    nf_metadata_capture_paths "$NF_METADATA_BASELINE_FILE" "${chain[@]}" || return 1
+  fi
+}
+
+nf_capture_fresh_install_metadata_baseline() {
+  local xdg_dir
+
+  if [[ -f "$NF_METADATA_BASELINE_FILE" ]]; then
+    log_info "Metadata baseline already captured at ${NF_METADATA_BASELINE_FILE}; not recapturing."
+    return 0
+  fi
+
+  log_info "Capturing pre-existing ownership and permission metadata before any ACL grant..."
+
+  if [[ -d "$NF_NOVELS_DIR" ]]; then
+    nf_metadata_capture_tree "$NF_METADATA_BASELINE_FILE" "$NF_NOVELS_DIR" || {
+      log_error "Could not fully capture the novels repository's pre-existing metadata baseline."
+      [[ -n "$NF_METADATA_SKIPPED_PATHS" ]] && log_error "${NF_METADATA_SKIPPED_PATHS}"
+      return 1
+    }
+  fi
+
+  if [[ -e "$NF_OPENCODE" ]]; then
+    nf_capture_path_and_ancestors "$NF_OPENCODE" || {
+      log_error "Could not capture the OpenCode binary's pre-existing metadata baseline."
+      return 1
+    }
+  fi
+
+  for xdg_dir in \
+    "${HOME}/.config/opencode" "${HOME}/.local/share/opencode" \
+    "${HOME}/.cache/opencode" "${HOME}/.local/state/opencode"; do
+    [[ -e "$xdg_dir" ]] || continue
+    nf_capture_path_and_ancestors "$xdg_dir" || return 1
+    nf_metadata_capture_tree "$NF_METADATA_BASELINE_FILE" "$xdg_dir" || {
+      log_error "Could not fully capture ${xdg_dir}'s pre-existing metadata baseline."
+      [[ -n "$NF_METADATA_SKIPPED_PATHS" ]] && log_error "${NF_METADATA_SKIPPED_PATHS}"
+      return 1
+    }
+  done
+
+  if [[ "$NF_OS" == "macos" && -e "${HOME}/.config/novel-forge/env" ]]; then
+    nf_capture_path_and_ancestors "${HOME}/.config/novel-forge/env" || {
+      log_error "Could not capture the secret-store env file's pre-existing metadata baseline."
+      return 1
+    }
+  fi
+
+  log_ok "Metadata baseline captured at ${NF_METADATA_BASELINE_FILE}"
+}
+
 # ─── Helper: Configure git identity ────────────────────────────────────────
 
 configure_git_identity() {
@@ -1609,6 +1744,7 @@ fresh_install() {
   preflight
   resolve_optional_components
   install_system_deps
+  nf_service_account_provision || return 1
   install_validator
   if [[ "$NF_WITH_GRAPHITI" == true ]]; then
     install_docker_falkordb
@@ -1617,6 +1753,7 @@ fresh_install() {
   install_mcp_servers
   configure_api_keys
   setup_novels_repo
+  nf_capture_fresh_install_metadata_baseline || return 1
   install_watcher
   install_services
   if ! run_install_verification; then
@@ -1729,6 +1866,7 @@ run_repair() {
   run_preflight_checks || return 1
   resolve_optional_components || return 1
   install_system_deps || return 1
+  nf_service_account_provision || return 1
   if [[ "$NF_WITH_GRAPHITI" == true ]]; then
     install_docker_falkordb || return 1
     install_uv || return 1

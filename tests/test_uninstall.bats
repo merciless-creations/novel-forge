@@ -179,6 +179,7 @@ run_uninstall() {
       run_preflight_checks() { :; }
       resolve_optional_components() { :; }
       install_system_deps() { :; }
+      nf_service_account_provision() { :; }
       install_docker_falkordb() { :; }
       install_uv() { :; }
       install_mcp_servers() { :; }
