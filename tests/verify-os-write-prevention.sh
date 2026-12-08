@@ -180,6 +180,19 @@ capture_path() {
 # check elsewhere in this file still uses the full capture_path(), inode and
 # link count included, because there the before/after pair is read with no
 # recovery step in between.
+# The snapshot stores a digest of each path's access-control list, which is
+# enough to notice one moved and useless for saying which entry moved. This
+# captures the entries themselves so an aggregate failure can name them in
+# the log, on a platform whoever reads that log may not have in front of
+# them.
+capture_acl_text_tree() {
+  local root="$1" p
+  find "$root" -print | LC_ALL=C sort | while IFS= read -r p; do
+    [[ -L "$p" ]] && continue
+    printf '%s\t%s\n' "${p#"$root"/}" "$(nf_acl_text "$p" 2> /dev/null | tr '\n' ' ')"
+  done
+}
+
 capture_path_no_inode() {
   capture_path "$1" | awk -F'|' 'BEGIN { OFS = "|" } { print $1, $2, $3, $4, $7, $8, $9 }'
 }
@@ -816,8 +829,9 @@ main() {
   # state after all of them, with nothing else (the author battery, the
   # 7.10 detection self-test, both of which deliberately mutate things)
   # captured in between.
-  local before_agent_battery
+  local before_agent_battery before_agent_acl
   before_agent_battery="$(capture_tree_no_inode "$ROOT")"
+  before_agent_acl="$(capture_acl_text_tree "$ROOT")"
 
   printf -- '--- agent UID: every primitive must be denied, every class ---\n'
   local class
@@ -832,6 +846,9 @@ main() {
   else
     report FAIL "aggregate/whole-tree-unchanged-after-full-agent-sequence" "the tree differs after running every primitive against every class in sequence"
     diff <(printf '%s\n' "$before_agent_battery") <(printf '%s\n' "$after_agent_battery") | head -40 >&2
+    printf -- '--- access-control entries that changed ---\n' >&2
+    diff <(printf '%s\n' "$before_agent_acl") \
+      <(printf '%s\n' "$(capture_acl_text_tree "$ROOT")") | head -40 >&2
   fi
 
   printf -- '\n--- author UID: the same primitives must still succeed ---\n'
