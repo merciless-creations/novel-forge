@@ -76,7 +76,10 @@ main() {
   echo ""
   echo "Running the OS-level write-prevention battery inside the container..."
   local status=0
-  docker exec --user author --workdir /home/author/novel-forge "$CONTAINER" \
+  docker exec --user author --workdir /home/author/novel-forge \
+    --env "NF_OSBND_FALSIFY_GIT=${NF_OSBND_FALSIFY_GIT:-0}" \
+    --env "NF_OSBND_FALSIFY_HEALTH_PROBE=${NF_OSBND_FALSIFY_HEALTH_PROBE:-0}" \
+    "$CONTAINER" \
     bash ./tests/verify-os-write-prevention.sh || status=$?
 
   echo ""

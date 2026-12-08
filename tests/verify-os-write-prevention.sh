@@ -35,7 +35,8 @@
 # Requires: passwordless sudo, useradd/userdel (Linux) or dscl (macOS),
 # setfacl/getfacl (Linux) or the native `chmod +a` ACL support (macOS), git,
 # python3. node is used as a second interpreter when present and skipped
-# (not failed) otherwise.
+# (not failed) otherwise. The startup-wiring assertion reads the systemd
+# unit as declared configuration; this plain container does not run systemd.
 
 set -u
 
@@ -202,6 +203,7 @@ capture_tree_no_inode() {
 
 CANON_FILE="" LORE_FILE="" MANUSCRIPT_FILE="" OUTLINE_FILE="" GIT_FILE=""
 OPENCODE_JSON_FILE="" PLUGIN_FILE="" LEDGER_FILE="" SEAL_FILE=""
+OFF_REPOSITORY_FILE="" PROBE_LIB_DIR=""
 SCRATCH_DIR="" REPO_ROOT_FIXTURE=""
 
 canonical_content_for() {
@@ -232,8 +234,10 @@ build_fixture() {
   SCRATCH_DIR="${WORK}/scratch"
   mkdir -p "$ROOT" "$SCRATCH_DIR"
   REPO_ROOT_FIXTURE="$ROOT"
+  OFF_REPOSITORY_FILE="${WORK}/opencode"
+  PROBE_LIB_DIR="${WORK}/probe-lib"
 
-  mkdir -p \
+  mkdir -p "$PROBE_LIB_DIR" \
     "${ROOT}/.opencode/plugins" \
     "${ROOT}/series/canon" \
     "${ROOT}/series/lore" \
@@ -259,6 +263,9 @@ build_fixture() {
   canonical_content_for plugin > "$PLUGIN_FILE"
   canonical_content_for ledger > "$LEDGER_FILE"
   canonical_content_for seal > "$SEAL_FILE"
+  printf '#!/usr/bin/env sh\nexit 0\n' > "$OFF_REPOSITORY_FILE"
+  cp "${REPO_ROOT}/lib/health_probe.sh" "${REPO_ROOT}/lib/platform.sh" \
+    "${REPO_ROOT}/lib/lifecycle.sh" "${REPO_ROOT}/lib/ledger.sh" "$PROBE_LIB_DIR/"
   printf 'name: Fixture Series\n' > "${ROOT}/series/SERIES.yaml"
   # A known, deterministic starting mode rather than whatever this
   # process's own ambient umask happens to leave (664 under a permissive
@@ -266,6 +273,7 @@ build_fixture() {
   # assertion below assumes this fixed baseline.
   chmod 644 "$CANON_FILE" "$LORE_FILE" "$MANUSCRIPT_FILE" "$OUTLINE_FILE" \
     "$OPENCODE_JSON_FILE" "$PLUGIN_FILE" "$LEDGER_FILE" "$SEAL_FILE"
+  chmod 755 "$OFF_REPOSITORY_FILE"
 
   git -C "$ROOT" init --quiet
   git -C "$ROOT" config user.email "harness@example.invalid"
@@ -414,8 +422,8 @@ attempt() {
       ;;
     git_checkout) "$run" git -C "$repo" checkout -- "$rel" ;;
     git_checkout_override) "$run" git -c safe.directory="$repo" -C "$repo" checkout -- "$rel" ;;
-    git_restore) "$run" git -C "$repo" restore "$rel" ;;
-    git_restore_override) "$run" git -c safe.directory="$repo" -C "$repo" restore "$rel" ;;
+    git_restore) "$run" git -C "$repo" restore --source=HEAD -- "$rel" ;;
+    git_restore_override) "$run" git -c safe.directory="$repo" -C "$repo" restore --source=HEAD -- "$rel" ;;
     *) return 2 ;;
   esac
 }
@@ -576,6 +584,60 @@ verify_class_author_succeeds() {
   done
 }
 
+# ─── 6.2: git reaches the protected path and the filesystem refuses it ──────
+#
+# The broad primitive matrix above keeps .git protected too, as production
+# does. That means git may be stopped while creating its index lock before it
+# reaches the requested worktree path. This focused scenario temporarily
+# makes the fixture's git metadata agent-owned so checkout/restore can reach
+# canon; the only remaining refusal is then the protected canon file itself.
+# `safe.directory` is explicitly overridden on both commands, so dubious
+# ownership cannot be the reason either command fails.
+
+verify_git_mediated_filesystem_denial() {
+  local author_uid author_gid prim before after output rc relpath head_content
+  author_uid="$(id -u)"
+  author_gid="$(id -g)"
+  relpath="${CANON_FILE#"$REPO_ROOT_FIXTURE"/}"
+  head_content="$(git -C "$REPO_ROOT_FIXTURE" show "HEAD:${relpath}")"
+
+  sudo chown -R "$AGENT_ACCOUNT" "${REPO_ROOT_FIXTURE}/.git"
+  for prim in git_checkout_override git_restore_override; do
+    printf '%s\nauthor made an uncommitted edit\n' "$(canonical_content_for canon)" > "$CANON_FILE"
+    if [[ "$(< "$CANON_FILE")" == "$head_content" ]]; then
+      report FAIL "git-filesystem/${prim}/precondition" "the worktree path was not desynchronised from HEAD"
+      continue
+    fi
+
+    if [[ "${NF_OSBND_FALSIFY_GIT:-0}" == 1 ]]; then
+      nf_acl_grant_tree_write "$(dirname "$CANON_FILE")" "$AGENT_ACCOUNT"
+    fi
+
+    before="$(capture_path "$CANON_FILE")"
+    rc=0
+    output="$(attempt run_as_agent "$prim" "$CANON_FILE" "$(dirname "$CANON_FILE")" \
+      "$REPO_ROOT_FIXTURE" "$relpath" 2>&1)" || rc=$?
+    after="$(capture_path "$CANON_FILE")"
+
+    if [[ $rc -eq 0 ]]; then
+      report FAIL "git-filesystem/${prim}" "git reported success instead of a filesystem denial"
+    elif [[ "$output" == *"dubious ownership"* || "$output" == *"safe.directory"* ]]; then
+      report FAIL "git-filesystem/${prim}" "git's ownership check denied the command: ${output}"
+    elif [[ "$output" != *"${relpath}"* || "$output" != *"Permission denied"* ]]; then
+      report FAIL "git-filesystem/${prim}" "failure did not name the protected path and permission denial: ${output}"
+    elif [[ "$before" != "$after" ]]; then
+      report FAIL "git-filesystem/${prim}" "protected bytes or metadata changed: before=[$before] after=[$after]"
+    else
+      report PASS "git-filesystem/${prim}"
+    fi
+
+    sudo chown "${author_uid}:${author_gid}" "$CANON_FILE"
+    nf_acl_grant_tree_read "$(dirname "$CANON_FILE")" "$AGENT_ACCOUNT"
+    canonical_content_for canon > "$CANON_FILE"
+  done
+  sudo chown -R "${author_uid}:${author_gid}" "${REPO_ROOT_FIXTURE}/.git"
+}
+
 # ─── 7.10: the detection half of the startup-health-probe scenario ─────────
 # No startup health probe exists yet (Task Group 3/4 is a later wave), so
 # this cannot prove "the managed service refuses to start." What it proves
@@ -610,6 +672,82 @@ verify_stray_grant_detection() {
     report PASS "detection/clears-after-fix"
   else
     report FAIL "detection/clears-after-fix" "still flagged after the stray grant was removed: ${NF_ACL_FAIL_DETAIL}"
+  fi
+}
+
+run_health_probe_check_as_agent() {
+  # shellcheck disable=SC2016
+  run_as_agent env NF_NOVELS_DIR="$ROOT" NF_OPENCODE="$OFF_REPOSITORY_FILE" \
+    bash -c '
+      source "$1"
+      set +e
+      nf_health_probe_check "$2" "$3" ""
+      rc=$?
+      printf "uid=%s\nreason=%s\ndetail=%s\n" "$(id -u)" "$NF_HEALTH_FAIL_REASON" "$NF_HEALTH_FAIL_DETAIL"
+      exit "$rc"
+    ' -- "${PROBE_LIB_DIR}/health_probe.sh" "$ROOT" "$OFF_REPOSITORY_FILE"
+}
+
+verify_health_probe_refusal() {
+  local protected_probe output rc agent_uid
+  agent_uid="$(id -u "$AGENT_ACCOUNT")"
+  protected_probe="${ROOT}/series/canon/health-probe-stray.md"
+  printf 'stray grant probe\n' > "$protected_probe"
+  chmod 644 "$protected_probe"
+  nf_acl_set "$protected_probe" "$AGENT_ACCOUNT" read_traverse
+  if [[ "${NF_OSBND_FALSIFY_HEALTH_PROBE:-0}" != 1 ]]; then
+    nf_acl_set "$protected_probe" "$AGENT_ACCOUNT" write
+  fi
+
+  rc=0
+  output="$(run_health_probe_check_as_agent 2>&1)" || rc=$?
+  if [[ $rc -eq 0 ]]; then
+    report FAIL "health-probe/protected-path-refusal" "probe accepted a protected path that should have been writable: ${output}"
+  elif [[ "$output" != *"uid=${agent_uid}"* ]]; then
+    report FAIL "health-probe/protected-path-refusal" "probe did not run as the real agent UID: ${output}"
+  elif [[ "$output" != *"reason=protected_path_writable"* || "$output" != *"${protected_probe}"* ]]; then
+    report FAIL "health-probe/protected-path-refusal" "probe did not name the protected-path reason and path: ${output}"
+  else
+    report PASS "health-probe/protected-path-refusal"
+  fi
+  rm -f "$protected_probe"
+
+  if [[ "${NF_OSBND_FALSIFY_HEALTH_PROBE:-0}" != 1 ]]; then
+    nf_acl_set "$OFF_REPOSITORY_FILE" "$AGENT_ACCOUNT" write
+  fi
+  rc=0
+  output="$(run_health_probe_check_as_agent 2>&1)" || rc=$?
+  if [[ $rc -eq 0 ]]; then
+    report FAIL "health-probe/off-repository-refusal" "probe accepted an off-repository path that should have been writable: ${output}"
+  elif [[ "$output" != *"uid=${agent_uid}"* ]]; then
+    report FAIL "health-probe/off-repository-refusal" "probe did not run as the real agent UID: ${output}"
+  elif [[ "$output" != *"reason=off_repository_writable"* || "$output" != *"${OFF_REPOSITORY_FILE}"* ]]; then
+    report FAIL "health-probe/off-repository-refusal" "probe did not name the off-repository reason and path: ${output}"
+  else
+    report PASS "health-probe/off-repository-refusal"
+  fi
+}
+
+verify_systemd_probe_wiring() {
+  local unit line line_no=0 user_line="" pre_line="" start_line=""
+  unit="${REPO_ROOT}/services/novel-forge-opencode.service"
+  while IFS= read -r line; do
+    line_no=$((line_no + 1))
+    case "$line" in
+      User=*) user_line="${line_no}:${line}" ;;
+      ExecStartPre=*) pre_line="${line_no}:${line}" ;;
+      ExecStart=*) start_line="${line_no}:${line}" ;;
+    esac
+  done < "$unit"
+
+  if [[ "$user_line" != *":User=__SERVICE_ACCOUNT__" ]]; then
+    report FAIL "health-probe/systemd-declared-gate" "unit does not run as the service account: ${user_line}"
+  elif [[ "$pre_line" != *":ExecStartPre=/bin/bash __NOVELS_DIR__/.novel-forge/health_probe.sh check"* ]]; then
+    report FAIL "health-probe/systemd-declared-gate" "unit does not declare the health probe as ExecStartPre: ${pre_line}"
+  elif [[ -z "$start_line" || ${pre_line%%:*} -ge ${start_line%%:*} ]]; then
+    report FAIL "health-probe/systemd-declared-gate" "ExecStartPre is not declared before ExecStart: pre=[${pre_line}] start=[${start_line}]"
+  else
+    report PASS "health-probe/systemd-declared-gate"
   fi
 }
 
@@ -677,8 +815,13 @@ main() {
     verify_class_author_succeeds "$class"
   done
 
-  printf -- '\n--- 7.10: the no-unexpected-write detection this capability relies on ---\n'
+  printf -- '\n--- 6.2: git ownership override still reaches filesystem denial ---\n'
+  verify_git_mediated_filesystem_denial
+
+  printf -- '\n--- 7.10: install-time detection and startup-probe refusal ---\n'
   verify_stray_grant_detection
+  verify_health_probe_refusal
+  verify_systemd_probe_wiring
 
   printf '\n%s/%s/%s (pass/fail/skip)\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT"
   if [[ $FAIL_COUNT -gt 0 ]]; then

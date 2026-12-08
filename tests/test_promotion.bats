@@ -119,6 +119,22 @@ install_flat_cli() {
 
   [ "$NF_PROMOTION_FAIL_REASON" = "target_outside_canon" ]
   [ ! -e "${NF_SERIES_DIR}/.forge/staging/escaped.md" ]
+  [ "$(wc -l < "${NF_SERIES_DIR}/.forge/lifecycle.jsonl")" -eq 1 ]
+  [ "$(nf_manifest_field "${NF_SERIES_DIR}/.forge/lifecycle.jsonl" outcome)" = "rejected" ]
+  [ "$(nf_manifest_field "${NF_SERIES_DIR}/.forge/lifecycle.jsonl" path)" = ".forge/staging/escaped.md" ]
+  [ "$(nf_manifest_field "${NF_SERIES_DIR}/.forge/lifecycle.jsonl" supported_operation)" = "promotion" ]
+}
+
+@test "the defence-in-depth region predicate records its own rejection" {
+  if nf_region_reject_write "$NF_SERIES_DIR" "canon/characters.md" "agent"; then
+    false
+  fi
+
+  [ "$NF_PROMOTION_FAIL_REASON" = "canon_write_denied" ]
+  [ "$(wc -l < "${NF_SERIES_DIR}/.forge/lifecycle.jsonl")" -eq 1 ]
+  [ "$(nf_manifest_field "${NF_SERIES_DIR}/.forge/lifecycle.jsonl" outcome)" = "rejected" ]
+  [ "$(nf_manifest_field "${NF_SERIES_DIR}/.forge/lifecycle.jsonl" path)" = "canon/characters.md" ]
+  [ "$(nf_manifest_field "${NF_SERIES_DIR}/.forge/lifecycle.jsonl" supported_operation)" = "promotion" ]
 }
 
 @test "multi-file promotion writes the complete verified set and lifecycle entries" {
