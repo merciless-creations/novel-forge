@@ -14,6 +14,35 @@ nf_sandbox_setup() {
   export NF_NOVELS_DIR="${HOME}/novels"
 
   mkdir -p "${HOME}"
+  nf_sandbox_opencode_stub
+}
+
+# Without this every suite inherits whichever OpenCode the developer happens
+# to have installed, and migrate_0_12_0_service_command parses its --help to
+# decide which subcommand starts the editor. That made seventeen upgrade
+# tests pass on a workstation and fail on a CI runner, which installs no
+# OpenCode at all. A sandboxed suite asserts what the framework does with an
+# answer, never what one particular release replies, so the answer is fixed
+# here; a suite that needs a different one sets NF_OPENCODE itself afterwards.
+nf_sandbox_opencode_stub() {
+  local bin="${NF_TEST_TMP}/stub-bin"
+
+  mkdir -p "$bin"
+  cat > "${bin}/opencode" <<'STUB'
+#!/usr/bin/env bash
+case "${1:-}" in
+  --help | help)
+    cat <<'HELP'
+Commands:
+  opencode serve               Start the v2 API and web server
+HELP
+    ;;
+  --version) printf 'opencode 2.4.5\n' ;;
+  *) exit 0 ;;
+esac
+STUB
+  chmod +x "${bin}/opencode"
+  export NF_OPENCODE="${bin}/opencode"
 }
 
 nf_sandbox_teardown() {
