@@ -22,6 +22,8 @@ source "${SCRIPT_DIR}/findings.sh"
 source "${SCRIPT_DIR}/untrusted.sh"
 # shellcheck source=lib/intake.sh
 source "${SCRIPT_DIR}/intake.sh"
+# shellcheck source=lib/lifecycle.sh
+source "${SCRIPT_DIR}/lifecycle.sh"
 
 # ─── Configuration ──────────────────────────────────────────────────────────
 
@@ -83,6 +85,116 @@ notify_opencode() {
   return 1
 }
 
+# ─── ACL Normaliser (enforce-canon-os-boundary Tasks 2.16, 2.20-2.22) ───────
+#
+# lib/platform.sh's nf_acl_grant_tree_write/nf_acl_grant_tree_read are
+# idempotent physical walks: re-running either over a tree that already
+# carries the grant changes nothing, and re-running either over a tree that
+# gained content since the last run — created directly (already covered by
+# inherited default ACLs) or moved in from elsewhere (never covered by
+# inheritance; see design.md's inheritance decision and lib/metadata.sh's
+# header for why rename/move never re-evaluates a destination directory's
+# default ACL) — brings every path currently on disk into conformance. That
+# single property is what lets the same functions serve as both the one-time
+# grant setup.sh applies at install time and the standing remediation this
+# capability calls the normaliser: there is no separate repair code path,
+# only the same grant applied again.
+#
+# This runs under the watcher's own author OS identity — lib/watcher.sh is
+# never installed to run as the service account; see
+# author-promotion-execution's process-ownership requirement — which is the
+# only identity allowed to alter an ACL entry on a path it owns, including
+# one that already grants the agent account access to that same path. The
+# managed OpenCode service's startup health probe runs as the agent UID and
+# structurally cannot perform this reapplication itself: an ACL grantee
+# cannot modify the ACL entries that grant it, on either platform. The probe
+# verifies only; this normaliser is the only place ACL remediation happens.
+#
+# The watcher also cannot target only the publishing job's own series: it
+# has no way to know which series a job belongs to before publishing it
+# (this file's own header above, and series identification happening only
+# later, inside manuscript-processor, after the job is already published).
+# Every discovered SERIES.yaml is therefore normalised on every trigger,
+# regardless of which series the triggering job turns out to belong to.
+
+NF_WATCHER_ACL_ACCOUNT="${NF_SERVICE_ACCOUNT_NAME:-novel-forge-agent}"
+# "a bounded interval, no longer than a few minutes" per
+# service-account-isolation's normaliser requirement.
+NF_WATCHER_ACL_INTERVAL="${NF_WATCHER_ACL_INTERVAL:-240}"
+NF_WATCHER_ACL_LAST_RUN=0
+
+nf_watcher_discover_series() {
+  local novels="$1"
+  local series_file
+
+  [[ -d "$novels" ]] || return 0
+  while IFS= read -r -d '' series_file; do
+    dirname "$series_file"
+  done < <(find "$novels" -type f -name 'SERIES.yaml' -print0 2> /dev/null)
+}
+
+# Task 2.16: idempotently ensures one series' staging and received trees
+# exist and carry the write ACL, covering a series the author creates by
+# hand after installation on the very next publish — of any series, not
+# necessarily this one — rather than waiting for the next setup.sh run.
+nf_watcher_ensure_series_write_areas() {
+  local series_dir="$1" account="$2"
+  local staging="${series_dir}/.forge/staging"
+  local received="${series_dir}/.forge/received"
+
+  mkdir -p "$staging" "$received" || return 1
+  nf_acl_grant_tree_write "$staging" "$account" || return 1
+  nf_acl_grant_tree_write "$received" "$account" || return 1
+}
+
+# Tasks 2.20-2.21: recursive, idempotent reapplication for one series,
+# remediating content moved — rather than created directly — into either a
+# write area or a protected tree. nf_canon_region_paths (lib/lifecycle.sh) is
+# the same canon-region enumeration lib/promotion.sh already uses, reused
+# here rather than re-deriving canon/lore/manuscript/outline's nested-under-a-
+# book layout a second way.
+nf_watcher_normalize_series() {
+  local series_dir="$1" account="$2"
+  local region
+
+  nf_watcher_ensure_series_write_areas "$series_dir" "$account" || return 1
+
+  while IFS= read -r region; do
+    [[ -n "$region" ]] || continue
+    nf_acl_grant_tree_read "${series_dir}/${region}" "$account" || return 1
+  done <<< "$(nf_canon_region_paths "$series_dir")"
+}
+
+nf_watcher_acl_sweep() {
+  local account="$NF_WATCHER_ACL_ACCOUNT"
+  local series_dir
+
+  # Not yet provisioned (Task Group 1 has not run, or this is a test
+  # exercising intake/notification in isolation): nothing to normalise, and
+  # not an error — the same graceful skip lib/migrations.sh's
+  # nf_create_series_staging extension uses for the identical reason.
+  id -u "$account" > /dev/null 2>&1 || return 0
+
+  while IFS= read -r series_dir; do
+    [[ -n "$series_dir" ]] || continue
+    nf_watcher_normalize_series "$series_dir" "$account" ||
+      log_warn "Could not normalise ${series_dir}'s ACL grants: ${NF_ACL_FAIL_DETAIL}"
+  done < <(nf_watcher_discover_series "$NF_NOVELS_DIR")
+
+  NF_WATCHER_ACL_LAST_RUN=$(date +%s)
+}
+
+# Task 2.22's bounded-idle-interval trigger, called from inside the watch
+# loop below so a file moved into a protected tree is remediated even when
+# no further drop occurs to trigger a publish.
+nf_watcher_acl_sweep_if_due() {
+  local now
+  now=$(date +%s)
+  if ((now - NF_WATCHER_ACL_LAST_RUN >= NF_WATCHER_ACL_INTERVAL)); then
+    nf_watcher_acl_sweep
+  fi
+}
+
 # ─── Drop Handling ──────────────────────────────────────────────────────────
 
 handle_drop() {
@@ -96,6 +208,11 @@ handle_drop() {
     return 1
   fi
 
+  # Task 2.22's "immediately before every publish" trigger: every discovered
+  # series is normalised before this drop's own publish, since the watcher
+  # cannot know in advance which series this drop will turn out to belong to.
+  nf_watcher_acl_sweep
+
   if nf_process_drop "$path"; then
     nf_release_lock
     notify_opencode "$NF_JOB_ID" ||
@@ -107,35 +224,61 @@ handle_drop() {
 
 # ─── Watch Loop ─────────────────────────────────────────────────────────────
 
+# Single-shot (not -m/monitor) inotifywait calls, re-issued in a loop, rather
+# than one continuous -m stream: -t bounds each wait, so a quiet DropZone
+# still ticks the idle-interval normaliser trigger (Task 2.22) on schedule
+# instead of blocking indefinitely for the next event. inotifywait exits 0
+# with the event on stdout, or 2 with nothing on stdout after the timeout.
 watch_dropzone_linux() {
-  local filename
+  local filename status
 
   log_info "Watching ${NF_DROPZONE}/ (inotifywait)..."
 
-  # Process substitution, not a pipe: a piped `while read` runs its body in a
-  # subshell, where lock state and traps would not survive the iteration.
-  while IFS= read -r filename; do
-    handle_drop "${NF_DROPZONE}/${filename}"
-  done < <(inotifywait -m -q -e close_write -e moved_to --format '%f' "$NF_DROPZONE")
+  while true; do
+    status=0
+    filename="$(inotifywait -q -t "$NF_WATCHER_ACL_INTERVAL" \
+      -e close_write -e moved_to --format '%f' "$NF_DROPZONE")" || status=$?
+    if [[ $status -eq 0 ]]; then
+      handle_drop "${NF_DROPZONE}/${filename}"
+    else
+      nf_watcher_acl_sweep_if_due
+    fi
+  done
 }
 
+# A self-cleaning named pipe, not process substitution: `read -t` needs a
+# real file descriptor it can time out on independently of fswatch's own
+# pace, so the idle-interval normaliser trigger (Task 2.22) still runs on
+# schedule on a quiet DropZone. The pipe's directory entry is removed right
+# after being opened; the open file descriptor keeps it alive for as long as
+# this loop runs.
 watch_dropzone_macos() {
-  local filepath
+  local filepath status fifo fswatch_help
 
   log_info "Watching ${NF_DROPZONE}/ (fswatch)..."
 
-  local fswatch_help
   fswatch_help="$(fswatch --help 2>&1)" || true
+  fifo="$(mktemp -u "${TMPDIR:-/tmp}/novel-forge-fswatch.XXXXXX")"
+  mkfifo "$fifo"
 
   if grep -q -- '--event' <<< "$fswatch_help"; then
-    while IFS= read -r -d '' filepath; do
-      handle_drop "$filepath"
-    done < <(fswatch -0 --event Created --event Updated --event Renamed "$NF_DROPZONE")
+    fswatch -0 --event Created --event Updated --event Renamed "$NF_DROPZONE" > "$fifo" &
   else
-    while IFS= read -r -d '' filepath; do
-      handle_drop "$filepath"
-    done < <(fswatch -0 "$NF_DROPZONE")
+    fswatch -0 "$NF_DROPZONE" > "$fifo" &
   fi
+
+  exec 9< "$fifo"
+  rm -f "$fifo"
+
+  while true; do
+    status=0
+    IFS= read -r -d '' -t "$NF_WATCHER_ACL_INTERVAL" -u 9 filepath || status=$?
+    if [[ $status -eq 0 ]]; then
+      handle_drop "$filepath"
+    else
+      nf_watcher_acl_sweep_if_due
+    fi
+  done
 }
 
 sweep_dropzone() {
@@ -172,6 +315,9 @@ main() {
     fi
     exit 1
   fi
+
+  # Task 2.22's "at every watcher startup" trigger.
+  nf_watcher_acl_sweep
 
   sweep_dropzone
 
