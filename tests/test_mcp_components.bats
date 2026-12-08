@@ -110,12 +110,14 @@ teardown() {
       NF_WITH_GRAPHITI=false
     }
     install_system_deps() { printf "system\n" >> "$NF_STEP_LOG"; }
+    nf_service_account_provision() { printf "service-account\n" >> "$NF_STEP_LOG"; }
     install_validator() { printf "validator\n" >> "$NF_STEP_LOG"; }
     install_docker_falkordb() { printf "docker\n" >> "$NF_STEP_LOG"; }
     install_uv() { printf "uv\n" >> "$NF_STEP_LOG"; }
     install_mcp_servers() { printf "mcp\n" >> "$NF_STEP_LOG"; }
     configure_api_keys() { printf "keys\n" >> "$NF_STEP_LOG"; }
     setup_novels_repo() { printf "repo\n" >> "$NF_STEP_LOG"; }
+    nf_capture_fresh_install_metadata_baseline() { printf "baseline\n" >> "$NF_STEP_LOG"; }
     install_watcher() { printf "watcher\n" >> "$NF_STEP_LOG"; }
     install_services() { printf "services\n" >> "$NF_STEP_LOG"; }
     run_install_verification() { printf "verification\n" >> "$NF_STEP_LOG"; }
@@ -126,7 +128,7 @@ teardown() {
   '
 
   [ "$status" -eq 0 ]
-  [ "$(cat "$log")" = $'system\nvalidator\nmcp\nkeys\nrepo\nwatcher\nservices\nverification\ncleanup\nmetadata\nfinish' ]
+  [ "$(cat "$log")" = $'system\nservice-account\nvalidator\nmcp\nkeys\nrepo\nbaseline\nwatcher\nservices\nverification\ncleanup\nmetadata\nfinish' ]
 }
 
 stage_mem0_install() {

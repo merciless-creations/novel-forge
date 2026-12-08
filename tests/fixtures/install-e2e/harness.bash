@@ -154,6 +154,11 @@ nf_e2e_prepare() {
   preflight() { :; }
   resolve_optional_components() { :; }
   install_system_deps() { :; }
+  # Real account creation needs administrator privilege this harness does not
+  # have and must not touch the test runner's actual OS accounts; metadata
+  # capture is left real because it is read-only and confined to the
+  # sandboxed HOME.
+  nf_service_account_provision() { :; }
   install_validator() {
     mkdir -p "$(dirname "$NF_VALIDATOR_BIN")"
     printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$NF_VALIDATOR_BIN"
