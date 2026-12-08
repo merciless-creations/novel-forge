@@ -2172,7 +2172,13 @@ fresh_install() {
   install_watcher
   install_services
   if ! run_install_verification; then
-    rm -f "$NF_INSTALL_MARKER"
+    # Withdraw only the keys that would make this look like a finished
+    # install. The marker also carries the ownership tokens for the service
+    # account, its groups and its state directory, all created earlier in
+    # this function; deleting the file outright would strand those on the
+    # machine with nothing left to prove they are ours to remove.
+    marker_unset "framework_version" || return 1
+    marker_unset "installed_at" || return 1
     return 1
   fi
   install_opencode_json

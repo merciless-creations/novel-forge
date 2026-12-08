@@ -100,13 +100,19 @@ snapshot_install_state() {
   [[ "$output" == *"Unknown option: --with-ai-writers-workshop"* ]]
 }
 
-@test "full install fails without a configured review provider and writes no success marker" {
+@test "full install fails without a provider, records no success, keeps its ownership proof" {
   run_setup_flow linux missing-provider
 
   [ "$status" -ne 0 ]
   [[ "$output" == *"no usable model provider configured"* ]]
   [[ "$output" == *"opencode auth login"* ]]
-  [ ! -e "$NF_INSTALL_MARKER" ]
+  [ -f "$NF_INSTALL_MARKER" ]
+  [ -n "$(awk -F= '$1 == "owned_watcher_launcher_sha256" { print $2 }' \
+      "$NF_INSTALL_MARKER")" ]
+  [ -n "$(awk -F= '$1 == "owned_author_launcher_sha256" { print $2 }' \
+      "$NF_INSTALL_MARKER")" ]
+  [ -z "$(awk -F= '$1 == "framework_version" { print $2 }' "$NF_INSTALL_MARKER")" ]
+  [ -z "$(awk -F= '$1 == "installed_at" { print $2 }' "$NF_INSTALL_MARKER")" ]
 }
 
 @test "running setup twice leaves checksummed state identical and creates no duplicate entries" {
