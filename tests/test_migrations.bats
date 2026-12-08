@@ -806,8 +806,9 @@ RUNNER
   for entry in "${NF_MIGRATIONS[@]}"; do
     versions+=("${entry%%:*}")
   done
-  [ "${versions[-1]}" = "0.11.0" ]
-  [ "${versions[-2]}" = "0.10.0" ]
+  local last=$((${#versions[@]} - 1))
+  [ "${versions[$last]}" = "0.11.0" ]
+  [ "${versions[$((last - 1))]}" = "0.10.0" ]
 
   run pending_migrations 0.10.0
   [ "$status" -eq 0 ]
