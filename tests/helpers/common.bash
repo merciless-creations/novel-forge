@@ -33,8 +33,16 @@ nf_sandbox_opencode_stub() {
 case "${1:-}" in
   --help | help)
     cat <<'HELP'
-Commands:
-  opencode serve               Start the v2 API and web server
+DESCRIPTION
+  OpenCode
+
+USAGE
+  $ opencode [project] [flags] [command]
+
+SUBCOMMANDS
+  upgrade, update    Upgrade OpenCode to the latest or a specific version
+  acp                Start an Agent Client Protocol server
+  serve              Start the v2 API and web server
 HELP
     ;;
   --version) printf 'opencode 2.4.5\n' ;;
