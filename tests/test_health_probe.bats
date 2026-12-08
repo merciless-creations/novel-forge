@@ -29,6 +29,10 @@ setup() {
   nf_sandbox_setup
   # shellcheck source=lib/platform.sh
   source "${NF_REPO_ROOT}/lib/platform.sh"
+  # shellcheck source=lib/lifecycle.sh
+  source "${NF_REPO_ROOT}/lib/lifecycle.sh"
+  # shellcheck source=lib/ledger.sh
+  source "${NF_REPO_ROOT}/lib/ledger.sh"
 
   NF_HP_TEST_ACCOUNT="nf-test-hp-${BATS_TEST_NUMBER:-0}-$$"
   sudo useradd --system --no-create-home --shell /usr/sbin/nologin \
@@ -44,6 +48,8 @@ setup() {
   mkdir -p "$NF_HP_DEPLOY"
   cp "${NF_REPO_ROOT}/lib/health_probe.sh" "${NF_HP_DEPLOY}/health_probe.sh"
   cp "${NF_REPO_ROOT}/lib/platform.sh" "${NF_HP_DEPLOY}/platform.sh"
+  cp "${NF_REPO_ROOT}/lib/lifecycle.sh" "${NF_HP_DEPLOY}/lifecycle.sh"
+  cp "${NF_REPO_ROOT}/lib/ledger.sh" "${NF_HP_DEPLOY}/ledger.sh"
   chmod 711 "$NF_HP_DEPLOY"
   chmod 644 "${NF_HP_DEPLOY}"/*.sh
 
@@ -112,6 +118,34 @@ make_fake_binary() {
   [ "$(stat -c '%U' "${NF_HP_LAST_STATUS_DIR}/heartbeat")" = "$NF_HP_TEST_ACCOUNT" ]
   [ "$(stat -c '%a' "${NF_HP_LAST_STATUS_DIR}/heartbeat")" = "640" ]
   [[ "$(sudo cat "${NF_HP_LAST_STATUS_DIR}/heartbeat")" == ok\ * ]]
+}
+
+@test "a reconciliation drift is reported but does not block startup" {
+  local bin document
+  bin="$(make_fake_binary)"
+  nf_acl_grant_binary_read_execute "$bin" "$NF_HP_TEST_ACCOUNT"
+  printf '%s\n' 'name: Test Series' > "${NF_HP_NOVELS}/myseries/SERIES.yaml"
+  document="${NF_HP_NOVELS}/myseries/canon/characters.md"
+  printf '%s\n' '---' 'status: accepted' '---' 'Character fact' > "$document"
+
+  NF_LEDGER_DOCUMENT_PATH="canon/characters.md"
+  NF_LEDGER_CONTENT_HASH="$(nf_sha256 "$document")"
+  NF_LEDGER_PRIOR_STATE="proposed"
+  NF_LEDGER_NEW_STATE="accepted"
+  NF_LEDGER_ACTOR="author"
+  NF_LEDGER_CONFIRMATION_REF="confirmation"
+  NF_LEDGER_TRANSACTION_ID="promotion"
+  NF_LEDGER_SOURCE_ARTEFACT="artefact"
+  NF_LEDGER_SUPERSEDED_BY=""
+  nf_ledger_append "${NF_HP_NOVELS}/myseries"
+  printf '%s\n' 'An author edit' >> "$document"
+
+  run_check_as_account "$bin"
+
+  [ "$status" -eq 0 ]
+  [ -f "${NF_HP_LAST_STATUS_DIR}/heartbeat" ]
+  [[ "$output" == *"myseries/canon/characters.md: content_disagreement"* ]]
+  [[ "$output" == *"1 tracked document(s), 0 agreement(s), 1 disagreement(s)"* ]]
 }
 
 @test "the startup check fails and names the specific path when a protected path is writable beyond enumerated" {

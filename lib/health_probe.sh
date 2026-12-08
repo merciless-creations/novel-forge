@@ -76,6 +76,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/platform.sh
 source "${SCRIPT_DIR}/platform.sh"
+# shellcheck source=lib/lifecycle.sh
+source "${SCRIPT_DIR}/lifecycle.sh"
+# shellcheck source=lib/ledger.sh
+source "${SCRIPT_DIR}/ledger.sh"
 
 nf_resolve_paths
 
@@ -205,16 +209,99 @@ nf_health_probe_write_heartbeat() {
   fi
 }
 
-# ─── 4.4: advisory summary (never gates startup) ────────────────────────────
-#
-# Task Group 9 (lib/ledger.sh's nf_ledger_reconcile() content-hash extension
-# and its per-series sweep) is a separate wave from this one and is not
-# implemented here. This prints the one thing Task 4.4 requires regardless
-# of whether that sweep exists yet: the plain, previously-withdrawn claim
-# corrected. Nothing below affects this script's exit status.
+# ─── 4.4/9.2: advisory summary (never gates startup) ────────────────────────
+
+nf_health_probe_document_status() {
+  local path="$1"
+
+  awk '
+    NR == 1 && $0 == "---" { front = 1; next }
+    front && $0 == "---" { front = 0; next }
+    front && /^status:[[:space:]]*/ {
+      value = $0
+      sub(/^status:[[:space:]]*/, "", value)
+      gsub(/^['\''"]|['\''"]$/, "", value)
+      print value
+      found = 1
+    }
+    END { if (!found) exit 1 }
+  ' "$path"
+}
+
+nf_health_probe_reconcile_series() {
+  local series_dir="$1"
+  local ledger="${series_dir}/.forge/lifecycle.jsonl"
+  local line outcome path front_matter_state duplicate i
+  local count=0
+  local -a paths
+
+  [[ -r "$ledger" ]] || return 0
+  if ! nf_ledger_verify_integrity "$series_dir"; then
+    log_warn "Reconciliation: $(basename "$series_dir"): lifecycle record unreadable (${NF_LEDGER_FAIL_REASON}): ${NF_LEDGER_FAIL_DETAIL}"
+    NF_HEALTH_RECONCILE_DISAGREEMENTS=$((NF_HEALTH_RECONCILE_DISAGREEMENTS + 1))
+    return 0
+  fi
+
+  while IFS= read -r line; do
+    if ! outcome="$(nf_ledger_json_value "$line" outcome 2>/dev/null)"; then
+      outcome=""
+    fi
+    [[ "$outcome" != "rejected" ]] || continue
+    path="$(nf_ledger_json_value "$line" path)" || continue
+    duplicate=0
+    for ((i = 0; i < count; i++)); do
+      if [[ "${paths[i]}" == "$path" ]]; then
+        duplicate=1
+        break
+      fi
+    done
+    if [[ $duplicate -eq 0 ]]; then
+      paths[count]="$path"
+      count=$((count + 1))
+    fi
+  done < "$ledger"
+
+  for ((i = 0; i < count; i++)); do
+    path="${paths[i]}"
+    NF_HEALTH_RECONCILE_TRACKED=$((NF_HEALTH_RECONCILE_TRACKED + 1))
+    if ! nf_ledger_latest_for_path "$series_dir" "$path"; then
+      log_warn "Reconciliation: $(basename "$series_dir")/${path}: ${NF_LEDGER_FAIL_REASON:-ledger_unreadable}: ${NF_LEDGER_FAIL_DETAIL:-could not read its lifecycle record}"
+      NF_HEALTH_RECONCILE_DISAGREEMENTS=$((NF_HEALTH_RECONCILE_DISAGREEMENTS + 1))
+      continue
+    fi
+
+    front_matter_state="$NF_LEDGER_LATEST_STATE"
+    if [[ -f "${series_dir}/${path}" ]]; then
+      front_matter_state="$(nf_health_probe_document_status "${series_dir}/${path}" 2>/dev/null || printf '%s' 'missing')"
+    fi
+
+    if nf_ledger_reconcile "$series_dir" "$path" "$front_matter_state"; then
+      NF_HEALTH_RECONCILE_AGREEMENTS=$((NF_HEALTH_RECONCILE_AGREEMENTS + 1))
+    else
+      log_warn "Reconciliation: $(basename "$series_dir")/${path}: ${NF_LEDGER_FAIL_REASON}: ${NF_LEDGER_FAIL_DETAIL} recorded_hash=${NF_LEDGER_RECORDED_HASH:-none} current_hash=${NF_LEDGER_CURRENT_HASH:-none}"
+      NF_HEALTH_RECONCILE_DISAGREEMENTS=$((NF_HEALTH_RECONCILE_DISAGREEMENTS + 1))
+    fi
+  done
+  return 0
+}
+
 nf_health_probe_advisory_summary() {
-  log_info "Reconciliation summary: not yet wired into this probe (enforce-canon-os-boundary Task Group 9)."
-  log_info "OS-level write denials are not observed or logged: the operating system hands this process no record of a write it refused, so nothing in this summary claims to have seen or counted one."
+  local series_file series_dir
+
+  NF_HEALTH_RECONCILE_TRACKED=0
+  NF_HEALTH_RECONCILE_AGREEMENTS=0
+  NF_HEALTH_RECONCILE_DISAGREEMENTS=0
+  if [[ -d "$NF_NOVELS_DIR" ]]; then
+    while IFS= read -r -d '' series_file; do
+      series_dir="$(dirname "$series_file")"
+      nf_health_probe_reconcile_series "$series_dir"
+    done < <(find "$NF_NOVELS_DIR" -type f -name 'SERIES.yaml' -print0)
+  fi
+
+  log_info "Reconciliation summary: ${NF_HEALTH_RECONCILE_TRACKED} tracked document(s), ${NF_HEALTH_RECONCILE_AGREEMENTS} agreement(s), ${NF_HEALTH_RECONCILE_DISAGREEMENTS} disagreement(s). Findings are advisory and did not gate startup."
+  log_info "OS-level write denials are not logged or summarised; the filesystem gives Novel Forge no application-level record of a refused shell or interpreter write."
+  log_info "A write rejected by promotion's own target validation is observable and is recorded as a rejected lifecycle entry."
+  return 0
 }
 
 # ─── `novel-forge status`: the read side ────────────────────────────────────

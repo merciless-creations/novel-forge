@@ -28,6 +28,7 @@ Author commands:
   finding <series> <finding-id>     Show one finding in detail
   promote <series> <artefact-id>    Review and promote a staged artefact
   revert <series> <promotion-id>    Revert a promotion transaction
+  reconcile <series>                Compare every tracked document with its lifecycle record
   status <series>                   Show the managed service's heartbeat and recent log, no administrator privilege required
   help                              Show this help
 
@@ -234,6 +235,98 @@ revert_promotion() {
     "$transaction" "$NF_PROMOTION_TRANSACTION_ID" "$NF_PROMOTION_COMMIT"
 }
 
+document_front_matter_status() {
+  local path="$1"
+
+  awk '
+    NR == 1 && $0 == "---" { front = 1; next }
+    front && $0 == "---" { front = 0; next }
+    front && /^status:[[:space:]]*/ {
+      value = $0
+      sub(/^status:[[:space:]]*/, "", value)
+      gsub(/^['\''"]|['\''"]$/, "", value)
+      print value
+      found = 1
+    }
+    END { if (!found) exit 1 }
+  ' "$path"
+}
+
+reconcile_series() {
+  local series="$1"
+  local ledger line outcome path front_matter_state
+  local count=0 agreements=0 disagreements=0 duplicate i
+  local -a paths
+
+  resolve_series "$series" || return 1
+  ledger="${NF_CLI_SERIES_DIR}/.forge/lifecycle.jsonl"
+
+  if [[ -f "$ledger" ]] && ! nf_ledger_verify_integrity "$NF_CLI_SERIES_DIR"; then
+    fail "the lifecycle record cannot be trusted: ${NF_LEDGER_FAIL_DETAIL:-integrity verification failed}." \
+      "Run setup.sh --repair before relying on reconciliation."
+    return 1
+  fi
+
+  if [[ -r "$ledger" ]]; then
+    while IFS= read -r line; do
+      if ! outcome="$(nf_ledger_json_value "$line" outcome 2>/dev/null)"; then
+        outcome=""
+      fi
+      [[ "$outcome" != "rejected" ]] || continue
+      path="$(nf_ledger_json_value "$line" path)" || continue
+      duplicate=0
+      for ((i = 0; i < count; i++)); do
+        if [[ "${paths[i]}" == "$path" ]]; then
+          duplicate=1
+          break
+        fi
+      done
+      if [[ $duplicate -eq 0 ]]; then
+        paths[count]="$path"
+        count=$((count + 1))
+      fi
+    done < "$ledger"
+  fi
+
+  printf 'Reconciliation for %s:\n' "$(basename "$NF_CLI_SERIES_DIR")"
+  for ((i = 0; i < count; i++)); do
+    path="${paths[i]}"
+    if ! nf_ledger_latest_for_path "$NF_CLI_SERIES_DIR" "$path"; then
+      printf '  DISAGREEMENT %s reason=%s detail=%s\n' \
+        "$path" "${NF_LEDGER_FAIL_REASON:-ledger_unreadable}" "${NF_LEDGER_FAIL_DETAIL:-could not read its lifecycle record}"
+      disagreements=$((disagreements + 1))
+      continue
+    fi
+
+    front_matter_state="$NF_LEDGER_LATEST_STATE"
+    if [[ -f "${NF_CLI_SERIES_DIR}/${path}" ]]; then
+      front_matter_state="$(document_front_matter_status "${NF_CLI_SERIES_DIR}/${path}" 2>/dev/null || printf '%s' 'missing')"
+    fi
+
+    if nf_ledger_reconcile "$NF_CLI_SERIES_DIR" "$path" "$front_matter_state"; then
+      printf '  AGREEMENT %s state=%s hash=%s\n' \
+        "$path" "$NF_LEDGER_RECONCILED_STATE" "$NF_LEDGER_CURRENT_HASH"
+      agreements=$((agreements + 1))
+    else
+      printf '  DISAGREEMENT %s reason=%s\n' "$path" "$NF_LEDGER_FAIL_REASON"
+      printf '    front_matter_state=%s recorded_state=%s\n' \
+        "$NF_LEDGER_FRONT_MATTER_STATE" "$NF_LEDGER_RECORDED_STATE"
+      if [[ "$NF_LEDGER_FAIL_REASON" == "content_disagreement" ]]; then
+        printf '    recorded_hash=%s current_hash=%s\n' \
+          "$NF_LEDGER_RECORDED_HASH" "$NF_LEDGER_CURRENT_HASH"
+      else
+        printf '    detail=%s\n' "$NF_LEDGER_FAIL_DETAIL"
+      fi
+      disagreements=$((disagreements + 1))
+    fi
+  done
+
+  printf 'Summary: %d tracked document(s), %d agreement(s), %d disagreement(s).\n' \
+    "$count" "$agreements" "$disagreements"
+  printf 'OS-level write denials are not logged or summarised; the filesystem gives Novel Forge no application-level record of a refused shell or interpreter write.\n'
+  printf 'A write rejected by promotion\047s own target validation is observable and is recorded as a rejected lifecycle entry.\n'
+}
+
 # enforce-canon-os-boundary Task 3.6: reads the managed service's heartbeat
 # and recent log tail, run as the author, with no administrator privilege
 # and no systemctl/launchctl invocation at all (service-account-isolation's
@@ -274,6 +367,10 @@ main() {
     revert)
       [[ $# -eq 2 ]] || fail "revert needs a series name and promotion identifier." "Use the transaction printed after promotion."
       revert_promotion "$1" "$2"
+      ;;
+    reconcile)
+      [[ $# -eq 1 ]] || fail "reconcile needs a series name." "Run 'novel-forge help' for an example."
+      reconcile_series "$1"
       ;;
     status)
       [[ $# -eq 1 ]] || fail "status needs a series name." "Run 'novel-forge help' for an example."
