@@ -41,7 +41,10 @@ setup() {
   # Same outer-sandbox fix test_acl_grants.bats already documents: mktemp -d
   # leaves the sandbox root at mode 700, which would block every real-UID
   # check below for a reason that has nothing to do with what this file
-  # tests.
+  # tests. nf_test_open_ancestors additionally covers macOS's private
+  # per-login /var/folders/.../T/ tmp chain, whose ancestors a throwaway
+  # account cannot traverse even once the sandbox root itself is open.
+  nf_test_open_ancestors "$NF_TEST_TMP"
   chmod 711 "$NF_TEST_TMP"
 
   NF_HP_DEPLOY="${NF_TEST_TMP}/deploy"
@@ -115,8 +118,8 @@ make_fake_binary() {
 
   [ "$status" -eq 0 ]
   [ -f "${NF_HP_LAST_STATUS_DIR}/heartbeat" ]
-  [ "$(stat -c '%U' "${NF_HP_LAST_STATUS_DIR}/heartbeat")" = "$NF_HP_TEST_ACCOUNT" ]
-  [ "$(stat -c '%a' "${NF_HP_LAST_STATUS_DIR}/heartbeat")" = "640" ]
+  [ "$(nf_file_owner_user "${NF_HP_LAST_STATUS_DIR}/heartbeat")" = "$NF_HP_TEST_ACCOUNT" ]
+  [ "$(nf_file_mode "${NF_HP_LAST_STATUS_DIR}/heartbeat")" = "640" ]
   [[ "$(sudo cat "${NF_HP_LAST_STATUS_DIR}/heartbeat")" == ok\ * ]]
 }
 

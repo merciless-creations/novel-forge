@@ -261,6 +261,10 @@ run_uninstall() {
 }
 
 @test "uninstall restores recorded ownership and ACL exactly, removes the account it created, and preserves content" {
+  # macOS gives each login its own private /var/folders/.../T/ tmp chain
+  # that a throwaway account cannot traverse by default; the sandbox root
+  # itself being traversable is not enough when its ancestors are not.
+  nf_test_open_ancestors "$NF_TEST_TMP"
   chmod 711 "$NF_TEST_TMP"
   local test_id="nf-test-uns-$$"
   export NF_TEST_SA_CLEANUP_NAME="$test_id"
@@ -281,7 +285,7 @@ run_uninstall() {
   printf 'name: Series A\n' > "${series}/SERIES.yaml"
   local content_before acl_before
   content_before="$(nf_sha256 "${series}/canon/characters.md")"
-  acl_before="$(getfacl --omit-header --absolute-names -p "${series}/canon/characters.md")"
+  acl_before="$(nf_acl_text "${series}/canon/characters.md")"
 
   set --
   source "${NF_REPO_ROOT}/setup.sh" > /dev/null
@@ -302,12 +306,16 @@ run_uninstall() {
   ! nf_sa_group_exists "${test_id}-status"
   [ ! -e "$NF_SERVICE_ACCOUNT_HOME" ]
 
-  [ "$(getfacl --omit-header --absolute-names -p "${series}/canon/characters.md")" = "$acl_before" ]
-  [ "$(stat -c '%a' "${series}/canon/characters.md")" = "640" ]
+  [ "$(nf_acl_text "${series}/canon/characters.md")" = "$acl_before" ]
+  [ "$(nf_file_mode "${series}/canon/characters.md")" = "640" ]
   [ "$(nf_sha256 "${series}/canon/characters.md")" = "$content_before" ]
 }
 
 @test "uninstall preserves a service account it cannot prove it created" {
+  # macOS gives each login its own private /var/folders/.../T/ tmp chain
+  # that a throwaway account cannot traverse by default; the sandbox root
+  # itself being traversable is not enough when its ancestors are not.
+  nf_test_open_ancestors "$NF_TEST_TMP"
   chmod 711 "$NF_TEST_TMP"
   local test_id="nf-test-uns-$$"
   export NF_TEST_SA_CLEANUP_NAME="$test_id"
@@ -338,6 +346,10 @@ run_uninstall() {
 }
 
 @test "uninstall preserves the state directory independently of the account, when only the directory's own marker fails" {
+  # macOS gives each login its own private /var/folders/.../T/ tmp chain
+  # that a throwaway account cannot traverse by default; the sandbox root
+  # itself being traversable is not enough when its ancestors are not.
+  nf_test_open_ancestors "$NF_TEST_TMP"
   chmod 711 "$NF_TEST_TMP"
   local test_id="nf-test-uns-$$"
   export NF_TEST_SA_CLEANUP_NAME="$test_id"
@@ -376,6 +388,10 @@ run_uninstall() {
 }
 
 @test "an uninstall interrupted mid-restoration preserves content and resumes to full restoration on rerun" {
+  # macOS gives each login its own private /var/folders/.../T/ tmp chain
+  # that a throwaway account cannot traverse by default; the sandbox root
+  # itself being traversable is not enough when its ancestors are not.
+  nf_test_open_ancestors "$NF_TEST_TMP"
   chmod 711 "$NF_TEST_TMP"
   local test_id="nf-test-uns-$$"
   export NF_TEST_SA_CLEANUP_NAME="$test_id"

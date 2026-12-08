@@ -57,15 +57,27 @@ teardown() {
 }
 
 account_shell() {
-  getent passwd "$1" | awk -F: '{print $7}'
+  if [[ "$NF_OS" == "linux" ]]; then
+    getent passwd "$1" | awk -F: '{print $7}'
+  else
+    nf_sa_dscl_read "/Users/${1}" UserShell
+  fi
 }
 
-account_shadow_field() {
-  sudo getent shadow "$1" | awk -F: '{print $2}'
-}
-
-account_gecos() {
-  getent passwd "$1" | awk -F: '{print $5}'
+# "Locked" means a different field entirely per platform (shadow(5)'s '!'
+# prefix on Linux; the literal no-valid-password marker '*' in dscl's
+# Password attribute on macOS, exactly as nf_sa_harden_account_macos writes
+# it) — asserting the thing that is actually true on each platform rather
+# than forcing one shared representation.
+account_locked() {
+  if [[ "$NF_OS" == "linux" ]]; then
+    case "$(sudo getent shadow "$1" | awk -F: '{print $2}')" in
+      '!'*) return 0 ;;
+      *) return 1 ;;
+    esac
+  else
+    [[ "$(nf_sa_dscl_read "/Users/${1}" Password)" == '*' ]]
+  fi
 }
 
 @test "creating the service account produces a system account, a locked non-interactive shell, and a marked state directory" {
@@ -76,27 +88,28 @@ account_gecos() {
 
   id -u "$NF_SERVICE_ACCOUNT_NAME" > /dev/null
   [ "$(id -u "$NF_SERVICE_ACCOUNT_NAME")" -lt 1000 ]
+  # nf_sa_nologin_shell falls back to /bin/false or /usr/bin/false when no
+  # nologin binary exists (true of every macOS host, and some minimal Linux
+  # ones), so a shell ending in either name is the real non-interactive
+  # contract, not just */nologin.
   case "$(account_shell "$NF_SERVICE_ACCOUNT_NAME")" in
-    */nologin) : ;;
+    */nologin | */false) : ;;
     *) false ;;
   esac
-  case "$(account_shadow_field "$NF_SERVICE_ACCOUNT_NAME")" in
-    '!'*) : ;;
-    *) false ;;
-  esac
+  account_locked "$NF_SERVICE_ACCOUNT_NAME"
 
   [ -d "$NF_SERVICE_ACCOUNT_HOME" ]
-  [ "$(stat -c '%a' "$NF_SERVICE_ACCOUNT_HOME")" = "700" ]
-  [ "$(stat -c '%U' "$NF_SERVICE_ACCOUNT_HOME")" = "$NF_SERVICE_ACCOUNT_NAME" ]
+  [ "$(nf_file_mode "$NF_SERVICE_ACCOUNT_HOME")" = "700" ]
+  [ "$(nf_file_owner_user "$NF_SERVICE_ACCOUNT_HOME")" = "$NF_SERVICE_ACCOUNT_NAME" ]
   sudo test -f "${NF_SERVICE_ACCOUNT_HOME}/.novel-forge-owner"
 
   [ "$(marker_get owned_service_account_name)" = "$NF_SERVICE_ACCOUNT_NAME" ]
   [ "$(marker_get owned_service_account_uid)" = "$(id -u "$NF_SERVICE_ACCOUNT_NAME")" ]
   [ -n "$(marker_get owned_service_account_token)" ]
-  [ "$(account_gecos "$NF_SERVICE_ACCOUNT_NAME")" = "$(marker_get owned_service_account_token)" ]
+  [ "$(nf_sa_account_token "$NF_SERVICE_ACCOUNT_NAME")" = "$(marker_get owned_service_account_token)" ]
 
-  getent group "$NF_SERVICE_STATUS_GROUP" > /dev/null
-  [ "$(marker_get owned_service_status_group_gid)" = "$(getent group "$NF_SERVICE_STATUS_GROUP" | awk -F: '{print $3}')" ]
+  nf_sa_group_exists "$NF_SERVICE_STATUS_GROUP"
+  [ "$(marker_get owned_service_status_group_gid)" = "$(nf_sa_group_gid "$NF_SERVICE_STATUS_GROUP")" ]
   id -nG "$(id -un)" | tr ' ' '\n' | grep -qxF "$NF_SERVICE_STATUS_GROUP"
 }
 
@@ -114,11 +127,18 @@ account_gecos() {
   first_token="$(marker_get owned_service_account_token)"
 
   # Weaken the hardened shape without touching the ownership token: a real,
-  # non-locked password hash (not usermod -U, which refuses to unlock a
-  # hash-less "!" field because that would leave the account passwordless)
-  # and an interactive shell.
-  sudo usermod -s /bin/bash -p '$6$fakesalt$abcdefghijklmnopqrstuvwxyz0123456789' \
-    "$NF_SERVICE_ACCOUNT_NAME"
+  # non-locked password and an interactive shell. Linux: usermod -p a real
+  # hash (not usermod -U, which refuses to unlock a hash-less "!" field
+  # because that would leave the account passwordless). macOS has no
+  # equivalent "unlock" refusal to dodge — Password is just a dscl
+  # attribute — so it writes a real-looking value directly.
+  if [[ "$NF_OS" == "linux" ]]; then
+    sudo usermod -s /bin/bash -p '$6$fakesalt$abcdefghijklmnopqrstuvwxyz0123456789' \
+      "$NF_SERVICE_ACCOUNT_NAME"
+  else
+    sudo dscl . -create "/Users/${NF_SERVICE_ACCOUNT_NAME}" UserShell /bin/bash
+    sudo dscl . -create "/Users/${NF_SERVICE_ACCOUNT_NAME}" Password 'not-a-lock-marker'
+  fi
 
   local rc=0
   nf_service_account_ensure || rc=$?
@@ -127,13 +147,10 @@ account_gecos() {
   [ "$(id -u "$NF_SERVICE_ACCOUNT_NAME")" = "$first_uid" ]
   [ "$(marker_get owned_service_account_token)" = "$first_token" ]
   case "$(account_shell "$NF_SERVICE_ACCOUNT_NAME")" in
-    */nologin) : ;;
+    */nologin | */false) : ;;
     *) false ;;
   esac
-  case "$(account_shadow_field "$NF_SERVICE_ACCOUNT_NAME")" in
-    '!'*) : ;;
-    *) false ;;
-  esac
+  account_locked "$NF_SERVICE_ACCOUNT_NAME"
 }
 
 @test "an account with the expected name that Novel Forge did not create is left completely unmodified" {
@@ -154,7 +171,14 @@ account_gecos() {
 }
 
 @test "a pre-existing state directory without the ownership marker is left unmodified" {
-  NF_SERVICE_ACCOUNT_HOME="/var/lib/${NF_SA_TEST_ID}"
+  # /var/lib/... is Linux's NF_SERVICE_ACCOUNT_HOME shape; /var/... (no
+  # "lib") is macOS's, per lib/service_account.sh's own platform branch —
+  # the same distinction this suite's own teardown() already keys off.
+  if [[ "$NF_OS" == "linux" ]]; then
+    NF_SERVICE_ACCOUNT_HOME="/var/lib/${NF_SA_TEST_ID}"
+  else
+    NF_SERVICE_ACCOUNT_HOME="/var/${NF_SA_TEST_ID}"
+  fi
   sudo mkdir -p "$NF_SERVICE_ACCOUNT_HOME"
   sudo chown root:root "$NF_SERVICE_ACCOUNT_HOME"
   sudo chmod 755 "$NF_SERVICE_ACCOUNT_HOME"
@@ -164,21 +188,21 @@ account_gecos() {
   [ "$rc" -ne 0 ]
   [ "$NF_SA_FAIL_REASON" = "state_dir_failed" ]
 
-  [ "$(stat -c '%a' "$NF_SERVICE_ACCOUNT_HOME")" = "755" ]
-  [ "$(stat -c '%U' "$NF_SERVICE_ACCOUNT_HOME")" = "root" ]
+  [ "$(nf_file_mode "$NF_SERVICE_ACCOUNT_HOME")" = "755" ]
+  [ "$(nf_file_owner_user "$NF_SERVICE_ACCOUNT_HOME")" = "root" ]
   sudo test ! -e "${NF_SERVICE_ACCOUNT_HOME}/.novel-forge-owner"
 }
 
 @test "a status group Novel Forge did not create is left unmodified and installation fails closed" {
-  sudo groupadd --system "$NF_SERVICE_STATUS_GROUP"
+  nf_os_group_create "$NF_SERVICE_STATUS_GROUP"
   local gid_before
-  gid_before="$(getent group "$NF_SERVICE_STATUS_GROUP" | awk -F: '{print $3}')"
+  gid_before="$(nf_sa_group_gid "$NF_SERVICE_STATUS_GROUP")"
 
   local rc=0
   nf_service_account_ensure || rc=$?
   [ "$rc" -ne 0 ]
   [ "$NF_SA_FAIL_REASON" = "name_conflict" ]
-  [ "$(getent group "$NF_SERVICE_STATUS_GROUP" | awk -F: '{print $3}')" = "$gid_before" ]
+  [ "$(nf_sa_group_gid "$NF_SERVICE_STATUS_GROUP")" = "$gid_before" ]
   ! id -nG "$(id -un)" | tr ' ' '\n' | grep -qxF "$NF_SERVICE_STATUS_GROUP"
 }
 
@@ -220,8 +244,20 @@ build_minimal_path() {
 
 @test "missing account-management tooling fails closed naming the missing tool" {
   local fake_bin="${NF_TEST_TMP}/partial-bin"
-  build_minimal_path "$fake_bin" \
-    uname bash sudo usermod groupadd id getent awk cat tee chmod chown mkdir dirname grep
+  local missing_tool
+  # nf_sa_tooling_ok checks its tool list in order and reports the first
+  # absent one; each branch here omits exactly that first-checked tool
+  # (useradd on Linux, dscl on macOS) so the assertion below proves the
+  # detail names the real gap rather than an arbitrary one.
+  if [[ "$NF_OS" == "linux" ]]; then
+    missing_tool="useradd"
+    build_minimal_path "$fake_bin" \
+      uname bash sudo usermod groupadd id getent awk cat tee chmod chown mkdir dirname grep
+  else
+    missing_tool="dscl"
+    build_minimal_path "$fake_bin" \
+      uname bash sudo dseditgroup id awk cat tee chmod chown mkdir dirname grep
+  fi
 
   run env PATH="$fake_bin" bash -c '
     source "'"${NF_REPO_ROOT}"'/lib/platform.sh" > /dev/null
@@ -233,7 +269,7 @@ build_minimal_path() {
     exit "$ec"
   '
   [ "$status" -ne 0 ]
-  [[ "$output" == "missing_tooling|"*"useradd"* ]]
+  [[ "$output" == "missing_tooling|"*"${missing_tool}"* ]]
 
   ! id -u "$NF_SERVICE_ACCOUNT_NAME" > /dev/null 2>&1
 }
@@ -247,9 +283,9 @@ build_minimal_path() {
   # after it is deleted — an explicit, far-away GID is what actually proves
   # drift instead of silently reallocating the identical one.
   new_gid=$((original_gid + 10000))
-  sudo groupdel "$NF_SERVICE_STATUS_GROUP"
-  sudo groupadd --gid "$new_gid" "$NF_SERVICE_STATUS_GROUP"
-  [ "$(getent group "$NF_SERVICE_STATUS_GROUP" | awk -F: '{print $3}')" = "$new_gid" ]
+  nf_os_group_remove "$NF_SERVICE_STATUS_GROUP"
+  nf_os_group_create_with_gid "$NF_SERVICE_STATUS_GROUP" "$new_gid"
+  [ "$(nf_sa_group_gid "$NF_SERVICE_STATUS_GROUP")" = "$new_gid" ]
 
   local rc=0
   nf_sa_verify_group_owned "$NF_SERVICE_STATUS_GROUP" owned_service_status_group_gid || rc=$?

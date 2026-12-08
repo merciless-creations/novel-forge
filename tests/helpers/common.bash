@@ -280,6 +280,24 @@ nf_os_group_remove() {
   fi
 }
 
+# Recreates `group` bound to an explicit GID — needed only by the GID-drift
+# test, which must force a GID the install record does NOT have; plain
+# creation always picks the next free one, which groupdel followed by
+# groupadd could easily reallocate right back to the original. dseditgroup
+# has no flag for pinning a specific GID, so the macOS branch writes the
+# dscl node directly, the same way nf_os_account_create's own macOS branch
+# builds a user record field by field. Unverified on real macOS; see this
+# file's nf_os_account_create for the identical caveat.
+nf_os_group_create_with_gid() {
+  local group="$1" gid="$2"
+  if [[ "$NF_OS" == "linux" ]]; then
+    sudo groupadd --gid "$gid" "$group"
+  else
+    sudo dscl . -create "/Groups/${group}"
+    sudo dscl . -create "/Groups/${group}" PrimaryGroupID "$gid"
+  fi
+}
+
 # Creates an account occupying `name` that Novel Forge itself did not
 # create — no ownership token, no install-marker record — for exercising
 # the name_conflict / fail-closed path lib/service_account.sh's own
@@ -288,6 +306,14 @@ nf_os_group_remove() {
 # nf_sa_create_account_linux/_macos() would have produced, minus this
 # harness's own throwaway-account bookkeeping, since the point of these
 # tests is the ownership proof, not the account's precise shape.
+#
+# The macOS branch sets UniqueID and PrimaryGroupID, not only RealName:
+# `id -u` (what nf_sa_account_exists and nf_sa_account_uid both call) does
+# not recognise a dscl user record until it carries a UniqueID, so a node
+# with only RealName set would read as absent rather than name-conflicting
+# — the opposite of what every caller of this fixture needs to prove. This
+# branch has never executed on real macOS; it is unverified until CI's
+# macos-latest leg runs it.
 nf_os_account_create_foreign() {
   local name="$1" group="${2:-$1}" comment="${3:-a foreign, non-owned account}"
 
@@ -296,7 +322,16 @@ nf_os_account_create_foreign() {
     sudo useradd --system --no-create-home --shell /bin/bash \
       --gid "$group" --comment "$comment" "$name"
   else
+    local uid taken group_gid
+    sudo dseditgroup -o create "$group" > /dev/null 2>&1 || true
+    group_gid="$(dscl . -read "/Groups/${group}" PrimaryGroupID 2> /dev/null | awk '{print $2}')"
+    taken="$(dscl . -list /Users UniqueID 2> /dev/null | awk '{print $2}')"
+    for ((uid = 200; uid < 500; uid++)); do
+      grep -qxF "$uid" <<< "$taken" || break
+    done
     sudo dscl . -create "/Users/${name}"
+    sudo dscl . -create "/Users/${name}" UniqueID "$uid"
+    sudo dscl . -create "/Users/${name}" PrimaryGroupID "$group_gid"
     sudo dscl . -create "/Users/${name}" RealName "$comment"
   fi
 }

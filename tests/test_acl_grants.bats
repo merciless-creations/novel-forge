@@ -95,6 +95,14 @@ account_cannot() {
 }
 
 @test "a host missing setfacl/getfacl reports incapable rather than capable" {
+  # nf_acl_filesystem_capable's macOS branch never checks for a named tool;
+  # it runs chmod +a directly and trusts the exit status. chmod itself is a
+  # core system utility that cannot be "missing" the way setfacl/getfacl can
+  # be on Linux, so there is no way to construct a macOS host where this
+  # probe would read as incapable for the reason this test exercises.
+  if [[ "$NF_OS" == "macos" ]]; then
+    skip "macOS's ACL capability check has no separate tool to go missing; it probes chmod +a directly, and chmod is always present"
+  fi
   local fake_bin="${NF_TEST_TMP}/no-acl-bin"
   local tool src
   mkdir -p "$fake_bin"
@@ -210,11 +218,11 @@ account_cannot() {
 
   nf_acl_grant_tree_write "$staging" "$NF_ACL_TEST_ACCOUNT"
 
-  run getfacl -p "${outside}/secret.txt"
+  run nf_acl_text "${outside}/secret.txt"
   [[ "$output" != *"$NF_ACL_TEST_ACCOUNT"* ]]
   account_cannot r "${outside}/secret.txt"
   account_cannot w "${outside}/secret.txt"
-  [ "$(stat -c '%a' "${outside}/secret.txt")" = "600" ]
+  [ "$(nf_file_mode "${outside}/secret.txt")" = "600" ]
 }
 
 @test "a directory symlink planted in a writable tree is not descended into by the grant" {
@@ -229,14 +237,14 @@ account_cannot() {
   nf_acl_grant_tree_write "$staging" "$NF_ACL_TEST_ACCOUNT"
 
   # Nothing descends into the target's contents...
-  run getfacl -p "${outside}/nested/deep.md"
+  run nf_acl_text "${outside}/nested/deep.md"
   [[ "$output" != *"$NF_ACL_TEST_ACCOUNT"* ]]
   account_cannot r "${outside}/nested/deep.md"
 
   # ...and the target directory itself gains no entry either: a symlink
   # encountered as a leaf, not only one `find` would have to traverse
   # through, must never be handed to setfacl/chmod +a at all.
-  run getfacl -p "$outside"
+  run nf_acl_text "$outside"
   [[ "$output" != *"$NF_ACL_TEST_ACCOUNT"* ]]
   account_cannot x "$outside"
 }
@@ -406,12 +414,28 @@ account_cannot() {
   # that path (design.md's ACL-normaliser decision). This is why
   # canon-write-prevention's Task 4.5 attributes every reapplication to the
   # author-owned watcher normaliser and never to the agent-UID probe.
-  run sudo -n -u "$NF_ACL_TEST_ACCOUNT" setfacl -x "u:${NF_ACL_TEST_ACCOUNT}" "$dir"
+  #
+  # Linux's setfacl -x only needs the principal; macOS's chmod -a must
+  # repeat the exact ACE string chmod +a used to add it, so this resolves
+  # that string through nf_acl_ace_string_macos (lib/platform.sh) — the
+  # single source of truth nf_acl_set_macos itself uses — rather than
+  # re-deriving the mode-to-ACE mapping by hand.
+  if [[ "$NF_OS" == "linux" ]]; then
+    run sudo -n -u "$NF_ACL_TEST_ACCOUNT" setfacl -x "u:${NF_ACL_TEST_ACCOUNT}" "$dir"
+  else
+    local perm
+    perm="$(nf_acl_ace_string_macos write dir)"
+    run sudo -n -u "$NF_ACL_TEST_ACCOUNT" chmod -a "${NF_ACL_TEST_ACCOUNT} allow ${perm}" "$dir"
+  fi
   [ "$status" -ne 0 ]
   account_can w "$dir"
 
   # The owner — the identity the watcher normaliser actually runs as —
   # removes the same entry without issue.
-  setfacl -x "u:${NF_ACL_TEST_ACCOUNT}" "$dir"
+  if [[ "$NF_OS" == "linux" ]]; then
+    setfacl -x "u:${NF_ACL_TEST_ACCOUNT}" "$dir"
+  else
+    chmod -a "${NF_ACL_TEST_ACCOUNT} allow ${perm}" "$dir"
+  fi
   account_cannot w "$dir"
 }
