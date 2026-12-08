@@ -623,6 +623,13 @@ nf_acl_grant_ancestors_traverse() {
   NF_ACL_FAIL_DETAIL=""
 
   while IFS= read -r dir; do
+    # An ancestor the account can already walk through needs no entry, and
+    # adding one anyway means mutating directories this framework does not
+    # own: a shared /tmp, /usr, or / may refuse the change outright, which
+    # would fail an installation over access the account already has.
+    if nf_acl_account_can "$account" x "$dir"; then
+      continue
+    fi
     nf_acl_set "$dir" "$account" traverse_only || {
       NF_ACL_FAIL_REASON="grant_failed"
       NF_ACL_FAIL_DETAIL="could not grant traverse access on ${dir}"
