@@ -39,11 +39,17 @@ Content SHALL enter the canon region exclusively through a promotion operation. 
 - **THEN** the operation SHALL fail before requesting confirmation
 - **AND** the canon region SHALL be unchanged
 
-#### Scenario: Shell escape is not a promotion path
+#### Scenario: A write rejected by promotion's own validation is ledger-recorded
 
-- **WHEN** an agent invokes a shell command that copies a staging file into the canon region
-- **THEN** the write SHALL be denied by the region boundary
-- **AND** the attempt SHALL be recorded in the lifecycle ledger as a rejected transition
+- **WHEN** a staged artefact's manifest names a target path outside the canon region
+- **THEN** promotion's own validation SHALL reject it before confirmation is requested
+- **AND** the rejection SHALL be recorded in the lifecycle ledger as a rejected transition
+
+#### Scenario: A write blocked purely by filesystem permission is not observable
+
+- **WHEN** an agent invokes a shell command that attempts to copy a staging file directly into the canon region, outside promotion's own validation
+- **THEN** the write SHALL be denied
+- **AND** that denial, because it is not reached through promotion's own validation, SHALL NOT be assumed to produce any lifecycle ledger entry; neither the filesystem nor any deny-list configuration has a route to the ledger
 
 ### Requirement: Author Confirmation Is Non-Synthesizable
 

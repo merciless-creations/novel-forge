@@ -26,7 +26,7 @@
 - [x] 3.4 Verify the deny rules reject writes expressed as relative paths, absolute paths, symlinked paths, and paths containing `..`
 - [x] 3.5 Add the independent in-code region check to the promotion operation so enforcement does not depend solely on configuration
 - [x] 3.6 Make denied canon writes emit a message naming the promotion operation as the supported path
-- [x] 3.7 Record rejected write attempts in the lifecycle ledger as rejected transitions
+- [x] 3.7 Record write attempts rejected by promotion's own target validation in the lifecycle ledger as rejected transitions; a write blocked purely by filesystem permission, outside that validation path, produces no ledger entry — narrowed per `canon-promotion`'s split shell-escape scenarios, since neither the filesystem nor the deny-list configuration has a route to the ledger
 
 ## 4. Findings As Proposals
 

@@ -12,7 +12,7 @@ A prior review established that this boundary is the highest-leverage single cha
 
 **Goals:**
 
-- Make it structurally impossible for an agent to mutate accepted manuscript or canon content, as opposed to merely discouraged.
+- Make it structurally impossible for an agent to mutate accepted manuscript or canon content, as opposed to merely discouraged — understanding that this change's own layer (lifecycle vocabulary, staging/canon split, promotion, and the permission/predicate defence-in-depth) is necessary but not sufficient for full structural impossibility on its own. Any process sharing the author's own OS identity can bypass a configuration-only boundary; what this change can honestly claim is a verifying gate the agent cannot talk its way past, not a write that is physically impossible. Full structural impossibility — a write denied by the operating system itself, regardless of configuration — is specified separately in `enforce-canon-os-boundary`, sequenced after this change, which supplies the OS-level account separation this change's own Non-Goals correctly excludes.
 - Define document status before designing any schema that depends on it, so `locks.yaml` can later be specified against a stable notion of "accepted".
 - Preserve a complete, repository-local audit trail: what was promoted, from what source, on whose confirmation, and how to undo it.
 - Keep the author's interaction cost proportional — confirm a batch of changes, not every file write.
@@ -20,7 +20,7 @@ A prior review established that this boundary is the highest-leverage single cha
 
 **Non-Goals:**
 
-- Sandboxing the agent process at the OS level. Containers, seccomp, and user namespaces are out of scope; this design assumes a cooperative-but-fallible agent plus a verifying gate, not a hostile process with arbitrary syscall access.
+- Sandboxing the agent process at the OS level, in this change specifically. Containers, seccomp, and user namespaces are out of scope here; this design's own enforcement assumes a cooperative-but-fallible agent plus a verifying gate, not a hostile process with arbitrary syscall access. The OS-level account separation that closes this gap — and that the Goal above depends on for its "structurally impossible" half — is specified separately in `enforce-canon-os-boundary`, sequenced after this change; it is a non-goal here, not abandoned.
 - Preventing an author from editing their own files directly. The boundary constrains agents, not humans. An author opening `locks.yaml` in a text editor is normal and supported.
 - Detecting all prompt injection. The spec requires neutralising directives by treating imported text as data and reporting suspected injection; it does not claim reliable classification of adversarial prose.
 - Cryptographic non-repudiation. Confirmation tokens establish that the author acted, not that a third party cannot forge local state given filesystem access.
