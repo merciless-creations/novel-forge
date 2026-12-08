@@ -223,6 +223,18 @@ canonical_content_for() {
 build_fixture() {
   WORK="$(mktemp -d "${TMPDIR:-/tmp}/novel-forge-osbnd.XXXXXX")"
   chmod 711 "$WORK"
+  # macOS hands each login a private temporary directory under /var/folders
+  # that nothing else may even traverse, so every check below would fail
+  # before reaching the entry it means to exercise. Granting the agent
+  # traverse on the ancestors is what a real installation does for any
+  # protected path outside the author's home, and it grants passage only,
+  # never read or write. Linux's shared /tmp needs nothing, and the grant
+  # is a no-op there.
+  nf_acl_grant_ancestors_traverse "$WORK" "$AGENT_ACCOUNT" / || {
+    printf 'could not grant the agent traverse to the sandbox: %s\n' \
+      "${NF_ACL_FAIL_DETAIL:-unknown}" >&2
+    return 1
+  }
   # The novels-directory stand-in and the harness's own scratch area are
   # siblings, not nested: nf_acl_verify_no_unexpected_write (7.10) and the
   # aggregate whole-tree comparison both walk exactly $ROOT, matching what
