@@ -285,7 +285,6 @@ STUB
     source "$NF_TEST_SETUP" > /dev/null
     NF_SHELL_CONFIG="$HOME/.bashrc"
     NF_WITH_GRAPHITI=true
-    NF_WITH_WRITERS_WORKSHOP=false
     nf_validate_secret() { return 0; }
     configure_api_keys
     install_opencode_json

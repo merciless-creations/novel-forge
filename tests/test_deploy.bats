@@ -37,6 +37,74 @@ deployed_skill_count() {
   [ -f "${NF_TARGET}/.opencode/skills/chapter-review/SKILL.md" ]
 }
 
+@test "editorial payload deploys the local narrative reference and records it" {
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_TARGET" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="${NF_REPO_ROOT}/setup.sh" bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      nf_deploy_reset
+      nf_deploy_editorial_payload > /dev/null
+    '
+
+  [ "$status" -eq 0 ]
+  local relative=".opencode/references/narrative-patterns.md"
+  [ -f "${NF_TARGET}/${relative}" ]
+  [ "$(nf_manifest_lookup "$NF_TARGET" "$relative")" = "$(nf_sha256 "${NF_TARGET}/${relative}")" ]
+}
+
+@test "repair inventory detects a deleted narrative reference" {
+  env HOME="$HOME" NF_NOVELS_DIR="$NF_TARGET" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="${NF_REPO_ROOT}/setup.sh" bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      nf_deploy_reset
+      nf_deploy_editorial_payload > /dev/null
+      nf_deploy_repository_scaffolding > /dev/null
+      printf "%s\n" "{}" > "$NF_NOVELS_DIR/opencode.json"
+    '
+  rm "${NF_TARGET}/.opencode/references/narrative-patterns.md"
+
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_TARGET" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="${NF_REPO_ROOT}/setup.sh" bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      nf_repository_framework_needs_repair
+    '
+
+  [ "$status" -eq 0 ]
+}
+
+@test "local narrative reference is offline, attributed, and backed up before replacement" {
+  env HOME="$HOME" NF_NOVELS_DIR="$NF_TARGET" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="${NF_REPO_ROOT}/setup.sh" bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      nf_deploy_reset
+      nf_deploy_editorial_payload > /dev/null
+    '
+
+  local reference="${NF_TARGET}/.opencode/references/narrative-patterns.md"
+  [ ! -e "${NF_TARGET}/opencode.json" ]
+  grep -Fq 'https://github.com/angrysky56/ai_writers_workshop' "$reference"
+  grep -Fq 'c160a299706dd0cd1dc9ae114b97aba905e9261d' "$reference"
+  grep -Fq 'Copyright (c) 2025 Tyler Blaine Hall' "$reference"
+  grep -Fq 'Permission is hereby granted, free of charge' "$reference"
+  grep -Fq 'OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE' "$reference"
+  ! grep -q 'MCP\|https://' "${NF_TARGET}/.opencode/skills/narrative-workshop/SKILL.md"
+
+  printf '\nauthor note\n' >> "$reference"
+  env HOME="$HOME" NF_NOVELS_DIR="$NF_TARGET" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="${NF_REPO_ROOT}/setup.sh" bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      nf_deploy_reset
+      nf_deploy_editorial_payload > /dev/null
+    '
+
+  grep -rl 'author note' "${NF_TARGET}/.novel-forge/backups" > /dev/null
+  ! grep -q 'author note' "$reference"
+}
+
 @test "a newly added skill deploys without changing deployment code" {
   local extra="${HOME}/payload"
   cp -r "$NF_PAYLOAD" "$extra"

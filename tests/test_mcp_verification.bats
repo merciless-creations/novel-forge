@@ -59,19 +59,16 @@ teardown() {
     false
   }
   [[ "$output" == *"Graphiti Memory MCP declined"* ]]
-  [[ "$output" == *"AI Writers Workshop MCP declined"* ]]
   [[ "$output" == *"Review capability verified with fixture/deterministic"* ]]
   [[ "$output" == *"Imported chapter.md"* ]]
 }
 
-@test "11.2 a clean opt-in install enables both components only after both MCP health checks pass" {
-  cp "${NF_TEST_FIXTURES}/healthy-mcp-server" "${NF_TEST_BIN}/python3"
-  chmod +x "${NF_TEST_BIN}/python3"
+@test "11.2 a clean Graphiti opt-in enables it only after its MCP health check passes" {
   run env HOME="$HOME" PATH="${NF_TEST_BIN}:${PATH}" \
     NF_OPENCODE="${NF_TEST_BIN}/opencode" OPENAI_API_KEY="sk-verification" \
     NF_TEST_SETUP="$NF_TEST_SETUP" NF_TEST_HEALTH_SERVER="${NF_TEST_FIXTURES}/healthy-mcp-server" \
     NF_TEST_VALIDATOR="${NF_TEST_BIN}/novel-forge-validator" bash -c '
-      set -- --with-graphiti --with-ai-writers-workshop
+       set -- --with-graphiti
       source "$NF_TEST_SETUP" > /dev/null
       preflight() { :; }
       install_system_deps() { :; }
@@ -88,7 +85,6 @@ teardown() {
         mkdir -p "$destination/.git"
         case "$component" in
           "Graphiti Memory MCP") mkdir -p "$destination/mcp_server"; : > "$destination/mcp_server/main.py" ;;
-          "AI Writers Workshop MCP") mkdir -p "$destination/mcp_server"; : > "$destination/mcp_server/server.py" ;;
         esac
       }
       check_pinned_repo() { :; }
@@ -106,9 +102,8 @@ teardown() {
       fresh_install
       jq -e "
         .mcp[\"graphiti-memory\"].enabled == true and
-        .mcp[\"ai-writers-workshop\"].enabled == true and
         (.mcp[\"graphiti-memory\"].environment.NOVEL_FORGE_DISABLED_REASON // null) == null and
-        (.mcp[\"ai-writers-workshop\"].environment.NOVEL_FORGE_DISABLED_REASON // null) == null
+        (.mcp | has(\"ai-writers-workshop\") | not)
       " "$NF_NOVELS_DIR/opencode.json" > /dev/null
     '
 
@@ -117,7 +112,6 @@ teardown() {
     false
   }
   [[ "$output" == *"Graphiti Memory MCP handshake and tool enumeration verified"* ]]
-  [[ "$output" == *"AI Writers Workshop MCP handshake and tool enumeration verified"* ]]
 }
 
 @test "11.3 a non-interactive no-flag install declines and omits every optional component" {
@@ -139,7 +133,7 @@ teardown() {
 
       main
       [[ ! -e "$NF_GRAPHITI_DIR" ]]
-      [[ ! -e "$NF_WRITERS_WORKSHOP_DIR" ]]
+      [[ ! -e "$NF_LEGACY_WRITERS_WORKSHOP_DIR" ]]
       [[ "$(jq ".mcp | length" "$NF_NOVELS_DIR/opencode.json")" -eq 0 ]]
     '
 
@@ -148,7 +142,6 @@ teardown() {
     false
   }
   [[ "$output" == *"Graphiti Memory MCP declined (non-interactive install; use --with-graphiti to select it)."* ]]
-  [[ "$output" == *"AI Writers Workshop MCP declined (non-interactive install; use --with-ai-writers-workshop to select it)."* ]]
 }
 
 @test "11.4 the upgrade backs up editable Mem0 state leaves the unowned binary and rebinds FalkorDB" {

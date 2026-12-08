@@ -58,7 +58,6 @@ snapshot_install_state() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"managed-services=verified"* ]]
   [[ "$output" == *"graphiti-memory=skipped"* ]]
-  [[ "$output" == *"ai-writers-workshop=skipped"* ]]
   [[ "$output" == *"editorial-review=verified"* ]]
   [ "$(< "${HOME}/.e2e-review-fixture")" = "${NF_REPO_ROOT}/fixtures/review/chapter.md" ]
   [ -f "$NF_INSTALL_MARKER" ]
@@ -86,16 +85,12 @@ snapshot_install_state() {
   [ "$matches" = "${HOME}/.config/novel-forge/env" ]
 }
 
-@test "selected MCP failure exits nonzero and leaves the server present disabled with a reason" {
-  export NF_E2E_MCP_MODE=failed
-
+@test "retired workshop flag fails before installing any component" {
   run_setup_flow linux success --with-ai-writers-workshop
 
   [ "$status" -ne 0 ]
-  [ "$(jq -r '.mcp["ai-writers-workshop"].enabled' "${NF_NOVELS_DIR}/opencode.json")" = false ]
-  [ "$(jq -r '.mcp["ai-writers-workshop"].environment.NOVEL_FORGE_DISABLED_REASON' \
-      "${NF_NOVELS_DIR}/opencode.json")" = 'health verification failed' ]
-  [[ "$output" == *"ai-writers-workshop=failed"* ]]
+  [ ! -e "$NF_LEGACY_WRITERS_WORKSHOP_DIR" ]
+  [[ "$output" == *"Unknown option: --with-ai-writers-workshop"* ]]
 }
 
 @test "full install fails without a configured review provider and writes no success marker" {
@@ -110,14 +105,12 @@ snapshot_install_state() {
 @test "running setup twice leaves checksummed state identical and creates no duplicate entries" {
   mkdir -p "${HOME}/.config/novel-forge"
   printf '%s\n' 'SERVICE_SECRET=idempotent-secret' > "${HOME}/.config/novel-forge/env"
-  export NF_E2E_MCP_MODE=healthy
-
-  run_setup_flow linux success --with-ai-writers-workshop
+  run_setup_flow linux success
   [ "$status" -eq 0 ]
   snapshot_install_state "${NF_TEST_TMP}/first.sha256"
   rm -f "${NF_NOVELS_DIR}/.novel-forge/templates/SERIES.yaml.tmpl"
 
-  run_setup_flow linux success --with-ai-writers-workshop
+  run_setup_flow linux success
   [ "$status" -eq 0 ]
   [ -f "${NF_NOVELS_DIR}/.novel-forge/templates/SERIES.yaml.tmpl" ]
   snapshot_install_state "${NF_TEST_TMP}/second.sha256"
@@ -126,7 +119,7 @@ snapshot_install_state() {
   [ -z "$(cut -d= -f1 "$NF_INSTALL_MARKER" | sort | uniq -d)" ]
   [ "$(grep -c '^export ' "${HOME}/.bashrc" || true)" -eq 0 ]
   [ "$(grep -c '"ai-writers-workshop"[[:space:]]*:' \
-      "${NF_NOVELS_DIR}/opencode.json")" -eq 1 ]
+      "${NF_NOVELS_DIR}/opencode.json" || true)" -eq 0 ]
 }
 
 @test "forced legacy macOS rendering migration preserves active services and moves secrets before cleanup" {

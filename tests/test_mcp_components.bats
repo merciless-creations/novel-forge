@@ -40,31 +40,26 @@ teardown() {
   [[ "$output" == *"scope-less.md:1"* ]]
 }
 
-@test "a non-interactive install declines every optional component by default" {
+@test "a non-interactive install declines Graphiti by default" {
   run env HOME="$HOME" NF_TEST_SETUP="$NF_SETUP" bash -c '
     set --
     source "$NF_TEST_SETUP" > /dev/null
     resolve_optional_components > /dev/null
-    printf "%s %s\n" "$NF_WITH_GRAPHITI" "$NF_WITH_WRITERS_WORKSHOP"
+    printf "%s\n" "$NF_WITH_GRAPHITI"
   '
 
   [ "$status" -eq 0 ]
-  [ "$output" = "false false" ]
+  [ "$output" = "false" ]
 }
 
-@test "non-interactive flags deliberately select both optional components" {
-  run env HOME="$HOME" NF_TEST_SETUP="$NF_SETUP" bash -c '
-    set -- --with-graphiti --with-ai-writers-workshop
-    source "$NF_TEST_SETUP" > /dev/null
-    resolve_optional_components > /dev/null
-    printf "%s %s\n" "$NF_WITH_GRAPHITI" "$NF_WITH_WRITERS_WORKSHOP"
-  '
+@test "the retired workshop selection flag is rejected" {
+  run env HOME="$HOME" bash "$NF_SETUP" --with-ai-writers-workshop
 
-  [ "$status" -eq 0 ]
-  [ "$output" = "true true" ]
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Unknown option: --with-ai-writers-workshop"* ]]
 }
 
-@test "repair keeps already-installed optional components without prompting" {
+@test "repair keeps Graphiti without reactivating a legacy workshop checkout" {
   mkdir -p "${HOME}/.local/share/mcp-servers/graphiti"
   mkdir -p "${HOME}/.local/share/mcp-servers/ai_writers_workshop"
 
@@ -72,11 +67,11 @@ teardown() {
     set --
     source "$NF_TEST_SETUP" > /dev/null
     resolve_optional_components > /dev/null
-    printf "%s %s\n" "$NF_WITH_GRAPHITI" "$NF_WITH_WRITERS_WORKSHOP"
+    printf "%s %s\n" "$NF_WITH_GRAPHITI" "${NF_WITH_WRITERS_WORKSHOP-unset}"
   '
 
   [ "$status" -eq 0 ]
-  [ "$output" = "true true" ]
+  [ "$output" = "true unset" ]
 }
 
 @test "recorded optional selections survive configuration regeneration during upgrade" {
@@ -85,7 +80,6 @@ teardown() {
       set --
       source "$NF_TEST_SETUP" > /dev/null
       NF_WITH_GRAPHITI=true
-      NF_WITH_WRITERS_WORKSHOP=false
       nf_deploy_summary() { :; }
       record_install_metadata
 
@@ -114,7 +108,6 @@ teardown() {
     preflight() { :; }
     resolve_optional_components() {
       NF_WITH_GRAPHITI=false
-      NF_WITH_WRITERS_WORKSHOP=false
     }
     install_system_deps() { printf "system\n" >> "$NF_STEP_LOG"; }
     install_validator() { printf "validator\n" >> "$NF_STEP_LOG"; }

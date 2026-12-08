@@ -157,6 +157,82 @@ run_checks() {
   done
   [[ $status -eq 0 ]] && pass "documentation lists every deployed skill"
 
+  local narrative_skill reference source_reference section
+  narrative_skill="${REPO_ROOT}/templates/skills/narrative-workshop/SKILL.md"
+  reference="$(awk -F'`' '/^Local reference: `/{ print $2; exit }' "$narrative_skill")"
+  if [[ "$reference" != ".opencode/references/narrative-patterns.md" ]]; then
+    fail "narrative-workshop does not cite the deployed narrative reference"
+    status=1
+  else
+    source_reference="${REPO_ROOT}/templates/${reference#.opencode/}"
+    if [[ ! -f "$source_reference" ]]; then
+      fail "narrative-workshop cites missing local reference ${reference}"
+      status=1
+    else
+      while IFS= read -r section; do
+        [[ -n "$section" ]] || continue
+        if ! grep -Fqx "## ${section}" "$source_reference"; then
+          fail "narrative-workshop cites missing reference section '${section}'"
+          status=1
+        fi
+      done < <(awk -F'`' '/^Reference sections:$/ { listing=1; next }
+                          listing && /^- `[^`]+`$/ { print $2; next }
+                          listing { exit }' "$narrative_skill")
+    fi
+  fi
+  [[ $status -eq 0 ]] && pass "narrative-workshop local reference citations resolve"
+
+  local shipped_reference
+  for shipped_reference in "${REPO_ROOT}"/templates/references/*.md; do
+    [[ -f "$shipped_reference" ]] || continue
+    if ! grep -Fq "$(basename "$shipped_reference")" "${REPO_ROOT}/README.md"; then
+      fail "reference $(basename "$shipped_reference") is shipped but absent from README.md"
+      status=1
+    fi
+  done
+  [[ $status -eq 0 ]] && pass "documentation lists every deployed reference"
+
+  local workshop_tombstone
+  workshop_tombstone="$(awk -F'|' '$1 == "ai-writers-workshop" { print $2 "|" $3 "|" $4 "|" $5 }' \
+    "${REPO_ROOT}/mcp-components.conf")"
+  if [[ "$workshop_tombstone" != "orphaned|no||" ]]; then
+    fail "AI Writers Workshop inventory entry is not a withdrawn-component tombstone"
+    status=1
+  fi
+
+  local stale_surface=false
+  if grep -q 'NF_WRITERS_WORKSHOP_\|NF_WITH_WRITERS_WORKSHOP\|--with-ai-writers-workshop' \
+       "${REPO_ROOT}/setup.sh" "${REPO_ROOT}/pins.env" \
+       "${REPO_ROOT}/lib/verification.sh" "${REPO_ROOT}/opencode.json"; then
+    stale_surface=true
+  fi
+  if grep -q 'ai-writers-workshop\|analyze_narrative\|list_archetypes\|list_plotlines' \
+       "${REPO_ROOT}/templates/AGENTS.md" \
+       "${REPO_ROOT}/templates/skills/narrative-workshop/SKILL.md"; then
+    stale_surface=true
+  fi
+  if [[ "$stale_surface" == true ]]; then
+    fail "active AI Writers Workshop runtime surface remains"
+    status=1
+  else
+    pass "withdrawn AI Writers Workshop has no active runtime surface"
+  fi
+
+  local narrative_reference="${REPO_ROOT}/templates/references/narrative-patterns.md"
+  local required_notice
+  for required_notice in \
+    'https://github.com/angrysky56/ai_writers_workshop' \
+    'c160a299706dd0cd1dc9ae114b97aba905e9261d' \
+    'Copyright (c) 2025 Tyler Blaine Hall' \
+    'Permission is hereby granted, free of charge' \
+    'OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE'; do
+    if ! grep -Fq "$required_notice" "$narrative_reference"; then
+      fail "narrative reference attribution is incomplete: ${required_notice}"
+      status=1
+    fi
+  done
+  [[ $status -eq 0 ]] && pass "narrative reference attribution and licence"
+
   local command
   while IFS= read -r command; do
     if ! grep -q "novel-forge ${command}" "${REPO_ROOT}/README.md"; then

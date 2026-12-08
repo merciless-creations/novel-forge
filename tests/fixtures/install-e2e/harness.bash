@@ -124,34 +124,8 @@ case "${1:-}" in
 esac
 STUB
 
-  cat > "${NF_E2E_BIN}/python3" <<'STUB'
-#!/usr/bin/env bash
-case "${1:-}" in
-  */ai_writers_workshop/mcp_server/server.py) exec bash "$@" ;;
-  *) exec /usr/bin/python3 "$@" ;;
-esac
-STUB
-
   chmod +x "${NF_E2E_BIN}/opencode" "${NF_E2E_BIN}/systemctl" \
-    "${NF_E2E_BIN}/launchctl" "${NF_E2E_BIN}/docker" "${NF_E2E_BIN}/python3"
-}
-
-nf_e2e_write_mcp_server() {
-  local server="${NF_WRITERS_WORKSHOP_DIR}/mcp_server/server.py"
-  mkdir -p "$(dirname "$server")"
-  cat > "$server" <<'STUB'
-#!/usr/bin/env bash
-if [[ "${NF_E2E_MCP_MODE:-healthy}" == failed ]]; then
-  echo 'fixture MCP startup failure' >&2
-  exit 7
-fi
-IFS= read -r initialize
-IFS= read -r initialized
-IFS= read -r tools
-printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{},"serverInfo":{"name":"fixture","version":"1"}}}'
-printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"fixture-tool"}]}}'
-STUB
-  chmod +x "$server"
+    "${NF_E2E_BIN}/launchctl" "${NF_E2E_BIN}/docker"
 }
 
 nf_e2e_prepare() {
@@ -189,10 +163,6 @@ nf_e2e_prepare() {
   install_mcp_servers() {
     if [[ "$NF_WITH_GRAPHITI" == true ]]; then
       NF_GRAPHITI_INSTALL_STATE=installed
-    fi
-    if [[ "$NF_WITH_WRITERS_WORKSHOP" == true ]]; then
-      nf_e2e_write_mcp_server
-      NF_WRITERS_WORKSHOP_INSTALL_STATE=installed
     fi
   }
   configure_git_identity() {

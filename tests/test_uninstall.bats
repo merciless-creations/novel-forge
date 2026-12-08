@@ -20,7 +20,7 @@ setup() {
     "${HOME}/.local/share/mcp-servers/graphiti/.novel-forge-owner"
   printf '%s\n' workshop-token > \
     "${HOME}/.local/share/mcp-servers/ai_writers_workshop/.novel-forge-owner"
-  printf 'framework_version=0.7.0\nnovels_dir=%s\nowned_graphiti_dir=%s\nowned_graphiti_token=graphiti-token\nowned_writers_workshop_dir=%s\nowned_writers_workshop_token=workshop-token\nowned_watcher_launcher_sha256=%s\nowned_author_launcher_sha256=%s\nowned_validator_sha256=%s\n' \
+  printf 'framework_version=0.9.0\nnovels_dir=%s\nowned_graphiti_dir=%s\nowned_graphiti_token=graphiti-token\nowned_writers_workshop_dir=%s\nowned_writers_workshop_token=workshop-token\nowned_watcher_launcher_sha256=%s\nowned_author_launcher_sha256=%s\nowned_validator_sha256=%s\n' \
     "$NF_NOVELS_DIR" \
     "${HOME}/.local/share/mcp-servers/graphiti" \
     "${HOME}/.local/share/mcp-servers/ai_writers_workshop" \
@@ -59,6 +59,7 @@ run_uninstall() {
   [ ! -e "${HOME}/.local/bin/novel-forge" ]
   [ ! -e "${HOME}/.local/bin/novel-forge-validator" ]
   [ ! -e "${HOME}/.local/share/mcp-servers/graphiti" ]
+  [ ! -e "${HOME}/.local/share/mcp-servers/ai_writers_workshop" ]
   [[ "$output" == *"Preserved: ${NF_NOVELS_DIR}"* ]]
 }
 
@@ -79,6 +80,19 @@ run_uninstall() {
   [ "$status" -eq 0 ]
   [ -d "${HOME}/.local/share/mcp-servers/graphiti" ]
   [ -d "${HOME}/.local/share/mcp-servers/ai_writers_workshop" ]
+  [[ "$output" == *"install marker does not record an owned path"* ]]
+}
+
+@test "direct uninstall preserves a legacy workshop checkout with a mismatched ownership token" {
+  printf '%s\n' author-token > \
+    "${HOME}/.local/share/mcp-servers/ai_writers_workshop/.novel-forge-owner"
+
+  run_uninstall false yes
+
+  [ "$status" -eq 0 ]
+  [ -f "${HOME}/.local/share/mcp-servers/ai_writers_workshop/.novel-forge-owner" ]
+  [[ "$output" == *"ownership token does not match the install record"* ]]
+  [ -f "${NF_NOVELS_DIR}/chapter.md" ]
 }
 
 @test "uninstall preserves a managed path that was deleted and recreated without its ownership marker" {
@@ -140,7 +154,6 @@ run_uninstall() {
       nf_deploy_summary() { :; }
       record_install_metadata
       marker_get pin_graphiti
-      marker_get pin_writers_workshop
       marker_get pin_falkordb
       marker_get pin_uv
       marker_get pin_docker_installer
@@ -148,9 +161,9 @@ run_uninstall() {
     '
 
   [ "$status" -eq 0 ]
-  [ "${#lines[@]}" -eq 6 ]
+  [ "${#lines[@]}" -eq 5 ]
   [[ "${lines[0]}" == mcp-* ]]
-  [ "${lines[5]}" = "$(awk -F= '$1 == "NF_VALIDATOR_VERSION" { print $2 }' "${NF_REPO_ROOT}/pins.env")" ]
+  [ "${lines[4]}" = "$(awk -F= '$1 == "NF_VALIDATOR_VERSION" { print $2 }' "${NF_REPO_ROOT}/pins.env")" ]
 }
 
 @test "repair skips healthy repository and watcher deployment targets" {
@@ -193,7 +206,6 @@ run_uninstall() {
     log_info() { echo "$*"; }
     nf_verify_managed_services() { return 1; }
     nf_verify_graphiti() { NF_GRAPHITI_VERIFICATION_STATE=skipped; return 0; }
-    nf_verify_writers_workshop() { NF_WRITERS_WORKSHOP_VERIFICATION_STATE=verified; return 0; }
     nf_verify_review() { return 2; }
     run_install_verification
   '
@@ -201,6 +213,5 @@ run_uninstall() {
   [ "$status" -ne 0 ]
   [[ "$output" == *"managed-services=failed"* ]]
   [[ "$output" == *"graphiti-memory=skipped"* ]]
-  [[ "$output" == *"ai-writers-workshop=verified"* ]]
   [[ "$output" == *"editorial-review=unverified"* ]]
 }

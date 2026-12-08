@@ -17,7 +17,6 @@ teardown() {
   [[ "${NF_GRAPHITI_REF}" != "main" ]]
   [[ "${NF_GRAPHITI_REF}" != "master" ]]
   [[ "${NF_GRAPHITI_REF}" != "latest" ]]
-  [[ "${NF_WRITERS_WORKSHOP_REF}" =~ ^[0-9a-f]{40}$ ]]
 }
 
 @test "container and tool pins identify exact releases" {
