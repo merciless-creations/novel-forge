@@ -111,7 +111,12 @@ baseline_entry_for() {
 @test "a filename with invalid UTF-8 bytes round-trips byte-for-byte through the hex encoding" {
   local file
   file="$(printf '%s/chapter-\xe9-draft.md' "$NF_WORK")"
-  touch "$file"
+  # APFS enforces UTF-8 filenames, so this name cannot be created there at
+  # all and the case is unreachable rather than unverified. Linux ext4 takes
+  # arbitrary bytes and exercises the encoding fully.
+  if ! touch "$file" 2> /dev/null; then
+    skip "this filesystem refuses a filename that is not valid UTF-8"
+  fi
 
   run nf_metadata_capture_paths "$NF_BASELINE" "$file"
   [ "$status" -eq 0 ]
