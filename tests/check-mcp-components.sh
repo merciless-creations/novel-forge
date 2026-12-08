@@ -23,6 +23,14 @@ check_inventory() {
         ;;
     esac
 
+    if [[ "$classification" == orphaned ]]; then
+      if [[ "$provisioned" != no || -n "$pattern" || -n "$sources" ]]; then
+        printf 'invalid withdrawn-component tombstone: %s\n' "$component" >&2
+        status=1
+      fi
+      continue
+    fi
+
     if [[ "$provisioned" != yes ]]; then
       continue
     fi

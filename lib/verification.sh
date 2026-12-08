@@ -6,7 +6,6 @@ NF_VERIFICATION_TIMEOUT="${NF_VERIFICATION_TIMEOUT:-60}"
 NF_REVIEW_FIXTURE="${NF_REVIEW_FIXTURE:-${SCRIPT_DIR}/fixtures/review/chapter.md}"
 export NF_REVIEW_STATUS="not-run"
 NF_GRAPHITI_VERIFICATION_STATE="${NF_GRAPHITI_VERIFICATION_STATE:-not-run}"
-NF_WRITERS_WORKSHOP_VERIFICATION_STATE="${NF_WRITERS_WORKSHOP_VERIFICATION_STATE:-not-run}"
 
 nf_load_service_environment() {
   local env_file="${NF_SECRET_FILE:-${HOME}/.config/novel-forge/env}"
@@ -104,23 +103,6 @@ nf_verify_graphiti() {
   fi
   NF_GRAPHITI_VERIFICATION_STATE="failed"
   nf_disable_mcp_server graphiti-memory
-  return 1
-}
-
-nf_verify_writers_workshop() {
-  if [[ "$NF_WITH_WRITERS_WORKSHOP" != true ]]; then
-    NF_WRITERS_WORKSHOP_VERIFICATION_STATE="skipped"
-    log_info "AI Writers Workshop MCP verification skipped (not selected)"
-    return 0
-  fi
-
-  if nf_mcp_health_check "AI Writers Workshop" \
-       python3 "${NF_WRITERS_WORKSHOP_DIR}/mcp_server/server.py"; then
-    NF_WRITERS_WORKSHOP_VERIFICATION_STATE="verified"
-    return 0
-  fi
-  NF_WRITERS_WORKSHOP_VERIFICATION_STATE="failed"
-  nf_disable_mcp_server ai-writers-workshop
   return 1
 }
 
@@ -349,14 +331,6 @@ run_install_verification() {
     failed=1
   fi
   log_info "Verification summary: graphiti-memory=${status}"
-
-  if nf_verify_writers_workshop; then
-    status="$NF_WRITERS_WORKSHOP_VERIFICATION_STATE"
-  else
-    status=failed
-    failed=1
-  fi
-  log_info "Verification summary: ai-writers-workshop=${status}"
 
   nf_verify_review || review_status=$?
   [[ $review_status -eq 1 ]] && failed=1

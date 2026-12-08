@@ -15,17 +15,6 @@
         "FALKORDB_URI": "redis://localhost:6379"
       },
       "enabled": true
-    },
-    "ai-writers-workshop": {
-      "type": "local",
-      "command": [
-        "python3",
-        "/home/YOUR_USERNAME/.local/share/mcp-servers/ai_writers_workshop/mcp_server/server.py"
-      ],
-      "environment": {
-        "PYTHONPATH": "/home/YOUR_USERNAME/.local/share/mcp-servers/ai_writers_workshop"
-      },
-      "enabled": true
     }
   }
 }

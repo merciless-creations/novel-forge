@@ -230,7 +230,7 @@ nf_deploy_summary() {
 # Entries the framework writes into the author's project configuration and may
 # therefore rewrite or withdraw. Anything else in that file belongs to the
 # author and survives every deployment.
-NF_DEPLOY_OWNED_MCP='["graphiti-memory","ai-writers-workshop"]'
+NF_DEPLOY_OWNED_MCP='["graphiti-memory"]'
 NF_DEPLOY_OWNED_PERMISSION_REGIONS='["canon","lore","manuscript","outline"]'
 NF_DEPLOY_OWNED_PERMISSION_SHELL='["git commit","git commit *","git -C * commit *"]'
 

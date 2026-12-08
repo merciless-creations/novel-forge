@@ -5,7 +5,7 @@
 #   1. System dependencies (Docker, pandoc, unzip, file watcher, notifications)
 #   2. Optional FalkorDB + Graphiti knowledge graph
 #   3. Optional uv (Graphiti's Python package manager)
-#   4. Optional MCP servers (Graphiti, AI Writers Workshop)
+#   4. Optional MCP server (Graphiti)
 #   5. API keys (OpenAI, when Graphiti is selected)
 #   6. Git repository for the author's novels
 #   7. OpenCode configuration (opencode.json, AGENTS.md, skills, templates)
@@ -41,17 +41,12 @@ NF_DROPZONE="${NF_DROPZONE:-${HOME}/DropZone}"
 NF_NOVELS_DIR_EXPLICIT=false
 NF_ACTION=auto
 NF_WITH_GRAPHITI=false
-NF_WITH_WRITERS_WORKSHOP=false
 NF_WITH_GRAPHITI_EXPLICIT=false
-NF_WITH_WRITERS_WORKSHOP_EXPLICIT=false
 NF_REMOVE_NOVELS=false
 NF_GRAPHITI_INSTALL_STATE=declined
-NF_WRITERS_WORKSHOP_INSTALL_STATE=declined
 NF_GRAPHITI_CREDENTIAL_STATE=missing
 NF_GRAPHITI_CREATED=false
-NF_WRITERS_WORKSHOP_CREATED=false
 NF_GRAPHITI_OWNER_TOKEN=""
-NF_WRITERS_WORKSHOP_OWNER_TOKEN=""
 
 nf_component_classification() {
   local wanted="$1"
@@ -85,8 +80,6 @@ usage() {
   echo "  --port PORT        OpenCode web server port (default: 4096)"
   echo "  --dropzone DIR     Where to drop zip files (default: ~/DropZone)"
   echo "  --with-graphiti    Install the experimental Graphiti memory component"
-  echo "  --with-ai-writers-workshop"
-  echo "                     Install the AI Writers Workshop reference component"
   echo "  --remove-novels    With --uninstall, also remove the novels repository"
   echo "  --help, -h         Show this help message"
   echo ""
@@ -112,11 +105,6 @@ while [[ $# -gt 0 ]]; do
     --with-graphiti)
       NF_WITH_GRAPHITI=true
       NF_WITH_GRAPHITI_EXPLICIT=true
-      shift
-      ;;
-    --with-ai-writers-workshop)
-      NF_WITH_WRITERS_WORKSHOP=true
-      NF_WITH_WRITERS_WORKSHOP_EXPLICIT=true
       shift
       ;;
     --status)
@@ -358,22 +346,6 @@ resolve_optional_components() {
     fi
   fi
 
-  if [[ -d "${NF_WRITERS_WORKSHOP_DIR}" ]]; then
-    NF_WITH_WRITERS_WORKSHOP=true
-    log_info "Keeping the existing AI Writers Workshop MCP installation."
-  elif [[ "$NF_WITH_WRITERS_WORKSHOP" != true ]]; then
-    if [[ -t 0 ]]; then
-      offer_optional_component \
-        ai-writers-workshop \
-        "AI Writers Workshop MCP" \
-        "read-only narrative pattern, archetype, and plotline references" \
-        "Python 3 and a pinned repository checkout" \
-        "Novel Forge treats it as a first-party component, but its public maintenance is not established" \
-        NF_WITH_WRITERS_WORKSHOP || return 1
-    else
-      log_info "AI Writers Workshop MCP declined (non-interactive install; use --with-ai-writers-workshop to select it)."
-    fi
-  fi
 }
 
 restore_optional_component_selection() {
@@ -384,13 +356,6 @@ restore_optional_component_selection() {
       NF_WITH_GRAPHITI="$recorded"
     elif marker_get owned_graphiti_dir > /dev/null; then
       NF_WITH_GRAPHITI=true
-    fi
-  fi
-  if [[ "$NF_WITH_WRITERS_WORKSHOP_EXPLICIT" != true ]]; then
-    if recorded="$(marker_get with_writers_workshop)"; then
-      NF_WITH_WRITERS_WORKSHOP="$recorded"
-    elif marker_get owned_writers_workshop_dir > /dev/null; then
-      NF_WITH_WRITERS_WORKSHOP=true
     fi
   fi
 }
@@ -889,32 +854,10 @@ install_graphiti_component() {
   log_ok "Graphiti Memory MCP installed"
 }
 
-check_writers_workshop_install() {
-  check_pinned_repo "AI Writers Workshop MCP" "${NF_WRITERS_WORKSHOP_DIR}" \
-    "${NF_WRITERS_WORKSHOP_REF}" || return 1
-  if [[ ! -f "${NF_WRITERS_WORKSHOP_DIR}/mcp_server/server.py" ]]; then
-    log_error "AI Writers Workshop MCP server entry point is missing."
-    log_error "Remove ${NF_WRITERS_WORKSHOP_DIR} and re-run setup."
-    return 1
-  fi
-}
-
-install_writers_workshop_component() {
-  log_info "Installing AI Writers Workshop MCP server..."
-  clone_pinned_repo_action "AI Writers Workshop MCP" "${NF_WRITERS_WORKSHOP_REPO}" \
-    "${NF_WRITERS_WORKSHOP_REF}" "${NF_WRITERS_WORKSHOP_DIR}" || return 1
-  check_writers_workshop_install || return 1
-  NF_WRITERS_WORKSHOP_OWNER_TOKEN="novel-forge:${NF_FRAMEWORK_VERSION}:$(date -u '+%Y%m%dT%H%M%SZ'):$$"
-  printf '%s\n' "$NF_WRITERS_WORKSHOP_OWNER_TOKEN" > \
-    "${NF_WRITERS_WORKSHOP_DIR}/.novel-forge-owner" || return 1
-  NF_WRITERS_WORKSHOP_CREATED=true
-  log_ok "AI Writers Workshop MCP installed"
-}
-
 install_mcp_servers() {
   log_info "Step 4/8: Installing MCP servers..."
 
-  if [[ "$NF_WITH_GRAPHITI" == true || "$NF_WITH_WRITERS_WORKSHOP" == true ]]; then
+  if [[ "$NF_WITH_GRAPHITI" == true ]]; then
     mkdir -p "${NF_MCP_DIR}"
   fi
 
@@ -928,18 +871,6 @@ install_mcp_servers() {
     NF_GRAPHITI_INSTALL_STATE=installed
   else
     log_info "Graphiti Memory MCP declined"
-  fi
-
-  if [[ "$NF_WITH_WRITERS_WORKSHOP" == true ]]; then
-    if [[ ! -d "${NF_WRITERS_WORKSHOP_DIR}" ]]; then
-      install_writers_workshop_component || return 1
-    else
-      check_writers_workshop_install || return 1
-      log_ok "AI Writers Workshop MCP already installed"
-    fi
-    NF_WRITERS_WORKSHOP_INSTALL_STATE=installed
-  else
-    log_info "AI Writers Workshop MCP declined"
   fi
 
   echo ""
@@ -998,6 +929,8 @@ nf_deploy_editorial_payload() {
 
   nf_deploy_file "${payload}/AGENTS.md" "${NF_NOVELS_DIR}" "AGENTS.md" || return 1
   nf_deploy_file "${payload}/AI Prompt.md" "${NF_NOVELS_DIR}" "AI Prompt.md" || return 1
+  nf_deploy_file "${payload}/references/narrative-patterns.md" "${NF_NOVELS_DIR}" \
+    ".opencode/references/narrative-patterns.md" || return 1
   nf_deploy_skills "$payload" "${NF_NOVELS_DIR}"
 }
 
@@ -1268,8 +1201,8 @@ install_opencode_json() {
   # Generated to a staging path first so the installed file can be produced by
   # merging it with whatever the author already has.
   local generated="${NF_NOVELS_DIR}/.novel-forge/opencode.json.generated"
-  local graphiti_enabled=false workshop_enabled=false
-  local graphiti_reason="" workshop_reason=""
+  local graphiti_enabled=false
+  local graphiti_reason=""
   local configured="${generated}.configured"
 
   if [[ "$NF_WITH_GRAPHITI" == true ]]; then
@@ -1281,15 +1214,6 @@ install_opencode_json() {
       graphiti_reason="health verification ${NF_GRAPHITI_VERIFICATION_STATE}"
     else
       graphiti_enabled=true
-    fi
-  fi
-  if [[ "$NF_WITH_WRITERS_WORKSHOP" == true ]]; then
-    if [[ "$NF_WRITERS_WORKSHOP_INSTALL_STATE" != installed ]]; then
-      workshop_reason="installation has not completed"
-    elif [[ "$NF_WRITERS_WORKSHOP_VERIFICATION_STATE" != verified ]]; then
-      workshop_reason="health verification ${NF_WRITERS_WORKSHOP_VERIFICATION_STATE}"
-    else
-      workshop_enabled=true
     fi
   fi
   mkdir -p "$(dirname "$generated")" || return 1
@@ -1319,17 +1243,6 @@ install_opencode_json() {
         "FALKORDB_URI": "redis://localhost:6379"
       },
       "enabled": ${graphiti_enabled}
-    },
-    "ai-writers-workshop": {
-      "type": "local",
-      "command": [
-        "python3",
-        "${NF_WRITERS_WORKSHOP_DIR}/mcp_server/server.py"
-      ],
-      "environment": {
-        "PYTHONPATH": "${NF_WRITERS_WORKSHOP_DIR}"
-      },
-      "enabled": ${workshop_enabled}
     }
   }
 }
@@ -1344,16 +1257,6 @@ JSONEOF
       "$generated" > "$configured" || return 1
     mv "$configured" "$generated"
   fi
-  if [[ "$NF_WITH_WRITERS_WORKSHOP" != true ]]; then
-    jq 'del(.mcp["ai-writers-workshop"])' "$generated" > "$configured" || return 1
-    mv "$configured" "$generated"
-  elif [[ -n "$workshop_reason" ]]; then
-    jq --arg reason "$workshop_reason" \
-      '.mcp["ai-writers-workshop"].environment.NOVEL_FORGE_DISABLED_REASON = $reason' \
-      "$generated" > "$configured" || return 1
-    mv "$configured" "$generated"
-  fi
-
   nf_add_generated_permissions "$generated" || return 1
 
   nf_deploy_config "$generated" "${NF_NOVELS_DIR}" "opencode.json" || return 1
@@ -1676,9 +1579,7 @@ record_install_metadata() {
   marker_set "dropzone" "${NF_DROPZONE}" || return 1
   marker_set "opencode_port" "${NF_OPENCODE_PORT}" || return 1
   marker_set "with_graphiti" "${NF_WITH_GRAPHITI}" || return 1
-  marker_set "with_writers_workshop" "${NF_WITH_WRITERS_WORKSHOP}" || return 1
   marker_set "pin_graphiti" "${NF_GRAPHITI_REF}" || return 1
-  marker_set "pin_writers_workshop" "${NF_WRITERS_WORKSHOP_REF}" || return 1
   marker_set "pin_falkordb" "${NF_FALKORDB_IMAGE}" || return 1
   marker_set "pin_uv" "${NF_UV_VERSION}" || return 1
   marker_set "pin_docker_installer" "${NF_DOCKER_INSTALL_REF}" || return 1
@@ -1700,10 +1601,6 @@ record_install_metadata() {
   if [[ "$NF_GRAPHITI_CREATED" == true ]]; then
     marker_set "owned_graphiti_dir" "${NF_GRAPHITI_DIR}" || return 1
     marker_set "owned_graphiti_token" "${NF_GRAPHITI_OWNER_TOKEN}" || return 1
-  fi
-  if [[ "$NF_WRITERS_WORKSHOP_CREATED" == true ]]; then
-    marker_set "owned_writers_workshop_dir" "${NF_WRITERS_WORKSHOP_DIR}" || return 1
-    marker_set "owned_writers_workshop_token" "${NF_WRITERS_WORKSHOP_OWNER_TOKEN}" || return 1
   fi
   marker_unset "failed_migration" || return 1
 }
@@ -1779,6 +1676,10 @@ nf_repository_framework_needs_repair() {
   [[ -f "${NF_NOVELS_DIR}/opencode.json" ]] || return 0
   [[ -f "${NF_NOVELS_DIR}/.gitignore" ]] || return 0
   cmp -s "${SCRIPT_DIR}/.gitignore" "${NF_NOVELS_DIR}/.gitignore" || return 0
+  relative=".opencode/references/narrative-patterns.md"
+  [[ -f "${NF_NOVELS_DIR}/${relative}" ]] || return 0
+  cmp -s "${NF_PAYLOAD_DIR}/references/narrative-patterns.md" \
+    "${NF_NOVELS_DIR}/${relative}" || return 0
 
   for skill in "${NF_PAYLOAD_DIR}"/skills/*/SKILL.md; do
     [[ -f "$skill" ]] || continue
@@ -1875,7 +1776,7 @@ uninstall_list_targets() {
   log_info "  ${HOME}/.local/bin/novel-forge"
   log_info "  ${HOME}/.local/bin/novel-forge-validator"
   log_info "  ${NF_GRAPHITI_DIR}"
-  log_info "  ${NF_WRITERS_WORKSHOP_DIR}"
+  log_info "  ${NF_LEGACY_WRITERS_WORKSHOP_DIR} (legacy owned checkout only)"
   log_info "  FalkorDB container labeled ${NF_FALKORDB_LABEL}"
   log_info "  ${NF_INSTALL_MARKER}"
   if [[ "$NF_REMOVE_NOVELS" == true ]]; then
@@ -1928,31 +1829,8 @@ uninstall_owned_directory() {
   local marker_key="$1"
   local token_key="$2"
   local path="$3"
-  local recorded token actual
 
-  [[ -e "$path" ]] || return 0
-  recorded="$(marker_get "$marker_key")" || {
-    log_warn "Left ${path} in place because the install marker does not prove Novel Forge created it."
-    return 0
-  }
-  if [[ "${recorded%/}" != "${path%/}" ]]; then
-    log_warn "Left ${path} in place because its recorded ownership path is ${recorded}."
-    return 0
-  fi
-  token="$(marker_get "$token_key")" || {
-    log_warn "Left ${path} in place because the install marker has no ownership token for it."
-    return 0
-  }
-  [[ -f "${path}/.novel-forge-owner" ]] || {
-    log_warn "Left ${path} in place because its Novel Forge ownership marker is absent."
-    return 0
-  }
-  actual="$(< "${path}/.novel-forge-owner")"
-  if [[ "$actual" != "$token" ]]; then
-    log_warn "Left ${path} in place because its ownership marker does not match the install record."
-    return 0
-  fi
-  rm -rf -- "$path" || return 1
+  nf_withdraw_owned_directory "$marker_key" "$token_key" "$path"
 }
 
 uninstall_owned_file() {
@@ -2011,7 +1889,7 @@ uninstall_framework() {
   uninstall_owned_directory owned_graphiti_dir owned_graphiti_token \
     "$NF_GRAPHITI_DIR" || return 1
   uninstall_owned_directory owned_writers_workshop_dir owned_writers_workshop_token \
-    "$NF_WRITERS_WORKSHOP_DIR" || return 1
+    "$NF_LEGACY_WRITERS_WORKSHOP_DIR" || return 1
   uninstall_novels_repository || return 1
   rm -f "$NF_INSTALL_MARKER" || return 1
   log_ok "Novel Forge framework components removed"
