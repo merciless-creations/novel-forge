@@ -63,6 +63,58 @@ make_installer_dir() {
   [[ "$output" == *"at version 0.1.5"* ]]
 }
 
+@test "upgrade summary reports backups made by multiple migrations" {
+  local payload="${NF_TEST_TMP}/migration-payload"
+  local first_backup second_backup
+  mkdir -p "$payload" "$NF_CONFIG_DIR"
+  printf '%s\n' 'new first payload' > "${payload}/first"
+  printf '%s\n' 'new second payload' > "${payload}/second"
+
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" \
+    NF_INSTALL_MARKER="$NF_INSTALL_MARKER" NF_TEST_SETUP="$NF_SETUP" \
+    NF_TEST_PAYLOAD="$payload" bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      mkdir -p "$NF_NOVELS_DIR" "$(dirname "$NF_INSTALL_MARKER")"
+      printf "%s\n" "old first payload" > "$NF_NOVELS_DIR/AGENTS.md"
+      printf "%s\n" "old second payload" > "$NF_NOVELS_DIR/AI Prompt.md"
+      nf_manifest_record "$NF_NOVELS_DIR" AGENTS.md \
+        "$(nf_sha256 "$NF_NOVELS_DIR/AGENTS.md")"
+      nf_manifest_record "$NF_NOVELS_DIR" "AI Prompt.md" \
+        "$(nf_sha256 "$NF_NOVELS_DIR/AI Prompt.md")"
+      printf "%s\n" "author first edit" >> "$NF_NOVELS_DIR/AGENTS.md"
+      printf "%s\n" "author second edit" >> "$NF_NOVELS_DIR/AI Prompt.md"
+      printf "%s\n" "framework_version=0.1.0" > "$NF_INSTALL_MARKER"
+
+      migrate_first_backup() {
+        nf_deploy_reset
+        nf_deploy_file "$NF_TEST_PAYLOAD/first" "$NF_NOVELS_DIR" AGENTS.md
+      }
+      migrate_second_backup() {
+        nf_deploy_reset
+        nf_deploy_file "$NF_TEST_PAYLOAD/second" "$NF_NOVELS_DIR" "AI Prompt.md"
+      }
+      restore_optional_component_selection() { :; }
+      nf_migrate_launchd_secret_loading() { :; }
+      nf_import_shell_secrets() { :; }
+      nf_cleanup_shell_secrets() { :; }
+
+      NF_FRAMEWORK_VERSION=0.3.0
+      NF_MIGRATIONS=(
+        "0.2.0:migrate_first_backup"
+        "0.3.0:migrate_second_backup"
+      )
+      run_upgrade outdated
+    '
+
+  [ "$status" -eq 0 ]
+  first_backup="$(find "${NF_NOVELS_DIR}/.novel-forge/backups" -type f -name 'AGENTS.md.*.bak' -print -quit)"
+  second_backup="$(find "${NF_NOVELS_DIR}/.novel-forge/backups" -type f -name 'AI Prompt.md.*.bak' -print -quit)"
+  [[ -n "$first_backup" && -n "$second_backup" ]]
+  [[ "$output" == *"${first_backup}"* ]]
+  [[ "$output" == *"${second_backup}"* ]]
+}
+
 @test "status reports a marker from a newer installer" {
   mkdir -p "${NF_CONFIG_DIR}"
   printf 'framework_version=99.0.0\n' > "${NF_INSTALL_MARKER}"

@@ -18,10 +18,12 @@
 NF_DEPLOY_MANIFEST_NAME=".novel-forge/deployed.manifest"
 NF_DEPLOY_BACKUP_DIRNAME=".novel-forge/backups"
 
-# Populated by deploy_* calls so the caller can summarise one run.
+# Populated by deploy_* calls so the caller can summarise one deployment while
+# backup notices remain pending until the run-level summary consumes them.
 NF_DEPLOY_WRITTEN=0
 NF_DEPLOY_UNCHANGED=0
 NF_DEPLOY_BACKED_UP=()
+NF_DEPLOY_BACKUPS_PENDING=()
 
 nf_deploy_reset() {
   NF_DEPLOY_WRITTEN=0
@@ -147,6 +149,7 @@ nf_deploy_file() {
     mkdir -p "$(dirname "$backup")" || return 1
     cp "$dst" "$backup" || return 1
     NF_DEPLOY_BACKED_UP+=("${rel} -> ${backup}")
+    NF_DEPLOY_BACKUPS_PENDING+=("${rel} -> ${backup}")
   fi
 
   cp "$src" "$dst" || return 1
@@ -210,21 +213,25 @@ nf_deploy_skills() {
 nf_deploy_summary() {
   local entry
 
-  if [[ $NF_DEPLOY_WRITTEN -eq 0 && $NF_DEPLOY_UNCHANGED -eq 0 ]]; then
+  if [[ $NF_DEPLOY_WRITTEN -eq 0 && $NF_DEPLOY_UNCHANGED -eq 0 &&
+        ${#NF_DEPLOY_BACKUPS_PENDING[@]} -eq 0 ]]; then
     return 0
   fi
 
-  log_info "Deployed ${NF_DEPLOY_WRITTEN} file(s); ${NF_DEPLOY_UNCHANGED} already current."
+  if [[ $NF_DEPLOY_WRITTEN -gt 0 || $NF_DEPLOY_UNCHANGED -gt 0 ]]; then
+    log_info "Deployed ${NF_DEPLOY_WRITTEN} file(s); ${NF_DEPLOY_UNCHANGED} already current."
+  fi
 
-  if [[ ${#NF_DEPLOY_BACKED_UP[@]} -eq 0 ]]; then
+  if [[ ${#NF_DEPLOY_BACKUPS_PENDING[@]} -eq 0 ]]; then
     return 0
   fi
 
-  log_warn "Your edits to ${#NF_DEPLOY_BACKED_UP[@]} file(s) were preserved before replacement:"
-  for entry in ${NF_DEPLOY_BACKED_UP[@]+"${NF_DEPLOY_BACKED_UP[@]}"}; do
+  log_warn "Your edits to ${#NF_DEPLOY_BACKUPS_PENDING[@]} file(s) were preserved before replacement:"
+  for entry in ${NF_DEPLOY_BACKUPS_PENDING[@]+"${NF_DEPLOY_BACKUPS_PENDING[@]}"}; do
     log_warn "  ${entry}"
   done
   log_warn "Those changes were NOT carried forward. Re-apply anything you still want."
+  NF_DEPLOY_BACKUPS_PENDING=()
 }
 
 # Entries the framework writes into the author's project configuration and may
