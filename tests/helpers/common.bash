@@ -147,3 +147,11 @@ nf_require_os_account_support() {
     skip "needs a throwaway OS account; useradd is unavailable on this platform (see enforce-canon-os-boundary task 7.13)"
   fi
 }
+
+nf_test_open_ancestors() {
+  local dir="$1"
+  while [[ "$dir" != "/" && -n "$dir" ]]; do
+    chmod o+x "$dir" 2> /dev/null || sudo chmod o+x "$dir" 2> /dev/null || true
+    dir="$(dirname "$dir")"
+  done
+}

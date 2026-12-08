@@ -26,6 +26,11 @@ setup() {
   # block every real-UID check below regardless of what this file grants
   # further down — an outer-sandbox artefact, not something any test here
   # means to exercise. Traverse-only, same as any other ancestor grant.
+  # The runner's temporary root sits under directories this throwaway
+  # account cannot traverse, which fails every check below before any ACL
+  # under test is consulted. /tmp happens to be world-traversable on a
+  # developer machine, which is why this only ever showed up in CI.
+  nf_test_open_ancestors "$NF_TEST_TMP"
   chmod 711 "$NF_TEST_TMP"
 
   NF_WORK="${NF_TEST_TMP}/work"
