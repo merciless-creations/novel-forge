@@ -134,6 +134,36 @@ nf_opencode_version() {
 NF_OPENCODE_SERVE_COMMAND=""
 NF_OPENCODE_SERVE_COMMAND_FAIL_DETAIL=""
 
+# OpenCode has shipped two unrelated help layouts. The 1.x listing prefixes
+# every command line with the program name ("  opencode serve   starts ..."),
+# while 2.x drops that prefix and may list aliases on one line under an
+# uppercase SUBCOMMANDS heading ("  upgrade, update   Upgrade OpenCode ...").
+# Matching the name against the first column rather than against a whole-line
+# pattern is what lets one reader answer for both, and is why the description
+# text is split off first: a flag or a usage line never survives that split as
+# a bare command name, so this cannot answer yes to prose that merely mentions
+# the word.
+nf_help_lists_subcommand() {
+  local help_output="$1"
+  local wanted="$2"
+
+  LC_ALL=C awk -v want="$wanted" '
+    {
+      line = $0
+      sub(/^[[:space:]]+/, "", line)
+      sub(/^opencode[[:space:]]+/, "", line)
+      split(line, columns, /[[:space:]][[:space:]]+/)
+      total = split(columns[1], names, /[[:space:]]*,[[:space:]]*/)
+      for (i = 1; i <= total; i++) {
+        if (names[i] == want) {
+          found = 1
+        }
+      }
+    }
+    END { exit(found ? 0 : 1) }
+  ' <<< "$help_output"
+}
+
 nf_detect_opencode_serve_command() {
   local binary="$1"
   local help_output
@@ -145,11 +175,11 @@ nf_detect_opencode_serve_command() {
   # `web` is preferred when both exist: it is what every existing template
   # and this project's README already document, and nothing about this
   # detector should change behaviour on a binary that still offers it.
-  if grep -qE '^[[:space:]]*opencode[[:space:]]+web([[:space:]]|$)' <<< "$help_output"; then
+  if nf_help_lists_subcommand "$help_output" web; then
     NF_OPENCODE_SERVE_COMMAND="web"
     return 0
   fi
-  if grep -qE '^[[:space:]]*opencode[[:space:]]+serve([[:space:]]|$)' <<< "$help_output"; then
+  if nf_help_lists_subcommand "$help_output" serve; then
     NF_OPENCODE_SERVE_COMMAND="serve"
     return 0
   fi

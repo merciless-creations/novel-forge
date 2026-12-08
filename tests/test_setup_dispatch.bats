@@ -556,6 +556,71 @@ nf_write_fake_opencode_help() {
   [[ "$output" == *"neither 'web' nor 'serve'"* ]]
 }
 
+@test "the serve-command detector reads the OpenCode 2.x subcommand listing" {
+  nf_write_fake_opencode_help "${NF_TEST_TMP}/opencode" \
+'DESCRIPTION
+  OpenCode
+
+USAGE
+  $ opencode [project] [flags] [command]
+
+SUBCOMMANDS
+  upgrade, update    Upgrade OpenCode to the latest or a specific version
+  acp                Start an Agent Client Protocol server
+  api                Make a request to the running server
+  serve              Start the v2 API and web server'
+
+  run bash -c '
+    platform="$1"; bin="$2"
+    set --
+    source "$platform" > /dev/null
+    nf_detect_opencode_serve_command "$bin"
+    echo "$NF_OPENCODE_SERVE_COMMAND"
+  ' _ "${NF_REPO_ROOT}/lib/platform.sh" "${NF_TEST_TMP}/opencode"
+
+  [ "$status" -eq 0 ]
+  [ "$output" = "serve" ]
+}
+
+@test "the serve-command detector matches an alias listed beside another name" {
+  nf_write_fake_opencode_help "${NF_TEST_TMP}/opencode" \
+'SUBCOMMANDS
+  upgrade, update    Upgrade OpenCode to the latest or a specific version
+  run, web           Start the server and open the web interface'
+
+  run bash -c '
+    platform="$1"; bin="$2"
+    set --
+    source "$platform" > /dev/null
+    nf_detect_opencode_serve_command "$bin"
+    echo "$NF_OPENCODE_SERVE_COMMAND"
+  ' _ "${NF_REPO_ROOT}/lib/platform.sh" "${NF_TEST_TMP}/opencode"
+
+  [ "$status" -eq 0 ]
+  [ "$output" = "web" ]
+}
+
+@test "the serve-command detector does not mistake a flag for a subcommand" {
+  nf_write_fake_opencode_help "${NF_TEST_TMP}/opencode" \
+'FLAGS
+  -p, --port <port>    Port to listen on
+      --serve-static   Serve static assets
+      --web            Open a web interface after starting
+
+SUBCOMMANDS
+  acp                  Start an Agent Client Protocol server
+  upgrade, update      Upgrade OpenCode'
+
+  run bash -c '
+    platform="$1"; bin="$2"
+    set --
+    source "$platform" > /dev/null
+    nf_detect_opencode_serve_command "$bin"
+  ' _ "${NF_REPO_ROOT}/lib/platform.sh" "${NF_TEST_TMP}/opencode"
+
+  [ "$status" -ne 0 ]
+}
+
 @test "the installer directory guard rejects the home directory" {
   make_installer_dir "${HOME}"
   guard "${HOME}"
