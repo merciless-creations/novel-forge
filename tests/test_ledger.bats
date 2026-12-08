@@ -226,3 +226,60 @@ append_transition() {
   nf_ledger_verify_integrity "$NF_SERIES_DIR"
   [ -z "$NF_LEDGER_SEAL_ADOPTED" ]
 }
+
+# ─── Content reconciliation (Task 9.1) ──────────────────────────────────────
+
+write_accepted_document() {
+  local rel="$1" body="$2" hash
+  mkdir -p "$(dirname "${NF_SERIES_DIR}/${rel}")"
+  printf '%s\n' "$body" > "${NF_SERIES_DIR}/${rel}"
+  hash="$(nf_sha256 "${NF_SERIES_DIR}/${rel}")"
+  append_transition "$rel" "$hash" "imported" "accepted"
+}
+
+@test "reconciliation passes a document whose content still matches the ledger" {
+  write_accepted_document "book/manuscript/chapter-01.md" "the original line"
+
+  nf_ledger_reconcile "$NF_SERIES_DIR" "book/manuscript/chapter-01.md" "accepted"
+
+  [ "$NF_LEDGER_RECONCILED_STATE" = "accepted" ]
+  [ "$NF_LEDGER_CURRENT_HASH" = "$NF_LEDGER_RECORDED_HASH" ]
+}
+
+@test "reconciliation catches a document altered in place while both states still agree" {
+  write_accepted_document "book/manuscript/chapter-01.md" "the original line"
+  printf '%s\n' "a line the author never wrote" >> "${NF_SERIES_DIR}/book/manuscript/chapter-01.md"
+
+  if nf_ledger_reconcile "$NF_SERIES_DIR" "book/manuscript/chapter-01.md" "accepted"; then
+    false
+  fi
+
+  # The states agree; only the bytes moved, which is the whole point.
+  [ "$NF_LEDGER_FRONT_MATTER_STATE" = "accepted" ]
+  [ "$NF_LEDGER_RECORDED_STATE" = "accepted" ]
+  [ "$NF_LEDGER_FAIL_REASON" = "content_disagreement" ]
+  [ -z "$NF_LEDGER_RECONCILED_STATE" ]
+  [ "$NF_LEDGER_CURRENT_HASH" != "$NF_LEDGER_RECORDED_HASH" ]
+}
+
+@test "reconciliation reports a document the ledger accepted but that is no longer there" {
+  write_accepted_document "book/manuscript/chapter-01.md" "the original line"
+  rm -f "${NF_SERIES_DIR}/book/manuscript/chapter-01.md"
+
+  if nf_ledger_reconcile "$NF_SERIES_DIR" "book/manuscript/chapter-01.md" "accepted"; then
+    false
+  fi
+
+  [ "$NF_LEDGER_FAIL_REASON" = "document_missing" ]
+}
+
+@test "a state disagreement is still reported ahead of any content comparison" {
+  write_accepted_document "book/manuscript/chapter-01.md" "the original line"
+  printf '%s\n' "and an edit too" >> "${NF_SERIES_DIR}/book/manuscript/chapter-01.md"
+
+  if nf_ledger_reconcile "$NF_SERIES_DIR" "book/manuscript/chapter-01.md" "proposed"; then
+    false
+  fi
+
+  [ "$NF_LEDGER_FAIL_REASON" = "state_disagreement" ]
+}

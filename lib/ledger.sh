@@ -23,6 +23,8 @@ NF_LEDGER_LATEST_PRIOR_STATE=""
 NF_LEDGER_LATEST_STATE=""
 NF_LEDGER_FRONT_MATTER_STATE=""
 NF_LEDGER_RECORDED_STATE=""
+NF_LEDGER_RECORDED_HASH=""
+NF_LEDGER_CURRENT_HASH=""
 NF_LEDGER_RECONCILED_STATE=""
 NF_LEDGER_SEAL_ADOPTED=""
 NF_LEDGER_FAIL_REASON=""
@@ -331,6 +333,8 @@ nf_ledger_reconcile() {
 
   NF_LEDGER_FRONT_MATTER_STATE="$front_matter_state"
   NF_LEDGER_RECORDED_STATE=""
+  NF_LEDGER_RECORDED_HASH=""
+  NF_LEDGER_CURRENT_HASH=""
   NF_LEDGER_RECONCILED_STATE=""
   NF_LEDGER_FAIL_REASON=""
   NF_LEDGER_FAIL_DETAIL=""
@@ -343,10 +347,38 @@ nf_ledger_reconcile() {
     return 1
   fi
   NF_LEDGER_RECORDED_STATE="$NF_LEDGER_LATEST_STATE"
+  NF_LEDGER_RECORDED_HASH="$NF_LEDGER_LATEST_HASH"
+
+  # The hash is read whatever the states say, because the case this catches
+  # is the one where they agree: a document altered in place keeps whatever
+  # status it already carried, in its front matter and in the ledger alike,
+  # so a reconciliation that only compared states would pass it.
+  local absolute="${series_dir}/${document_path}"
+  if [[ -f "$absolute" ]]; then
+    NF_LEDGER_CURRENT_HASH="$(nf_sha256 "$absolute")" || NF_LEDGER_CURRENT_HASH=""
+  fi
 
   if [[ "$front_matter_state" != "$NF_LEDGER_RECORDED_STATE" ]]; then
     NF_LEDGER_FAIL_REASON="state_disagreement"
     NF_LEDGER_FAIL_DETAIL="${document_path}: front matter is ${front_matter_state}; ledger is ${NF_LEDGER_RECORDED_STATE}; neither is preferred"
+    return 1
+  fi
+
+  if [[ ! -f "$absolute" ]]; then
+    NF_LEDGER_FAIL_REASON="document_missing"
+    NF_LEDGER_FAIL_DETAIL="${document_path}: the ledger records it as ${NF_LEDGER_RECORDED_STATE} but no such file is there"
+    return 1
+  fi
+
+  if [[ -z "$NF_LEDGER_CURRENT_HASH" ]]; then
+    NF_LEDGER_FAIL_REASON="document_unreadable"
+    NF_LEDGER_FAIL_DETAIL="${document_path}: could not be hashed for comparison against the ledger"
+    return 1
+  fi
+
+  if [[ -n "$NF_LEDGER_RECORDED_HASH" && "$NF_LEDGER_CURRENT_HASH" != "$NF_LEDGER_RECORDED_HASH" ]]; then
+    NF_LEDGER_FAIL_REASON="content_disagreement"
+    NF_LEDGER_FAIL_DETAIL="${document_path}: content has changed since the ledger recorded it as ${NF_LEDGER_RECORDED_STATE}"
     return 1
   fi
 
