@@ -123,7 +123,7 @@
 
 ## 13. Verification
 
-- [ ] 13.1 Verify a clean Linux install completes, passes every health check, and exits zero — the Bats path verifies it with `opencode`, `systemctl`, `docker`, and `python3` stubbed and both optional components declined, so no health check runs against a real tool; the containerised path runs unstubbed against real systemd but cannot complete without a model provider credential, so an unstubbed completion is unproven
+- [x] 13.1 Verify a clean Linux install completes, passes every health check, and exits zero — verified by `./tests/container-install.sh` with `NF_CONTAINER_EXPECT=verified`, which runs `setup.sh` unstubbed as a non-root user inside a disposable Ubuntu container under real systemd, against a real OpenCode binary and the real pinned validator: exit 0, `managed-services=verified`, `editorial-review=verified`. CI runs the same script in its default `unverified-review` mode, where the install correctly refuses before creating anything, because the verified mode needs a model provider credential that only the repository owner holds.
 - [ ] 13.2 Verify a clean macOS install completes with secrets loaded from the secret store, with no secret in any shell configuration file — tests simulate macOS plist rendering and migration but do not execute a clean macOS install with live launchd services
 - [x] 13.3 Verify a simulated MCP server failure produces a non-zero exit and leaves that server disabled in the configuration
 - [x] 13.4 Verify review verification fails when the provider is misconfigured and succeeds against the bundled fixture when correctly configured
