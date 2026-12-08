@@ -63,6 +63,10 @@ assert_file() {
   if in_container test -f "$1"; then pass "$2"; else fail "$2 (missing $1)"; fi
 }
 
+assert_no_file() {
+  if in_container test -e "$1"; then fail "$2 (unexpectedly present: $1)"; else pass "$2"; fi
+}
+
 assert_dir() {
   if in_container test -d "$1"; then pass "$2"; else fail "$2 (missing $1)"; fi
 }
@@ -258,7 +262,12 @@ main() {
     fi
 
     assert_file /home/novelist/.config/systemd/user/novel-forge-watcher.service "the watcher unit was written"
-    assert_file /home/novelist/.config/systemd/user/novel-forge-opencode.service "the opencode unit was written"
+    assert_file /etc/systemd/system/novel-forge-opencode.service "the opencode unit was written as a system unit"
+    assert_no_file /home/novelist/.config/systemd/user/novel-forge-opencode.service "no per-user opencode unit survives beside it"
+    assert_contains "$(in_container cat /etc/systemd/system/novel-forge-opencode.service)" \
+      "User=novel-forge-agent" "the installed opencode unit runs as the service account"
+    assert_contains "$(in_container grep -c novel-forge-agent /home/novelist/.config/systemd/user/novel-forge-watcher.service || true)" \
+      "0" "the watcher unit beside it names no service account"
     if as_novelist 'systemctl --user is-enabled novel-forge-watcher.service' > /dev/null 2>&1; then
       pass "the watcher unit was enabled"
     else
