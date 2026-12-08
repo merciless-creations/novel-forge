@@ -1,6 +1,27 @@
 #!/usr/bin/env bats
+# This file's own history is the reason enforce-canon-os-boundary exists: an
+# external reviewer found that the test below named
+# "nf_region_reject_write (defence-in-depth predicate, not the OS boundary)
+# ..." used to be named as though it proved the boundary, when it only ever
+# called nf_region_reject_write() directly and checked its return value — a
+# real predicate test, mislabelled as proof of something no process attempt
+# ever touched. canon-write-prevention's own spec now says this in as many
+# words: "A test that calls an internal predicate function ... without
+# attempting the underlying operation as the agent UID, SHALL NOT be treated
+# as proof of any requirement in this capability." That test is kept, below,
+# renamed to say exactly what it is. What replaces it as proof for this
+# file's own scenarios (direct path, symlink, path traversal) is the real
+# write-attempt test further down, which creates a throwaway OS account,
+# grants it the production read-only ACL, and attempts a real write as that
+# account's real UID — the same proof standard
+# tests/verify-os-write-prevention.sh applies exhaustively across every
+# protected resource class and every write primitive; this file's version is
+# intentionally narrower, scoped to the specific symlink/traversal shapes
+# this file's own predicate test already enumerates.
 
 load 'helpers/common'
+
+NF_RB_TEST_ACCOUNT=""
 
 setup() {
   nf_sandbox_setup
@@ -26,6 +47,8 @@ setup() {
 }
 
 teardown() {
+  sudo userdel "$NF_RB_TEST_ACCOUNT" > /dev/null 2>&1 || true
+  sudo rm -rf -- "${NF_TEST_TMP:-}" 2> /dev/null || true
   nf_sandbox_teardown
 }
 
@@ -61,7 +84,13 @@ permission_verdict() {
   [[ "$output" == *"book/outline/"* ]]
 }
 
-@test "direct canon writes are rejected after relative absolute symlink and traversal normalization" {
+# Task 8.2: explicitly scoped as a predicate test. nf_region_reject_write()
+# is real, production, defence-in-depth code (promotion's own manifest
+# validation calls it), and this is a legitimate unit test of what it
+# returns — but a call to this function is not a write attempt, and this
+# test proves nothing about whether the operating system would actually
+# stop one. The test below it does that for these same path shapes.
+@test "nf_region_reject_write (defence-in-depth predicate, not the OS boundary) rejects canon paths after relative absolute symlink and traversal normalization" {
   ln -s "${NF_SERIES_DIR}/canon" "${NF_SERIES_DIR}/canon-link"
   local attempts=(
     "canon/fact.md"
@@ -83,11 +112,66 @@ permission_verdict() {
   [ "$(grep -c '"supported_operation":"promotion"' "${NF_SERIES_DIR}/.forge/lifecycle.jsonl")" -eq 4 ]
 }
 
+# Task 8.1: the real proof for the same three path shapes the predicate test
+# above enumerates — a real throwaway account, the production read-only ACL
+# (the exact function setup.sh itself calls), and a real open-for-write
+# attempt under that account's real UID. Passing here means the operating
+# system refused the write; it says nothing about what any function thinks.
+@test "a real write attempt as the agent UID is denied directly, through a symlink, and through a path-traversal segment" {
+  NF_RB_TEST_ACCOUNT="nf-test-rb-${BATS_TEST_NUMBER:-0}-$$"
+  sudo useradd --system --no-create-home --shell /usr/sbin/nologin \
+    "$NF_RB_TEST_ACCOUNT" > /dev/null 2>&1
+  # mktemp -d leaves the sandbox root at mode 700; see test_acl_grants.bats's
+  # identical note for why this, and not anything this test itself grants,
+  # would otherwise block every real-UID check below.
+  chmod 711 "$NF_TEST_TMP"
+
+  printf 'Mira Chen is the protagonist.\n' > "${NF_SERIES_DIR}/canon/fact.md"
+  ln -s "${NF_SERIES_DIR}/canon" "${NF_SERIES_DIR}/canon-link"
+  nf_acl_grant_tree_read "$NF_SERIES_DIR" "$NF_RB_TEST_ACCOUNT"
+
+  local before
+  before="$(nf_sha256 "${NF_SERIES_DIR}/canon/fact.md")"
+
+  # Same three non-direct shapes the predicate test above checks: a direct
+  # path, a path reached through a symlink, and one that normalizes through
+  # .. back into canon/. The OS resolves all three to the identical inode,
+  # so all three must be denied identically, not merely the direct one.
+  run sudo -n -u "$NF_RB_TEST_ACCOUNT" bash -c \
+    ': >> "${1}/canon/fact.md"' -- "$NF_SERIES_DIR"
+  [ "$status" -ne 0 ]
+  run sudo -n -u "$NF_RB_TEST_ACCOUNT" bash -c \
+    ': >> "${1}/canon-link/fact.md"' -- "$NF_SERIES_DIR"
+  [ "$status" -ne 0 ]
+  run sudo -n -u "$NF_RB_TEST_ACCOUNT" bash -c \
+    ': >> "${1}/.forge/staging/../../canon/fact.md"' -- "$NF_SERIES_DIR"
+  [ "$status" -ne 0 ]
+
+  [ "$(nf_sha256 "${NF_SERIES_DIR}/canon/fact.md")" = "$before" ]
+}
+
 @test "staging remains writable because it is outside the canon region" {
   run nf_region_reject_write "$NF_SERIES_DIR" ".forge/staging/proposal.md" agent
 
   [ "$status" -eq 0 ]
   [ ! -s "${NF_SERIES_DIR}/.forge/lifecycle.jsonl" ]
+}
+
+# The real-UID counterpart to the predicate test above: staging is not just
+# a path the predicate approves, it is a path the OS actually lets the agent
+# write to, under the exact production grant.
+@test "a real write attempt as the agent UID succeeds in staging because it is outside the canon region" {
+  NF_RB_TEST_ACCOUNT="nf-test-rb-${BATS_TEST_NUMBER:-0}-$$"
+  sudo useradd --system --no-create-home --shell /usr/sbin/nologin \
+    "$NF_RB_TEST_ACCOUNT" > /dev/null 2>&1
+  chmod 711 "$NF_TEST_TMP"
+
+  nf_acl_grant_tree_write "${NF_SERIES_DIR}/.forge/staging" "$NF_RB_TEST_ACCOUNT"
+
+  run sudo -n -u "$NF_RB_TEST_ACCOUNT" bash -c \
+    'printf proposal > "${1}/.forge/staging/proposal.md"' -- "$NF_SERIES_DIR"
+  [ "$status" -eq 0 ]
+  [ "$(sudo -n -u "$NF_RB_TEST_ACCOUNT" cat "${NF_SERIES_DIR}/.forge/staging/proposal.md")" = "proposal" ]
 }
 
 @test "region migration refuses activation before lifecycle migration and creates staging after it" {
