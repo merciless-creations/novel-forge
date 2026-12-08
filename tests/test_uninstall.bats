@@ -189,6 +189,8 @@ run_uninstall() {
       nf_watcher_install_needs_repair() { return 1; }
       setup_novels_repo() { return 91; }
       install_watcher() { return 92; }
+      nf_capture_fresh_install_metadata_baseline() { :; }
+      nf_service_account_apply_acls() { :; }
       install_services() { :; }
       run_install_verification() { :; }
       install_opencode_json() { :; }

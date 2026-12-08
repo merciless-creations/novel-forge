@@ -118,6 +118,7 @@ teardown() {
     configure_api_keys() { printf "keys\n" >> "$NF_STEP_LOG"; }
     setup_novels_repo() { printf "repo\n" >> "$NF_STEP_LOG"; }
     nf_capture_fresh_install_metadata_baseline() { printf "baseline\n" >> "$NF_STEP_LOG"; }
+    nf_service_account_apply_acls() { printf "acl\n" >> "$NF_STEP_LOG"; }
     install_watcher() { printf "watcher\n" >> "$NF_STEP_LOG"; }
     install_services() { printf "services\n" >> "$NF_STEP_LOG"; }
     run_install_verification() { printf "verification\n" >> "$NF_STEP_LOG"; }
@@ -128,7 +129,7 @@ teardown() {
   '
 
   [ "$status" -eq 0 ]
-  [ "$(cat "$log")" = $'system\nservice-account\nvalidator\nmcp\nkeys\nrepo\nbaseline\nwatcher\nservices\nverification\ncleanup\nmetadata\nfinish' ]
+  [ "$(cat "$log")" = $'system\nservice-account\nvalidator\nmcp\nkeys\nrepo\nbaseline\nacl\nwatcher\nservices\nverification\ncleanup\nmetadata\nfinish' ]
 }
 
 stage_mem0_install() {

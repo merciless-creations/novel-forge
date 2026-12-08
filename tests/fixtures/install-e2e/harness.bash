@@ -159,6 +159,10 @@ nf_e2e_prepare() {
   # capture is left real because it is read-only and confined to the
   # sandboxed HOME.
   nf_service_account_provision() { :; }
+  # Granting a real ACL needs a real service account, which the stub above
+  # never creates on the test runner's actual host; this stays stubbed for
+  # the same reason nf_service_account_provision is.
+  nf_service_account_apply_acls() { :; }
   install_validator() {
     mkdir -p "$(dirname "$NF_VALIDATOR_BIN")"
     printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$NF_VALIDATOR_BIN"

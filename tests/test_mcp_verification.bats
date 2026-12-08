@@ -30,6 +30,7 @@ teardown() {
       preflight() { :; }
       install_system_deps() { :; }
       nf_service_account_provision() { :; }
+      nf_service_account_apply_acls() { :; }
       install_validator() {
         mkdir -p "$(dirname "$NF_VALIDATOR_BIN")"
         cp "$NF_TEST_VALIDATOR" "$NF_VALIDATOR_BIN"
@@ -74,6 +75,7 @@ teardown() {
       preflight() { :; }
       install_system_deps() { :; }
       nf_service_account_provision() { :; }
+      nf_service_account_apply_acls() { :; }
       install_validator() {
         mkdir -p "$(dirname "$NF_VALIDATOR_BIN")"
         cp "$NF_TEST_VALIDATOR" "$NF_VALIDATOR_BIN"
@@ -125,6 +127,7 @@ teardown() {
       preflight() { :; }
       install_system_deps() { :; }
       nf_service_account_provision() { :; }
+      nf_service_account_apply_acls() { :; }
       install_validator() {
         mkdir -p "$(dirname "$NF_VALIDATOR_BIN")"
         cp "$NF_TEST_VALIDATOR" "$NF_VALIDATOR_BIN"

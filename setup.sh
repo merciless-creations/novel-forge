@@ -961,6 +961,12 @@ setup_novels_repo() {
   # Create .inbox
   mkdir -p "${NF_NOVELS_DIR}/.inbox" || return 1
 
+  # enforce-canon-os-boundary Task 2.6: the repository-root .forge/received/
+  # tree (the chapter-review skill's fallback write location before a series
+  # can be identified) exists before its write ACL is ever applied, in
+  # nf_service_account_apply_acls below.
+  mkdir -p "${NF_NOVELS_DIR}/.forge/received" || return 1
+
   # Copy framework files into the novels repo
   log_info "Installing Novel Forge framework files..."
 
@@ -1069,18 +1075,16 @@ NF_METADATA_BASELINE_FILE="${NF_METADATA_BASELINE_FILE:-${NF_CONFIG_DIR}/metadat
 # Captures a path's own metadata plus every ancestor directory between it and
 # $HOME (or the filesystem root, for a path outside $HOME) — the same
 # ancestor-traversal shape the off-repository access requirement specifies
-# for the ACL grants themselves, captured here so that work has a baseline
-# for those ancestor directories too, not only for the leaf path.
+# for the ACL grants themselves (lib/platform.sh's nf_path_ancestors, shared
+# with nf_acl_grant_ancestors_traverse below so capture and grant always
+# agree on exactly which ancestors are in scope).
 nf_capture_path_and_ancestors() {
   local target="$1"
   local dir chain=()
 
-  dir="$(dirname "$target")"
-  while [[ "$dir" != "$HOME" && "$dir" != "/" && "$dir" != "." ]]; do
+  while IFS= read -r dir; do
     chain+=("$dir")
-    dir="$(dirname "$dir")"
-  done
-  [[ "$dir" == "$HOME" ]] && chain+=("$HOME")
+  done < <(nf_path_ancestors "$target")
 
   nf_metadata_capture_paths "$NF_METADATA_BASELINE_FILE" "$target" || return 1
   if [[ ${#chain[@]} -gt 0 ]]; then
@@ -1133,6 +1137,140 @@ nf_capture_fresh_install_metadata_baseline() {
   fi
 
   log_ok "Metadata baseline captured at ${NF_METADATA_BASELINE_FILE}"
+}
+
+# ─── ACL-Based Access Grants (enforce-canon-os-boundary Task Group 2) ───────
+#
+# Applies the actual OS-level boundary on top of lib/platform.sh's ACL
+# primitives: read-and-traverse everywhere in the novels repository, write
+# only in each series' .forge/staging/ and .forge/received/ trees (and the
+# repository-root .forge/received/ tree), and the narrowly enumerated
+# off-repository grants service-account-isolation names — the OpenCode
+# binary, its own XDG application directories, and (macOS only) the
+# secret-store env file — each with traverse-only access on every ancestor
+# directory between $HOME (or the filesystem root) and the target.
+#
+# Deliberately not granted here: an ACL on the service account's own state
+# directory. That directory is chowned directly to the service account by
+# nf_service_account_ensure_state_dir() in lib/service_account.sh, so the
+# account already has full owner access to it through ordinary Unix
+# ownership; an ACL entry on top of that would grant nothing an owner does
+# not already have.
+#
+# Runs after nf_capture_fresh_install_metadata_baseline, so every path this
+# changes has its pre-existing state recorded first, and before the managed
+# service is installed. Converting the service units to run as this account
+# and the startup health probe are later waves (service-account-isolation
+# Task Groups 3-4) and are not performed here.
+nf_service_account_apply_acls() {
+  local account="$NF_SERVICE_ACCOUNT_NAME"
+  local xdg_dir
+
+  log_info "Applying the ${account} service account's filesystem access grants..."
+
+  if ! nf_acl_filesystem_capable "$NF_NOVELS_DIR"; then
+    log_error "The filesystem carrying ${NF_NOVELS_DIR} does not support the ACL mechanism ${NF_OS} requires."
+    log_error "Installation SHALL NOT fall back to a weaker grant while claiming the OS-enforced boundary."
+    return 1
+  fi
+
+  nf_acl_grant_tree_read "$NF_NOVELS_DIR" "$account" || {
+    log_error "Could not grant ${account} read access to ${NF_NOVELS_DIR}: ${NF_ACL_FAIL_DETAIL}"
+    return 1
+  }
+  nf_acl_grant_tree_write "${NF_NOVELS_DIR}/.forge/received" "$account" || {
+    log_error "Could not grant ${account} write access to ${NF_NOVELS_DIR}/.forge/received: ${NF_ACL_FAIL_DETAIL}"
+    return 1
+  }
+
+  # Every series' .forge/staging/ and .forge/received/ — the same sweep that
+  # already creates .forge/staging/ on every install, upgrade, and --repair
+  # run, extended (Task 2.15) to also grant this account's write ACL there.
+  nf_create_series_staging || return 1
+
+  if [[ -e "$NF_OPENCODE" ]]; then
+    nf_acl_grant_binary_read_execute "$NF_OPENCODE" "$account" || {
+      log_error "Could not grant ${account} execute access to ${NF_OPENCODE}: ${NF_ACL_FAIL_DETAIL}"
+      return 1
+    }
+    nf_acl_grant_ancestors_traverse "$NF_OPENCODE" "$account" || {
+      log_error "Could not grant ${account} traverse access to an ancestor of ${NF_OPENCODE}: ${NF_ACL_FAIL_DETAIL}"
+      return 1
+    }
+  fi
+
+  for xdg_dir in \
+    "${HOME}/.config/opencode" "${HOME}/.local/share/opencode" \
+    "${HOME}/.cache/opencode" "${HOME}/.local/state/opencode"; do
+    mkdir -p "$xdg_dir" || return 1
+    nf_acl_grant_tree_read_write "$xdg_dir" "$account" || {
+      log_error "Could not grant ${account} access to ${xdg_dir}: ${NF_ACL_FAIL_DETAIL}"
+      return 1
+    }
+    nf_acl_grant_ancestors_traverse "$xdg_dir" "$account" || {
+      log_error "Could not grant ${account} traverse access to an ancestor of ${xdg_dir}: ${NF_ACL_FAIL_DETAIL}"
+      return 1
+    }
+  done
+
+  if [[ "$NF_OS" == "macos" && -e "${HOME}/.config/novel-forge/env" ]]; then
+    nf_acl_grant_file_read_only "${HOME}/.config/novel-forge/env" "$account" || {
+      log_error "Could not grant ${account} read access to the secret-store env file: ${NF_ACL_FAIL_DETAIL}"
+      return 1
+    }
+    nf_acl_grant_ancestors_traverse "${HOME}/.config/novel-forge/env" "$account" || {
+      log_error "Could not grant ${account} traverse access to an ancestor of the secret-store env file: ${NF_ACL_FAIL_DETAIL}"
+      return 1
+    }
+  fi
+
+  # The novels working directory itself: the repository-wide read grant
+  # above touches everything inside it, but confers nothing to reach it
+  # through a closed ancestor above it (Task 2.14).
+  nf_acl_grant_ancestors_traverse "$NF_NOVELS_DIR" "$account" || {
+    log_error "Could not grant ${account} traverse access to an ancestor of ${NF_NOVELS_DIR}: ${NF_ACL_FAIL_DETAIL}"
+    return 1
+  }
+
+  nf_verify_acl_grants "$account" || return 1
+
+  log_ok "Service account access grants applied and verified"
+}
+
+# Tasks 2.17-2.18: the full post-grant verification sweep, failing closed
+# (not merely warning) the same way every other provisioning step in this
+# file does, since a grant that cannot be verified is, by this capability's
+# own fail-closed requirement, not a grant this install is allowed to claim.
+nf_verify_acl_grants() {
+  local account="$1"
+  local xdg_dir
+
+  if ! nf_acl_verify_no_unexpected_write "$NF_NOVELS_DIR" "$account"; then
+    log_error "Post-grant verification found a protected path writable by ${account}:"
+    log_error "${NF_ACL_FAIL_DETAIL}"
+    return 1
+  fi
+
+  if [[ -e "$NF_OPENCODE" ]] && nf_acl_account_can "$account" w "$NF_OPENCODE"; then
+    log_error "Post-grant verification found the OpenCode binary writable by ${account}."
+    return 1
+  fi
+
+  for xdg_dir in \
+    "${HOME}/.config/opencode" "${HOME}/.local/share/opencode" \
+    "${HOME}/.cache/opencode" "${HOME}/.local/state/opencode"; do
+    [[ -e "$xdg_dir" ]] || continue
+    nf_acl_account_can "$account" r "$xdg_dir" || {
+      log_error "Post-grant verification could not confirm ${account} can read ${xdg_dir}."
+      return 1
+    }
+  done
+
+  if [[ "$NF_OS" == "macos" && -e "${HOME}/.config/novel-forge/env" ]] &&
+    nf_acl_account_can "$account" w "${HOME}/.config/novel-forge/env"; then
+    log_error "Post-grant verification found the secret-store env file writable by ${account}."
+    return 1
+  fi
 }
 
 # ─── Helper: Configure git identity ────────────────────────────────────────
@@ -1754,6 +1892,7 @@ fresh_install() {
   configure_api_keys
   setup_novels_repo
   nf_capture_fresh_install_metadata_baseline || return 1
+  nf_service_account_apply_acls || return 1
   install_watcher
   install_services
   if ! run_install_verification; then
@@ -1889,6 +2028,12 @@ run_repair() {
   if [[ "$watcher_missing" == true ]]; then
     install_watcher || return 1
   fi
+
+  # Defensively captured here too (the function itself is guarded to run
+  # once): a repair of an install that somehow never captured its baseline
+  # must not be the first thing to grant an ACL against unrecorded state.
+  nf_capture_fresh_install_metadata_baseline || return 1
+  nf_service_account_apply_acls || return 1
 
   install_services || return 1
   run_install_verification || return 1
