@@ -45,11 +45,13 @@ setup() {
 }
 
 teardown() {
-  sudo userdel "$NF_SERVICE_ACCOUNT_NAME" > /dev/null 2>&1 || true
-  sudo groupdel "$NF_SERVICE_ACCOUNT_GROUP" > /dev/null 2>&1 || true
-  sudo groupdel "$NF_SERVICE_STATUS_GROUP" > /dev/null 2>&1 || true
+  nf_os_account_remove "$NF_SERVICE_ACCOUNT_NAME"
+  nf_os_group_remove "$NF_SERVICE_ACCOUNT_GROUP"
+  nf_os_group_remove "$NF_SERVICE_STATUS_GROUP"
+  # /var/lib/... is Linux's NF_SERVICE_ACCOUNT_HOME shape; /var/... (no
+  # "lib") is macOS's, per lib/service_account.sh's own platform branch.
   case "$NF_SERVICE_ACCOUNT_HOME" in
-    /var/lib/nf-test-sa-*) sudo rm -rf -- "$NF_SERVICE_ACCOUNT_HOME" ;;
+    /var/lib/nf-test-sa-* | /var/nf-test-sa-*) sudo rm -rf -- "$NF_SERVICE_ACCOUNT_HOME" ;;
   esac
   nf_sandbox_teardown
 }
@@ -135,18 +137,19 @@ account_gecos() {
 }
 
 @test "an account with the expected name that Novel Forge did not create is left completely unmodified" {
-  sudo groupadd --system "$NF_SERVICE_ACCOUNT_GROUP"
-  sudo useradd --system --no-create-home --shell /bin/bash \
-    --gid "$NF_SERVICE_ACCOUNT_GROUP" --comment "someone else's account" \
-    "$NF_SERVICE_ACCOUNT_NAME"
+  nf_os_account_create_foreign "$NF_SERVICE_ACCOUNT_NAME" "$NF_SERVICE_ACCOUNT_GROUP" "someone else's account"
 
   local rc=0
   nf_service_account_ensure || rc=$?
   [ "$rc" -ne 0 ]
   [ "$NF_SA_FAIL_REASON" = "name_conflict" ]
 
-  [ "$(account_shell "$NF_SERVICE_ACCOUNT_NAME")" = "/bin/bash" ]
-  [ "$(account_gecos "$NF_SERVICE_ACCOUNT_NAME")" = "someone else's account" ]
+  if [[ "$NF_OS" == "linux" ]]; then
+    [ "$(account_shell "$NF_SERVICE_ACCOUNT_NAME")" = "/bin/bash" ]
+  fi
+  # nf_sa_account_token() already reads GECOS (Linux) or RealName (macOS) —
+  # the exact comment/token field nf_sa_verify_account_owned() itself checks.
+  [ "$(nf_sa_account_token "$NF_SERVICE_ACCOUNT_NAME")" = "someone else's account" ]
   [ -z "$(marker_get owned_service_account_name 2> /dev/null || true)" ]
 }
 

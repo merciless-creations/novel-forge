@@ -19,14 +19,13 @@ setup() {
   nf_load_upgrade_libs
 
   NF_SWEEP_TEST_ACCOUNT="nf-test-sweep-${BATS_TEST_NUMBER:-0}-$$"
-  sudo useradd --system --no-create-home --shell /usr/sbin/nologin \
-    "$NF_SWEEP_TEST_ACCOUNT" > /dev/null 2>&1
+  nf_os_account_create "$NF_SWEEP_TEST_ACCOUNT"
   chmod 711 "$NF_TEST_TMP"
   export NF_SERVICE_ACCOUNT_NAME="$NF_SWEEP_TEST_ACCOUNT"
 }
 
 teardown() {
-  sudo userdel "$NF_SWEEP_TEST_ACCOUNT" > /dev/null 2>&1 || true
+  nf_os_account_remove "$NF_SWEEP_TEST_ACCOUNT"
   sudo rm -rf -- "${NF_TEST_TMP:-}" 2> /dev/null || true
   nf_sandbox_teardown
 }

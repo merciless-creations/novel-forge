@@ -48,8 +48,7 @@ setup() {
   git -C "$NF_SERIES_DIR" -c commit.gpgsign=false commit -qm "baseline"
 
   NF_PUB_TEST_ACCOUNT="nf-test-pub-${BATS_TEST_NUMBER:-0}-$$"
-  sudo useradd --system --no-create-home --shell /usr/sbin/nologin \
-    "$NF_PUB_TEST_ACCOUNT" > /dev/null 2>&1
+  nf_os_account_create "$NF_PUB_TEST_ACCOUNT"
   chmod 711 "$NF_TEST_TMP"
 
   # The exact production grant shape: read-traverse everywhere in the
@@ -60,7 +59,7 @@ setup() {
 }
 
 teardown() {
-  sudo userdel "$NF_PUB_TEST_ACCOUNT" > /dev/null 2>&1 || true
+  nf_os_account_remove "$NF_PUB_TEST_ACCOUNT"
   sudo rm -rf -- "${NF_TEST_TMP:-}" 2> /dev/null || true
   nf_sandbox_teardown
 }

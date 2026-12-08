@@ -48,7 +48,7 @@ setup() {
 }
 
 teardown() {
-  sudo userdel "$NF_RB_TEST_ACCOUNT" > /dev/null 2>&1 || true
+  [[ -n "$NF_RB_TEST_ACCOUNT" ]] && nf_os_account_remove "$NF_RB_TEST_ACCOUNT"
   sudo rm -rf -- "${NF_TEST_TMP:-}" 2> /dev/null || true
   nf_sandbox_teardown
 }
@@ -120,8 +120,7 @@ permission_verdict() {
 # system refused the write; it says nothing about what any function thinks.
 @test "a real write attempt as the agent UID is denied directly, through a symlink, and through a path-traversal segment" {
   NF_RB_TEST_ACCOUNT="nf-test-rb-${BATS_TEST_NUMBER:-0}-$$"
-  sudo useradd --system --no-create-home --shell /usr/sbin/nologin \
-    "$NF_RB_TEST_ACCOUNT" > /dev/null 2>&1
+  nf_os_account_create "$NF_RB_TEST_ACCOUNT"
   # mktemp -d leaves the sandbox root at mode 700; see test_acl_grants.bats's
   # identical note for why this, and not anything this test itself grants,
   # would otherwise block every real-UID check below.
@@ -163,8 +162,7 @@ permission_verdict() {
 # write to, under the exact production grant.
 @test "a real write attempt as the agent UID succeeds in staging because it is outside the canon region" {
   NF_RB_TEST_ACCOUNT="nf-test-rb-${BATS_TEST_NUMBER:-0}-$$"
-  sudo useradd --system --no-create-home --shell /usr/sbin/nologin \
-    "$NF_RB_TEST_ACCOUNT" > /dev/null 2>&1
+  nf_os_account_create "$NF_RB_TEST_ACCOUNT"
   chmod 711 "$NF_TEST_TMP"
 
   nf_acl_grant_tree_write "${NF_SERIES_DIR}/.forge/staging" "$NF_RB_TEST_ACCOUNT"

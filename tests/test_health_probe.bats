@@ -36,8 +36,7 @@ setup() {
   source "${NF_REPO_ROOT}/lib/ledger.sh"
 
   NF_HP_TEST_ACCOUNT="nf-test-hp-${BATS_TEST_NUMBER:-0}-$$"
-  sudo useradd --system --no-create-home --shell /usr/sbin/nologin \
-    "$NF_HP_TEST_ACCOUNT" > /dev/null 2>&1
+  nf_os_account_create "$NF_HP_TEST_ACCOUNT"
 
   # Same outer-sandbox fix test_acl_grants.bats already documents: mktemp -d
   # leaves the sandbox root at mode 700, which would block every real-UID
@@ -67,7 +66,7 @@ setup() {
 }
 
 teardown() {
-  sudo userdel "$NF_HP_TEST_ACCOUNT" > /dev/null 2>&1 || true
+  nf_os_account_remove "$NF_HP_TEST_ACCOUNT"
   sudo rm -rf -- "${NF_TEST_TMP:-}" 2> /dev/null || true
   nf_sandbox_teardown
 }
@@ -190,10 +189,10 @@ make_fake_binary() {
   status_group="${NF_HP_TEST_ACCOUNT}-status"
   reader="${NF_HP_TEST_ACCOUNT}-reader"
   outsider="${NF_HP_TEST_ACCOUNT}-outsider"
-  sudo groupadd --system "$status_group"
-  sudo useradd --system --no-create-home --shell /usr/sbin/nologin \
-    -G "$status_group" "$reader"
-  sudo useradd --system --no-create-home --shell /usr/sbin/nologin "$outsider"
+  nf_os_group_create "$status_group"
+  nf_os_account_create "$reader"
+  nf_os_account_add_to_group "$reader" "$status_group"
+  nf_os_account_create "$outsider"
 
   status_dir="${NF_TEST_TMP}/status-group-$$"
   mkdir -p "$status_dir"
@@ -219,9 +218,9 @@ make_fake_binary() {
   run sudo -n -u "$outsider" cat "${status_dir}/heartbeat"
   [ "$status" -ne 0 ]
 
-  sudo userdel "$reader" > /dev/null 2>&1 || true
-  sudo userdel "$outsider" > /dev/null 2>&1 || true
-  sudo groupdel "$status_group" > /dev/null 2>&1 || true
+  nf_os_account_remove "$reader"
+  nf_os_account_remove "$outsider"
+  nf_os_group_remove "$status_group"
 }
 
 # ─── `novel-forge status`'s read side ───────────────────────────────────────

@@ -36,11 +36,13 @@ teardown() {
   # so a failed assertion mid-test still leaves nothing real-account-shaped
   # behind, matching tests/test_service_account.bats's own convention.
   if [[ -n "${NF_TEST_SA_CLEANUP_NAME:-}" ]]; then
-    sudo userdel "$NF_TEST_SA_CLEANUP_NAME" > /dev/null 2>&1 || true
-    sudo groupdel "$NF_TEST_SA_CLEANUP_NAME" > /dev/null 2>&1 || true
-    sudo groupdel "${NF_TEST_SA_CLEANUP_NAME}-status" > /dev/null 2>&1 || true
+    nf_os_account_remove "$NF_TEST_SA_CLEANUP_NAME"
+    nf_os_group_remove "$NF_TEST_SA_CLEANUP_NAME"
+    nf_os_group_remove "${NF_TEST_SA_CLEANUP_NAME}-status"
+    # /var/lib/... is Linux's NF_SERVICE_ACCOUNT_HOME shape; /var/... (no
+    # "lib") is macOS's, per lib/service_account.sh's own platform branch.
     case "${NF_TEST_SA_CLEANUP_HOME:-}" in
-      /var/lib/nf-uns-*) sudo rm -rf -- "$NF_TEST_SA_CLEANUP_HOME" ;;
+      /var/lib/nf-test-uns-* | /var/nf-test-uns-*) sudo rm -rf -- "$NF_TEST_SA_CLEANUP_HOME" ;;
     esac
   fi
   nf_sandbox_teardown
@@ -260,7 +262,7 @@ run_uninstall() {
 
 @test "uninstall restores recorded ownership and ACL exactly, removes the account it created, and preserves content" {
   chmod 711 "$NF_TEST_TMP"
-  local test_id="nf-uns-$$"
+  local test_id="nf-test-uns-$$"
   export NF_TEST_SA_CLEANUP_NAME="$test_id"
   export NF_SERVICE_ACCOUNT_NAME="$test_id"
   export NF_SERVICE_ACCOUNT_GROUP="$test_id"
@@ -307,7 +309,7 @@ run_uninstall() {
 
 @test "uninstall preserves a service account it cannot prove it created" {
   chmod 711 "$NF_TEST_TMP"
-  local test_id="nf-uns-$$"
+  local test_id="nf-test-uns-$$"
   export NF_TEST_SA_CLEANUP_NAME="$test_id"
   export NF_SERVICE_ACCOUNT_NAME="$test_id"
   export NF_SERVICE_ACCOUNT_GROUP="$test_id"
@@ -323,15 +325,7 @@ run_uninstall() {
   # create: no install-marker record, no ownership token — the identical
   # fixture tests/test_service_account.bats's own "an account ... Novel
   # Forge did not create is left completely unmodified" test uses.
-  if [[ "$NF_OS" == "linux" ]]; then
-    sudo groupadd --system "$NF_SERVICE_ACCOUNT_GROUP"
-    sudo useradd --system --no-create-home --shell /bin/bash \
-      --gid "$NF_SERVICE_ACCOUNT_GROUP" --comment "someone else's account" \
-      "$NF_SERVICE_ACCOUNT_NAME"
-  else
-    sudo dscl . -create "/Users/${NF_SERVICE_ACCOUNT_NAME}"
-    sudo dscl . -create "/Users/${NF_SERVICE_ACCOUNT_NAME}" RealName "someone else's account"
-  fi
+  nf_os_account_create_foreign "$NF_SERVICE_ACCOUNT_NAME" "$NF_SERVICE_ACCOUNT_GROUP" "someone else's account"
 
   NF_SERVICE_MANAGER=none
   NF_REMOVE_NOVELS=false
@@ -345,7 +339,7 @@ run_uninstall() {
 
 @test "uninstall preserves the state directory independently of the account, when only the directory's own marker fails" {
   chmod 711 "$NF_TEST_TMP"
-  local test_id="nf-uns-$$"
+  local test_id="nf-test-uns-$$"
   export NF_TEST_SA_CLEANUP_NAME="$test_id"
   export NF_SERVICE_ACCOUNT_NAME="$test_id"
   export NF_SERVICE_ACCOUNT_GROUP="$test_id"
@@ -383,7 +377,7 @@ run_uninstall() {
 
 @test "an uninstall interrupted mid-restoration preserves content and resumes to full restoration on rerun" {
   chmod 711 "$NF_TEST_TMP"
-  local test_id="nf-uns-$$"
+  local test_id="nf-test-uns-$$"
   export NF_TEST_SA_CLEANUP_NAME="$test_id"
   export NF_SERVICE_ACCOUNT_NAME="$test_id"
   export NF_SERVICE_ACCOUNT_GROUP="$test_id"
@@ -402,6 +396,13 @@ run_uninstall() {
   printf '# B\n' > "${series_b}/canon/characters.md"
   printf 'name: A\n' > "${series_a}/SERIES.yaml"
   printf 'name: B\n' > "${series_b}/SERIES.yaml"
+  # Same reasoning as test_acl_grants.bats's own restrictive-umask fixtures:
+  # without this, the file's plain "other" permission bit (from this host's
+  # ordinary umask) would already let any account read it, regardless of
+  # the ACL grant or its removal — the assertion below needs the ACL to be
+  # the only thing standing between the agent and this file, or it proves
+  # nothing about restoration actually removing the grant.
+  chmod 600 "${series_a}/canon/characters.md" "${series_b}/canon/characters.md"
   local a_before b_before
   a_before="$(nf_sha256 "${series_a}/canon/characters.md")"
   b_before="$(nf_sha256 "${series_b}/canon/characters.md")"
@@ -438,8 +439,16 @@ run_uninstall() {
 
   # The interruption restored what it could (series-a's grant is gone) and
   # left the simulated-crash path exactly as it was (series-b's grant is
-  # still there), while touching no content either way.
-  ! sudo -n -u "$test_id" test -r "${series_a}/canon/characters.md" 2> /dev/null
+  # still there), while touching no content either way. A bare
+  # `sudo -n -u ... test -r` cannot tell a real denial from sudo itself
+  # failing to run the check at all, so this uses the three-state probe and
+  # treats "could not determine" (status 2) as a failure, not as a pass.
+  local probe=0
+  nf_acl_account_can "$test_id" r "${series_a}/canon/characters.md" || probe=$?
+  [ "$probe" -eq 1 ] || {
+    echo "expected a denial, got status ${probe}: ${NF_ACL_PROBE_DETAIL:-}" >&2
+    false
+  }
   sudo -n -u "$test_id" cat "${series_b}/canon/characters.md" > /dev/null
   [ "$(nf_sha256 "${series_a}/canon/characters.md")" = "$a_before" ]
   [ "$(nf_sha256 "${series_b}/canon/characters.md")" = "$b_before" ]

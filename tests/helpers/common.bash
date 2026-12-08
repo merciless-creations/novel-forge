@@ -136,15 +136,168 @@ nf_fake_partial_install() {
   touch "${NF_NOVELS_DIR}/AGENTS.md"
 }
 
-# These suites create a real throwaway OS account and grant it real ACLs,
-# because the canon boundary cannot be proven any other way. `useradd` is
-# Linux-only, so on any other platform they cannot run at all. Declared here
-# with its reason rather than left to fail sixty times with a confusing
-# message: the gap this leaves is recorded against the macOS verification
-# task, not hidden.
+# Eight suites create a real throwaway OS account and grant it real ACLs,
+# because the canon boundary cannot be proven any other way (see each
+# suite's own header comment). This used to skip whenever `useradd` was
+# missing, which skipped every macOS CI leg wholesale even though macOS has
+# its own account-management tool (dscl) and, on a GitHub-hosted runner,
+# passwordless sudo to drive it with. Narrowed per enforce-canon-os-boundary
+# Task 7.13: it now skips only when account creation is genuinely
+# impossible on this host — the platform's tool is missing, or there is no
+# passwordless sudo — so CI runs these suites on both platforms and a
+# developer's own machine without passwordless sudo still gets a named
+# reason instead of sixty confusing useradd/dscl failures.
 nf_require_os_account_support() {
-  if ! command -v useradd > /dev/null 2>&1; then
-    skip "needs a throwaway OS account; useradd is unavailable on this platform (see enforce-canon-os-boundary task 7.13)"
+  local os
+  case "$(uname -s)" in
+    Darwin*) os="macos" ;;
+    *) os="linux" ;;
+  esac
+
+  if [[ "$os" == "linux" ]] && ! command -v useradd > /dev/null 2>&1; then
+    skip "needs a throwaway OS account; useradd is unavailable on this host"
+  fi
+  if [[ "$os" == "macos" ]] && ! command -v dscl > /dev/null 2>&1; then
+    skip "needs a throwaway OS account; dscl is unavailable on this host"
+  fi
+  if ! sudo -n true 2> /dev/null; then
+    skip "needs passwordless sudo to create and remove a throwaway OS account (see enforce-canon-os-boundary task 7.13)"
+  fi
+}
+
+# ─── Throwaway OS accounts (enforce-canon-os-boundary Task 7.13) ────────────
+# The single place that creates and removes the real throwaway OS account
+# every OS-boundary suite needs, so there is exactly one creation recipe to
+# keep right and one cleanup path that can leak or, worse, reach a real
+# account. Every caller names its own account — the existing
+# nf-test-<suite>-<N>-$$ convention, kept per suite so a failure is
+# attributable to the suite that caused it — and nf_os_account_remove
+# refuses anything that does not start with "nf-test-", so a teardown bug
+# (an empty name variable, a typo, a stray copy of the production name) can
+# never reach outside what this harness itself provisioned, let alone the
+# real novel-forge-agent account. Every function here requires NF_OS, so
+# callers must source lib/platform.sh (directly, or via nf_load_*_lib)
+# before using any of them; every suite that uses these already does, as
+# part of loading the library the test itself exercises.
+
+# Linux: the shape these suites have always used — a system account with no
+# home directory of its own and a non-interactive shell. macOS: mirrors
+# lib/service_account.sh's nf_sa_create_account_macos as closely as a
+# disposable test fixture needs to — the same UID-band scan (200-499, below
+# the Hide500Users/interactive-user threshold a real service account also
+# stays under), a dedicated primary group created the same way
+# (dseditgroup -o create), UserShell /usr/bin/false, and Password '*' so
+# there is no usable password hash to authenticate with. It skips
+# RealName/IsHidden and the admin/wheel/staff removal pass production
+# additionally hardens with, because those exist only to keep the real
+# service account invisible and un-loginnable in normal login surfaces,
+# which no test here inspects — a throwaway test account only needs to
+# exist and accept `sudo -n -u`. This branch has never executed on real
+# macOS; it is unverified until CI's macos-latest leg runs it.
+nf_os_account_create() {
+  local name="$1"
+
+  if [[ "$NF_OS" == "linux" ]]; then
+    sudo useradd --system --no-create-home --shell /usr/sbin/nologin \
+      "$name" > /dev/null 2>&1
+  else
+    local uid taken group_gid
+    sudo dseditgroup -o create "$name" > /dev/null 2>&1 || return 1
+    group_gid="$(dscl . -read "/Groups/${name}" PrimaryGroupID 2> /dev/null | awk '{print $2}')"
+    taken="$(dscl . -list /Users UniqueID 2> /dev/null | awk '{print $2}')"
+    for ((uid = 200; uid < 500; uid++)); do
+      grep -qxF "$uid" <<< "$taken" || break
+    done
+    sudo dscl . -create "/Users/${name}" || return 1
+    sudo dscl . -create "/Users/${name}" UserShell /usr/bin/false || return 1
+    sudo dscl . -create "/Users/${name}" UniqueID "$uid" || return 1
+    sudo dscl . -create "/Users/${name}" PrimaryGroupID "$group_gid" || return 1
+    sudo dscl . -create "/Users/${name}" NFSHomeDirectory /var/empty || return 1
+    sudo dscl . -create "/Users/${name}" Password '*' || return 1
+  fi
+}
+
+# Removes an account nf_os_account_create provisioned (or, for
+# test_service_account.bats, one lib/service_account.sh's own
+# nf_service_account_ensure() created under a test-chosen name). Refuses
+# any name outside this harness's nf-test-* throwaway convention — this
+# repository's "nothing is removed without proof the framework created it"
+# rule, applied to its own test fixtures — and otherwise always succeeds,
+# since teardown must complete whether or not the account still exists (a
+# test may have removed it itself, or creation may have failed before this
+# is ever reached).
+nf_os_account_remove() {
+  local name="$1"
+
+  case "$name" in
+    nf-test-*) : ;;
+    *)
+      echo "nf_os_account_remove: refusing to remove '${name}': does not match the nf-test-* throwaway pattern" >&2
+      return 1
+      ;;
+  esac
+
+  if [[ "$NF_OS" == "linux" ]]; then
+    sudo userdel "$name" > /dev/null 2>&1 || true
+  else
+    sudo dscl . -delete "/Users/${name}" > /dev/null 2>&1 || true
+    sudo dseditgroup -o delete "$name" > /dev/null 2>&1 || true
+  fi
+}
+
+# Adds an already-created throwaway account to a secondary group —
+# test_health_probe.bats's status-group readability scenario is the one
+# place this harness needs group membership rather than an account's own
+# primary group.
+nf_os_account_add_to_group() {
+  local name="$1" group="$2"
+
+  if [[ "$NF_OS" == "linux" ]]; then
+    sudo usermod -aG "$group" "$name"
+  else
+    sudo dseditgroup -o edit -a "$name" -t user "$group"
+  fi
+}
+
+# A standalone group for the status-readability scenario above — distinct
+# from an account's own primary group, which nf_os_account_create/_remove
+# already manage.
+nf_os_group_create() {
+  local group="$1"
+  if [[ "$NF_OS" == "linux" ]]; then
+    sudo groupadd --system "$group"
+  else
+    sudo dseditgroup -o create "$group"
+  fi
+}
+
+nf_os_group_remove() {
+  local group="$1"
+  if [[ "$NF_OS" == "linux" ]]; then
+    sudo groupdel "$group" > /dev/null 2>&1 || true
+  else
+    sudo dseditgroup -o delete "$group" > /dev/null 2>&1 || true
+  fi
+}
+
+# Creates an account occupying `name` that Novel Forge itself did not
+# create — no ownership token, no install-marker record — for exercising
+# the name_conflict / fail-closed path lib/service_account.sh's own
+# ownership-proof mechanism guards (test_service_account.bats and
+# test_uninstall.bats both need exactly this fixture). Mirrors the shape
+# nf_sa_create_account_linux/_macos() would have produced, minus this
+# harness's own throwaway-account bookkeeping, since the point of these
+# tests is the ownership proof, not the account's precise shape.
+nf_os_account_create_foreign() {
+  local name="$1" group="${2:-$1}" comment="${3:-a foreign, non-owned account}"
+
+  if [[ "$NF_OS" == "linux" ]]; then
+    sudo groupadd --system "$group"
+    sudo useradd --system --no-create-home --shell /bin/bash \
+      --gid "$group" --comment "$comment" "$name"
+  else
+    sudo dscl . -create "/Users/${name}"
+    sudo dscl . -create "/Users/${name}" RealName "$comment"
   fi
 }
 

@@ -19,8 +19,7 @@ setup() {
   nf_load_intake_lib
 
   NF_NORM_TEST_ACCOUNT="nf-test-norm-${BATS_TEST_NUMBER:-0}-$$"
-  sudo useradd --system --no-create-home --shell /usr/sbin/nologin \
-    "$NF_NORM_TEST_ACCOUNT" > /dev/null 2>&1
+  nf_os_account_create "$NF_NORM_TEST_ACCOUNT"
   chmod 711 "$NF_TEST_TMP"
 
   export NF_SERVICE_ACCOUNT_NAME="$NF_NORM_TEST_ACCOUNT"
@@ -30,7 +29,7 @@ setup() {
 }
 
 teardown() {
-  sudo userdel "$NF_NORM_TEST_ACCOUNT" > /dev/null 2>&1 || true
+  nf_os_account_remove "$NF_NORM_TEST_ACCOUNT"
   sudo rm -rf -- "${NF_TEST_TMP:-}" 2> /dev/null || true
   nf_sandbox_teardown
 }

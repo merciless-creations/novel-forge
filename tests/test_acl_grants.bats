@@ -19,8 +19,7 @@ setup() {
   source "${NF_REPO_ROOT}/lib/platform.sh"
 
   NF_ACL_TEST_ACCOUNT="nf-test-acl-${BATS_TEST_NUMBER:-0}-$$"
-  sudo useradd --system --no-create-home --shell /usr/sbin/nologin \
-    "$NF_ACL_TEST_ACCOUNT" > /dev/null 2>&1
+  nf_os_account_create "$NF_ACL_TEST_ACCOUNT"
 
   # mktemp -d leaves the sandbox root at mode 700, which would otherwise
   # block every real-UID check below regardless of what this file grants
@@ -49,7 +48,7 @@ setup() {
 }
 
 teardown() {
-  sudo userdel "$NF_ACL_TEST_ACCOUNT" > /dev/null 2>&1 || true
+  nf_os_account_remove "$NF_ACL_TEST_ACCOUNT"
   # A few tests have the throwaway account create its own subdirectory
   # inside a granted write area; that subdirectory's owner is the account,
   # not the invoking test user, so a plain rm -rf cannot remove it once the
