@@ -30,6 +30,18 @@ setup() {
 }
 
 teardown() {
+  # A handful of tests below exercise the real service account against a
+  # real throwaway account; they set these two before doing anything risky
+  # so a failed assertion mid-test still leaves nothing real-account-shaped
+  # behind, matching tests/test_service_account.bats's own convention.
+  if [[ -n "${NF_TEST_SA_CLEANUP_NAME:-}" ]]; then
+    sudo userdel "$NF_TEST_SA_CLEANUP_NAME" > /dev/null 2>&1 || true
+    sudo groupdel "$NF_TEST_SA_CLEANUP_NAME" > /dev/null 2>&1 || true
+    sudo groupdel "${NF_TEST_SA_CLEANUP_NAME}-status" > /dev/null 2>&1 || true
+    case "${NF_TEST_SA_CLEANUP_HOME:-}" in
+      /var/lib/nf-uns-*) sudo rm -rf -- "$NF_TEST_SA_CLEANUP_HOME" ;;
+    esac
+  fi
   nf_sandbox_teardown
 }
 
@@ -217,4 +229,228 @@ run_uninstall() {
   [[ "$output" == *"managed-services=failed"* ]]
   [[ "$output" == *"graphiti-memory=skipped"* ]]
   [[ "$output" == *"editorial-review=unverified"* ]]
+}
+
+# ─── enforce-canon-os-boundary Task Group 12 ───────────────────────────────
+
+@test "uninstall stops services before restoring metadata, and restores metadata before removing the service account" {
+  local log="${NF_TEST_TMP}/uninstall-order.log"
+  : > "$log"
+
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="$NF_SETUP" NF_TEST_LOG="$log" bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      NF_SERVICE_MANAGER=none
+      prompt_yes_no() { return 0; }
+      uninstall_services() { printf "services\n" >> "$NF_TEST_LOG"; }
+      uninstall_restore_protected_metadata() { printf "metadata\n" >> "$NF_TEST_LOG"; }
+      uninstall_service_account() { printf "account\n" >> "$NF_TEST_LOG"; }
+      uninstall_falkordb() { :; }
+      uninstall_owned_file() { :; }
+      uninstall_owned_directory() { :; }
+      uninstall_novels_repository() { :; }
+      uninstall_framework
+    '
+
+  [ "$status" -eq 0 ]
+  [ "$(< "$log")" = "$(printf 'services\nmetadata\naccount')" ]
+}
+
+@test "uninstall restores recorded ownership and ACL exactly, removes the account it created, and preserves content" {
+  chmod 711 "$NF_TEST_TMP"
+  local test_id="nf-uns-$$"
+  export NF_TEST_SA_CLEANUP_NAME="$test_id"
+  export NF_SERVICE_ACCOUNT_NAME="$test_id"
+  export NF_SERVICE_ACCOUNT_GROUP="$test_id"
+  export NF_SERVICE_STATUS_GROUP="${test_id}-status"
+  unset NF_SERVICE_ACCOUNT_HOME
+  export NF_OPENCODE="${HOME}/.opencode/bin/opencode"
+  mkdir -p "$(dirname "$NF_OPENCODE")"
+  printf '#!/bin/sh\n' > "$NF_OPENCODE"
+  chmod +x "$NF_OPENCODE"
+  export NF_HEALTH_STATUS_DIR="${NF_TEST_TMP}/health-status"
+
+  local series="${NF_NOVELS_DIR}/series-a"
+  mkdir -p "${series}/canon"
+  printf '# Characters\n' > "${series}/canon/characters.md"
+  chmod 640 "${series}/canon/characters.md"
+  printf 'name: Series A\n' > "${series}/SERIES.yaml"
+  local content_before acl_before
+  content_before="$(nf_sha256 "${series}/canon/characters.md")"
+  acl_before="$(getfacl --omit-header --absolute-names -p "${series}/canon/characters.md")"
+
+  set --
+  source "${NF_REPO_ROOT}/setup.sh" > /dev/null
+  export NF_SERVICE_ACCOUNT_HOME
+  export NF_TEST_SA_CLEANUP_HOME="$NF_SERVICE_ACCOUNT_HOME"
+  nf_migrate_opencode_service_to_system_account() { :; }
+
+  migrate_0_11_0_enforce_canon_os_boundary
+  sudo -n -u "$test_id" cat "${series}/canon/characters.md" > /dev/null
+
+  NF_SERVICE_MANAGER=none
+  NF_REMOVE_NOVELS=false
+  prompt_yes_no() { return 0; }
+  uninstall_framework
+
+  ! nf_sa_account_exists "$test_id"
+  ! nf_sa_group_exists "$test_id"
+  ! nf_sa_group_exists "${test_id}-status"
+  [ ! -e "$NF_SERVICE_ACCOUNT_HOME" ]
+
+  [ "$(getfacl --omit-header --absolute-names -p "${series}/canon/characters.md")" = "$acl_before" ]
+  [ "$(stat -c '%a' "${series}/canon/characters.md")" = "640" ]
+  [ "$(nf_sha256 "${series}/canon/characters.md")" = "$content_before" ]
+}
+
+@test "uninstall preserves a service account it cannot prove it created" {
+  chmod 711 "$NF_TEST_TMP"
+  local test_id="nf-uns-$$"
+  export NF_TEST_SA_CLEANUP_NAME="$test_id"
+  export NF_SERVICE_ACCOUNT_NAME="$test_id"
+  export NF_SERVICE_ACCOUNT_GROUP="$test_id"
+  export NF_SERVICE_STATUS_GROUP="${test_id}-status"
+  unset NF_SERVICE_ACCOUNT_HOME
+
+  set --
+  source "${NF_REPO_ROOT}/setup.sh" > /dev/null
+  export NF_SERVICE_ACCOUNT_HOME
+  export NF_TEST_SA_CLEANUP_HOME="$NF_SERVICE_ACCOUNT_HOME"
+
+  # An account present under the expected name but that Novel Forge did not
+  # create: no install-marker record, no ownership token — the identical
+  # fixture tests/test_service_account.bats's own "an account ... Novel
+  # Forge did not create is left completely unmodified" test uses.
+  if [[ "$NF_OS" == "linux" ]]; then
+    sudo groupadd --system "$NF_SERVICE_ACCOUNT_GROUP"
+    sudo useradd --system --no-create-home --shell /bin/bash \
+      --gid "$NF_SERVICE_ACCOUNT_GROUP" --comment "someone else's account" \
+      "$NF_SERVICE_ACCOUNT_NAME"
+  else
+    sudo dscl . -create "/Users/${NF_SERVICE_ACCOUNT_NAME}"
+    sudo dscl . -create "/Users/${NF_SERVICE_ACCOUNT_NAME}" RealName "someone else's account"
+  fi
+
+  NF_SERVICE_MANAGER=none
+  NF_REMOVE_NOVELS=false
+  prompt_yes_no() { return 0; }
+  run uninstall_framework
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Preserved service account ${test_id} because Novel Forge cannot prove it created it."* ]]
+  nf_sa_account_exists "$test_id"
+}
+
+@test "uninstall preserves the state directory independently of the account, when only the directory's own marker fails" {
+  chmod 711 "$NF_TEST_TMP"
+  local test_id="nf-uns-$$"
+  export NF_TEST_SA_CLEANUP_NAME="$test_id"
+  export NF_SERVICE_ACCOUNT_NAME="$test_id"
+  export NF_SERVICE_ACCOUNT_GROUP="$test_id"
+  export NF_SERVICE_STATUS_GROUP="${test_id}-status"
+  unset NF_SERVICE_ACCOUNT_HOME
+  export NF_OPENCODE="${HOME}/.opencode/bin/opencode"
+  mkdir -p "$(dirname "$NF_OPENCODE")"
+  printf '#!/bin/sh\n' > "$NF_OPENCODE"
+  chmod +x "$NF_OPENCODE"
+  export NF_HEALTH_STATUS_DIR="${NF_TEST_TMP}/health-status"
+
+  set --
+  source "${NF_REPO_ROOT}/setup.sh" > /dev/null
+  export NF_SERVICE_ACCOUNT_HOME
+  export NF_TEST_SA_CLEANUP_HOME="$NF_SERVICE_ACCOUNT_HOME"
+  nf_migrate_opencode_service_to_system_account() { :; }
+
+  migrate_0_11_0_enforce_canon_os_boundary
+
+  # The account itself still verifies; only its state directory's on-disk
+  # marker is corrupted, simulating the directory having been recreated
+  # by something other than Novel Forge after the real one was removed.
+  nf_sa_priv_write_file "${NF_SERVICE_ACCOUNT_HOME}/.novel-forge-owner" "not-the-recorded-token"
+
+  NF_SERVICE_MANAGER=none
+  NF_REMOVE_NOVELS=false
+  prompt_yes_no() { return 0; }
+  run uninstall_framework
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Preserved ${NF_SERVICE_ACCOUNT_HOME} because Novel Forge cannot prove it created it."* ]]
+  [ -e "$NF_SERVICE_ACCOUNT_HOME" ]
+  ! nf_sa_account_exists "$test_id"
+}
+
+@test "an uninstall interrupted mid-restoration preserves content and resumes to full restoration on rerun" {
+  chmod 711 "$NF_TEST_TMP"
+  local test_id="nf-uns-$$"
+  export NF_TEST_SA_CLEANUP_NAME="$test_id"
+  export NF_SERVICE_ACCOUNT_NAME="$test_id"
+  export NF_SERVICE_ACCOUNT_GROUP="$test_id"
+  export NF_SERVICE_STATUS_GROUP="${test_id}-status"
+  unset NF_SERVICE_ACCOUNT_HOME
+  export NF_OPENCODE="${HOME}/.opencode/bin/opencode"
+  mkdir -p "$(dirname "$NF_OPENCODE")"
+  printf '#!/bin/sh\n' > "$NF_OPENCODE"
+  chmod +x "$NF_OPENCODE"
+  export NF_HEALTH_STATUS_DIR="${NF_TEST_TMP}/health-status"
+
+  local series_a="${NF_NOVELS_DIR}/series-a"
+  local series_b="${NF_NOVELS_DIR}/series-b"
+  mkdir -p "${series_a}/canon" "${series_b}/canon"
+  printf '# A\n' > "${series_a}/canon/characters.md"
+  printf '# B\n' > "${series_b}/canon/characters.md"
+  printf 'name: A\n' > "${series_a}/SERIES.yaml"
+  printf 'name: B\n' > "${series_b}/SERIES.yaml"
+  local a_before b_before
+  a_before="$(nf_sha256 "${series_a}/canon/characters.md")"
+  b_before="$(nf_sha256 "${series_b}/canon/characters.md")"
+
+  set --
+  source "${NF_REPO_ROOT}/setup.sh" > /dev/null
+  export NF_SERVICE_ACCOUNT_HOME
+  export NF_TEST_SA_CLEANUP_HOME="$NF_SERVICE_ACCOUNT_HOME"
+  nf_migrate_opencode_service_to_system_account() { :; }
+
+  migrate_0_11_0_enforce_canon_os_boundary
+  sudo -n -u "$test_id" cat "${series_a}/canon/characters.md" > /dev/null
+  sudo -n -u "$test_id" cat "${series_b}/canon/characters.md" > /dev/null
+
+  # Simulates a crash partway through the restoration loop: series-b's
+  # record fails to restore, series-a's restores normally. The original
+  # implementation is kept under a second name so the override can still
+  # delegate to it for every path except the one simulating the crash.
+  local real_restore
+  real_restore="$(declare -f nf_restore_path_from_baseline)"
+  eval "nf_restore_path_from_baseline_real${real_restore#nf_restore_path_from_baseline}"
+  nf_restore_path_from_baseline() {
+    case "$NF_METADATA_READ_DECODED_PATH" in
+      *series-b/canon/characters.md) return 1 ;;
+    esac
+    nf_restore_path_from_baseline_real
+  }
+
+  NF_SERVICE_MANAGER=none
+  NF_REMOVE_NOVELS=false
+  prompt_yes_no() { return 0; }
+  run uninstall_restore_protected_metadata
+  [ "$status" -ne 0 ]
+
+  # The interruption restored what it could (series-a's grant is gone) and
+  # left the simulated-crash path exactly as it was (series-b's grant is
+  # still there), while touching no content either way.
+  ! sudo -n -u "$test_id" test -r "${series_a}/canon/characters.md" 2> /dev/null
+  sudo -n -u "$test_id" cat "${series_b}/canon/characters.md" > /dev/null
+  [ "$(nf_sha256 "${series_a}/canon/characters.md")" = "$a_before" ]
+  [ "$(nf_sha256 "${series_b}/canon/characters.md")" = "$b_before" ]
+
+  # Resuming (simply re-running, since every step here is idempotent)
+  # restores what the interruption skipped and finishes the rest of
+  # uninstall without the account or the account's own state directory
+  # ever being deleted out from under a resumed restoration pass.
+  eval "$real_restore"
+  run uninstall_framework
+  [ "$status" -eq 0 ]
+  ! nf_sa_account_exists "$test_id"
+  [ "$(nf_sha256 "${series_a}/canon/characters.md")" = "$a_before" ]
+  [ "$(nf_sha256 "${series_b}/canon/characters.md")" = "$b_before" ]
 }

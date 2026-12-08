@@ -161,11 +161,16 @@ snapshot_install_state() {
   # enforce-canon-os-boundary Task 3.3 replaced the opencode plist's
   # on-disk template entirely (per-user LaunchAgent -> system LaunchDaemon),
   # so nf_migrate_launchd_secret_loading() no longer has correct content to
-  # write into this still-per-user path; converting this install to the
-  # system-level unit is Task Group 11's job. The legacy plist is left
-  # exactly as found, and — never unloaded, so never needing a reload — its
-  # already-active marker from this test's own setup is simply never
-  # disturbed.
+  # write into this still-per-user path. Converting this install to the
+  # system-level unit is Task Group 11's job and is implemented
+  # (lib/migrations.sh's migrate_0_11_0_enforce_canon_os_boundary calls
+  # nf_migrate_opencode_service_to_system_account), but this e2e harness
+  # stubs that conversion step out exactly like it stubs account creation
+  # and ACL granting above, so this assertion holds here because of the
+  # stub, not because production still skips the conversion: the legacy
+  # plist is left exactly as found, and — never unloaded, so never needing
+  # a reload — its already-active marker from this test's own setup is
+  # simply never disturbed.
   [ "$(< "${HOME}/Library/LaunchAgents/com.novel-forge.opencode.plist")" = 'legacy opencode plist' ]
   [ -e "${HOME}/.e2e-launchd/com.novel-forge.opencode" ]
   ! grep -q 'com.novel-forge.opencode.plist' "${HOME}/.e2e-launchd.log"

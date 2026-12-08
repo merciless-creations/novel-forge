@@ -5,9 +5,33 @@ load 'helpers/common'
 setup() {
   nf_sandbox_setup
   nf_load_upgrade_libs
+  # enforce-canon-os-boundary: migrate_0_11_0_enforce_canon_os_boundary calls
+  # nf_service_account_ensure directly whenever setup.sh's own
+  # nf_service_account_provision wrapper is not loaded, which is true for
+  # every test in this file (nf_load_upgrade_libs sources only lib/*, never
+  # setup.sh). Real account creation needs administrator privilege this
+  # suite must never exercise against the host running it just to reach the
+  # 0.10.0/0.11.0 tail of the migration chain; test_service_account.bats
+  # already proves nf_service_account_ensure for real against throwaway
+  # accounts, so every generic migration test here gets this lightweight
+  # stub, and a test that wants to exercise migrate_0_11_0's own wiring
+  # overrides it again locally.
+  nf_service_account_ensure() { NF_SERVICE_ACCOUNT_RESULT=hardened; }
 }
 
 teardown() {
+  # A handful of tests below exercise migrate_0_11_0's real constituent
+  # setup.sh functions against a real throwaway account; they set these two
+  # before doing anything risky so a failed assertion mid-test (which bats
+  # aborts on immediately) still leaves nothing real-account-shaped behind.
+  if [[ -n "${NF_TEST_SA_CLEANUP_NAME:-}" ]]; then
+    sudo userdel "$NF_TEST_SA_CLEANUP_NAME" > /dev/null 2>&1 || true
+    sudo groupdel "$NF_TEST_SA_CLEANUP_NAME" > /dev/null 2>&1 || true
+    sudo groupdel "${NF_TEST_SA_CLEANUP_NAME}-status" > /dev/null 2>&1 || true
+    case "${NF_TEST_SA_CLEANUP_HOME:-}" in
+      /var/lib/nf-mig-*) sudo rm -rf -- "$NF_TEST_SA_CLEANUP_HOME" ;;
+    esac
+  fi
   nf_sandbox_teardown
 }
 
@@ -525,6 +549,7 @@ RUNNER
 
 @test "the 0.10.0 upgrade deploys and records local replacements before withdrawal" {
   nf_make_workshop_0_9_install
+  NF_FRAMEWORK_VERSION=0.10.0
   NF_MIGRATIONS=("0.10.0:migrate_0_10_0_remove_ai_writers_workshop")
 
   run run_migrations 0.9.0
@@ -567,6 +592,7 @@ RUNNER
   local incomplete_payload="${NF_TEST_TMP}/incomplete-payload"
   cp -R "$NF_PAYLOAD_DIR" "$incomplete_payload"
   rm "${incomplete_payload}/skills/narrative-workshop/SKILL.md"
+  NF_FRAMEWORK_VERSION=0.10.0
   NF_MIGRATIONS=("0.10.0:migrate_0_10_0_remove_ai_writers_workshop")
   NF_PAYLOAD_DIR="$incomplete_payload"
 
@@ -589,6 +615,7 @@ RUNNER
 @test "a withdrawal failure keeps the deployed replacement resumable without advancing version" {
   nf_make_workshop_0_9_install
   printf '%s\n' '{' > "${NF_NOVELS_DIR}/opencode.json"
+  NF_FRAMEWORK_VERSION=0.10.0
   NF_MIGRATIONS=("0.10.0:migrate_0_10_0_remove_ai_writers_workshop")
 
   run run_migrations 0.9.0
@@ -771,3 +798,317 @@ RUNNER
   [[ "$output" == *"adopted=0 already-sealed=0"* ]]
   [ ! -e "${series}/.forge/lifecycle.seal" ]
 }
+
+# ─── 0.11.0: enforce-canon-os-boundary (Tasks 11.1, 11.9-11.16) ────────────
+
+@test "the 0.11.0 migration is registered after 0.10.0 in the real migration list" {
+  local versions=() entry
+  for entry in "${NF_MIGRATIONS[@]}"; do
+    versions+=("${entry%%:*}")
+  done
+  [ "${versions[-1]}" = "0.11.0" ]
+  [ "${versions[-2]}" = "0.10.0" ]
+
+  run pending_migrations 0.10.0
+  [ "$status" -eq 0 ]
+  [ "$output" = "0.11.0:migrate_0_11_0_enforce_canon_os_boundary" ]
+}
+
+@test "the 0.11.0 migration provisions the account, deploys the watcher, captures metadata, grants ACLs, then converts the service, in that order" {
+  local log="${NF_TEST_TMP}/step-order.log"
+  nf_service_account_ensure() { printf 'account\n' >> "$log"; NF_SERVICE_ACCOUNT_RESULT=created; }
+  install_watcher() { printf 'watcher\n' >> "$log"; }
+  nf_capture_fresh_install_metadata_baseline() { printf 'baseline\n' >> "$log"; }
+  nf_service_account_apply_acls() { printf 'acls\n' >> "$log"; }
+  nf_migrate_opencode_service_to_system_account() { printf 'service\n' >> "$log"; }
+
+  run migrate_0_11_0_enforce_canon_os_boundary
+
+  [ "$status" -eq 0 ]
+  [ "$(< "$log")" = "$(printf 'account\nwatcher\nbaseline\nacls\nservice')" ]
+  [ "$(marker_get enforce_canon_os_boundary_migration)" = "0.11.0" ]
+}
+
+@test "the 0.11.0 migration fails closed when the service account cannot be provisioned, recording no completion" {
+  nf_service_account_ensure() {
+    NF_SA_FAIL_REASON=missing_privilege
+    NF_SA_FAIL_DETAIL="no administrator privilege is available"
+    return 1
+  }
+
+  run migrate_0_11_0_enforce_canon_os_boundary
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no administrator privilege is available"* ]]
+  run marker_get enforce_canon_os_boundary_migration
+  [ "$status" -ne 0 ]
+}
+
+@test "the 0.11.0 migration fails closed when ACL application fails, recording no completion" {
+  nf_service_account_ensure() { NF_SERVICE_ACCOUNT_RESULT=created; }
+  nf_capture_fresh_install_metadata_baseline() { :; }
+  nf_service_account_apply_acls() { return 1; }
+
+  run migrate_0_11_0_enforce_canon_os_boundary
+
+  [ "$status" -ne 0 ]
+  run marker_get enforce_canon_os_boundary_migration
+  [ "$status" -ne 0 ]
+}
+
+@test "an interrupted metadata baseline capture resumes without re-capturing or duplicating entries" {
+  mkdir -p "${NF_NOVELS_DIR}/series-a/canon"
+  printf 'name: Series A\n' > "${NF_NOVELS_DIR}/series-a/SERIES.yaml"
+  printf '# Characters\n' > "${NF_NOVELS_DIR}/series-a/canon/characters.md"
+
+  set --
+  source "${NF_REPO_ROOT}/setup.sh" > /dev/null
+
+  # Simulates an interruption after the novels-tree half of the capture
+  # finished but before nf_capture_fresh_install_metadata_baseline recorded
+  # overall completion: the baseline file exists, but the
+  # metadata_baseline_captured marker that function sets at the very end
+  # does not.
+  nf_metadata_capture_tree "$NF_METADATA_BASELINE_FILE" "$NF_NOVELS_DIR"
+  run marker_get metadata_baseline_captured
+  [ "$status" -ne 0 ]
+
+  run nf_capture_fresh_install_metadata_baseline
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Resuming an interrupted metadata baseline capture"* ]]
+  [ "$(marker_get metadata_baseline_captured)" = true ]
+
+  local path
+  for path in "${NF_NOVELS_DIR}" "${NF_NOVELS_DIR}/series-a/SERIES.yaml" \
+    "${NF_NOVELS_DIR}/series-a/canon/characters.md"; do
+    [ "$(grep -cF "\"path\":\"${path}\"," "$NF_METADATA_BASELINE_FILE")" -eq 1 ]
+  done
+}
+
+@test "re-running metadata baseline capture once already complete does not rescan" {
+  mkdir -p "${NF_NOVELS_DIR}/series-a"
+  printf 'name: Series A\n' > "${NF_NOVELS_DIR}/series-a/SERIES.yaml"
+
+  set --
+  source "${NF_REPO_ROOT}/setup.sh" > /dev/null
+
+  run nf_capture_fresh_install_metadata_baseline
+  [ "$status" -eq 0 ]
+  local captured_once
+  captured_once="$(cat "$NF_METADATA_BASELINE_FILE")"
+
+  run nf_capture_fresh_install_metadata_baseline
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"not recapturing"* ]]
+  [ "$(cat "$NF_METADATA_BASELINE_FILE")" = "$captured_once" ]
+}
+
+# The remaining tests exercise migrate_0_11_0's real constituent functions
+# (nf_service_account_ensure, nf_capture_fresh_install_metadata_baseline,
+# nf_service_account_apply_acls) against a real throwaway account —
+# test_service_account.bats's own pattern, reused here because Tasks
+# 11.13-11.16 ask what the *migration* guarantees, not what the already
+# individually-tested primitives guarantee in isolation.
+nf_migration_test_account_setup() {
+  # A real throwaway account traverses through every granted ancestor up to
+  # and including $HOME, but $HOME's own parent here is the sandbox's
+  # mktemp root, which defaults to mode 700 and sits outside that grant
+  # chain entirely; tests/test_acl_grants.bats already carries this exact
+  # fix for the identical reason.
+  chmod 711 "$NF_TEST_TMP"
+  NF_MIGRATION_TEST_ID="nf-mig-$$"
+  export NF_TEST_SA_CLEANUP_NAME="$NF_MIGRATION_TEST_ID"
+  export NF_SERVICE_ACCOUNT_NAME="$NF_MIGRATION_TEST_ID"
+  export NF_SERVICE_ACCOUNT_GROUP="$NF_MIGRATION_TEST_ID"
+  export NF_SERVICE_STATUS_GROUP="${NF_MIGRATION_TEST_ID}-status"
+  unset NF_SERVICE_ACCOUNT_HOME
+  export NF_OPENCODE="${HOME}/.opencode/bin/opencode"
+  mkdir -p "$(dirname "$NF_OPENCODE")"
+  printf '#!/bin/sh\n' > "$NF_OPENCODE"
+  chmod +x "$NF_OPENCODE"
+  export NF_HEALTH_STATUS_DIR="${NF_TEST_TMP}/health-status"
+
+  set --
+  source "${NF_REPO_ROOT}/setup.sh" > /dev/null
+  export NF_SERVICE_ACCOUNT_HOME
+  export NF_TEST_SA_CLEANUP_HOME="$NF_SERVICE_ACCOUNT_HOME"
+  # Real conversion to a system-level unit is out of scope for this file's
+  # tests (it needs a real systemd/launchd session) and is proven narrowly
+  # elsewhere; every test below is about the account/metadata/ACL steps.
+  nf_migrate_opencode_service_to_system_account() { :; }
+}
+
+@test "migration captures metadata before granting ACLs, preserves content exactly, and converges on rerun" {
+  nf_migration_test_account_setup
+  local series="${NF_NOVELS_DIR}/series-a"
+  mkdir -p "${series}/canon"
+  printf 'name: Series A\n' > "${series}/SERIES.yaml"
+  printf '# Characters\n' > "${series}/canon/characters.md"
+  chmod 640 "${series}/canon/characters.md"
+  local content_before
+  content_before="$(nf_sha256 "${series}/canon/characters.md")"
+
+  run migrate_0_11_0_enforce_canon_os_boundary
+  [ "$status" -eq 0 ]
+
+  # Task 11.2-11.8/11.9: the baseline recorded the file's pre-grant mode and
+  # ACL, proving capture ran before the grant that follows changed
+  # anything. Mode alone is not discriminating enough here (a read-only
+  # grant's ACL mask can coincidentally leave `stat`'s reported mode
+  # unchanged), so the ACL text itself is checked too: a baseline captured
+  # after the grant would already carry the service account's own entry.
+  local line
+  line="$(grep -F "\"path\":\"${series}/canon/characters.md\"," "$NF_METADATA_BASELINE_FILE")"
+  [ -n "$line" ]
+  [ "$(nf_metadata_json_value "$line" mode)" = "640" ]
+  [[ "$(nf_metadata_json_value "$line" acl)" != *"$NF_MIGRATION_TEST_ID"* ]]
+
+  # Task 11.9: the grant is real.
+  sudo -n -u "$NF_MIGRATION_TEST_ID" cat "${series}/canon/characters.md" > /dev/null
+
+  # Task 11.16: content is byte-identical.
+  [ "$(nf_sha256 "${series}/canon/characters.md")" = "$content_before" ]
+
+  # Task 11.15: re-running reports success and changes nothing further.
+  run migrate_0_11_0_enforce_canon_os_boundary
+  [ "$status" -eq 0 ]
+  [ "$(nf_sha256 "${series}/canon/characters.md")" = "$content_before" ]
+  [ "$(marker_get enforce_canon_os_boundary_migration)" = "0.11.0" ]
+  sudo -n -u "$NF_MIGRATION_TEST_ID" cat "${series}/canon/characters.md" > /dev/null
+}
+
+@test "an ACL grant interrupted partway through converges to full coverage on retry without touching the metadata record" {
+  nf_migration_test_account_setup
+  nf_service_account_ensure
+  mkdir -p "${NF_NOVELS_DIR}/series-a/canon" "${NF_NOVELS_DIR}/series-b/canon"
+  printf 'name: Series A\n' > "${NF_NOVELS_DIR}/series-a/SERIES.yaml"
+  printf 'name: Series B\n' > "${NF_NOVELS_DIR}/series-b/SERIES.yaml"
+
+  nf_capture_fresh_install_metadata_baseline
+  local entries_before
+  entries_before="$(grep -c '^.' "$NF_METADATA_BASELINE_FILE")"
+
+  # Simulates an interruption during the per-series staging/received sweep:
+  # series-b never receives its write grant because the sweep aborts before
+  # reaching it.
+  local real_sweep
+  real_sweep="$(declare -f nf_create_series_staging)"
+  nf_create_series_staging() {
+    mkdir -p "${NF_NOVELS_DIR}/series-a/.forge/staging" "${NF_NOVELS_DIR}/series-a/.forge/received"
+    nf_acl_grant_tree_write "${NF_NOVELS_DIR}/series-a/.forge/staging" "$NF_SERVICE_ACCOUNT_NAME"
+    nf_acl_grant_tree_write "${NF_NOVELS_DIR}/series-a/.forge/received" "$NF_SERVICE_ACCOUNT_NAME"
+    return 1
+  }
+  run nf_service_account_apply_acls
+  [ "$status" -ne 0 ]
+  ! sudo -n -u "$NF_MIGRATION_TEST_ID" test -w "${NF_NOVELS_DIR}/series-b/.forge/staging/probe" 2> /dev/null
+
+  eval "$real_sweep"
+  run nf_service_account_apply_acls
+  [ "$status" -eq 0 ]
+
+  touch "${NF_NOVELS_DIR}/series-a/.forge/staging/probe" "${NF_NOVELS_DIR}/series-b/.forge/staging/probe"
+  sudo -n -u "$NF_MIGRATION_TEST_ID" test -w "${NF_NOVELS_DIR}/series-a/.forge/staging/probe"
+  sudo -n -u "$NF_MIGRATION_TEST_ID" test -w "${NF_NOVELS_DIR}/series-b/.forge/staging/probe"
+
+  # Task 11.14: the metadata record captured before either apply_acls call
+  # is neither lost nor duplicated by the ACL step itself.
+  [ "$(grep -c '^.' "$NF_METADATA_BASELINE_FILE")" = "$entries_before" ]
+}
+
+# enforce-canon-os-boundary Task 5.3: the post-migration process-ownership
+# audit. The topology is only as good as the installed unit files, so this
+# renders them through the real installers and inspects the result rather
+# than reading the templates: a template can be correct while a substitution
+# that names the account leaks into the watcher unit, and only the rendered
+# set shows that.
+nf_install_units_for_audit() {
+  set --
+  # shellcheck source=setup.sh
+  source "${NF_REPO_ROOT}/setup.sh"
+
+  NF_SERVICE_MANAGER=systemd
+  NF_SERVICE_DIR="${NF_TEST_TMP}/user-units"
+  NF_OPENCODE_SERVICE_DIR="${NF_TEST_TMP}/system-units"
+  NF_SERVICE_ACCOUNT_NAME="novel-forge-agent"
+  NF_HEALTH_LOG_FILE="${NF_TEST_TMP}/health.log"
+  NF_OPENCODE="${HOME}/.opencode/bin/opencode"
+  SCRIPT_DIR="$NF_REPO_ROOT"
+  mkdir -p "$NF_SERVICE_DIR" "$NF_OPENCODE_SERVICE_DIR"
+
+  systemctl() { :; }
+  nf_sa_priv() { "$@"; }
+  chown() { :; }
+
+  install_systemd_services > /dev/null
+}
+
+@test "after migration exactly one installed unit runs as the service account" {
+  nf_install_units_for_audit
+
+  local unit naming=""
+  for unit in "${NF_TEST_TMP}"/user-units/* "${NF_TEST_TMP}"/system-units/*; do
+    [ -f "$unit" ] || continue
+    if grep -qE '^(User|Group)=novel-forge-agent' "$unit"; then
+      naming="${naming}$(basename "$unit") "
+    fi
+  done
+
+  [ "$naming" = "novel-forge-opencode.service " ]
+}
+
+@test "the watcher unit installed beside it names no service account at all" {
+  nf_install_units_for_audit
+
+  local watcher="${NF_TEST_TMP}/user-units/novel-forge-watcher.service"
+  [ -f "$watcher" ]
+  run grep -c 'novel-forge-agent' "$watcher"
+  [ "$output" = "0" ]
+  run grep -cE '^User=' "$watcher"
+  [ "$output" = "0" ]
+}
+
+@test "no unsubstituted service account placeholder survives installation" {
+  nf_install_units_for_audit
+
+  run grep -rl '__SERVICE_ACCOUNT__' "${NF_TEST_TMP}/user-units" "${NF_TEST_TMP}/system-units"
+  [ "$status" -ne 0 ]
+}
+
+@test "the ACL tooling guard refuses on Linux when setfacl is absent" {
+  NF_OS=linux
+  mkdir -p "${NF_TEST_TMP}/empty-bin"
+  run env PATH="${NF_TEST_TMP}/empty-bin" "$BASH" -c \
+    "NF_OS=linux; $(declare -f nf_migration_acl_tooling_present); nf_migration_acl_tooling_present"
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"install the 'acl' package"* ]]
+}
+
+@test "the ACL tooling guard asks nothing of macOS, where chmod +a is built in" {
+  mkdir -p "${NF_TEST_TMP}/empty-bin-2"
+  run env PATH="${NF_TEST_TMP}/empty-bin-2" "$BASH" -c \
+    "NF_OS=macos; $(declare -f nf_migration_acl_tooling_present); nf_migration_acl_tooling_present"
+
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "the 0.11.0 migration refuses before provisioning when setfacl is missing" {
+  local provisioned="${NF_TEST_TMP}/provisioned"
+  NF_OS=linux
+  nf_service_account_ensure() { touch "$provisioned"; NF_SERVICE_ACCOUNT_RESULT=created; }
+  mkdir -p "${NF_TEST_TMP}/empty-bin"
+  local saved="$PATH"
+  PATH="${NF_TEST_TMP}/empty-bin"
+
+  run migrate_0_11_0_enforce_canon_os_boundary
+  PATH="$saved"
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"install the 'acl' package"* ]]
+  [ ! -e "$provisioned" ]
+  run marker_get enforce_canon_os_boundary_migration
+  [ "$status" -ne 0 ]
+}
+

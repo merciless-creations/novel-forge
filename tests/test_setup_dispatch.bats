@@ -8,6 +8,28 @@ setup() {
   nf_load_version_lib
 }
 
+# enforce-canon-os-boundary: `setup.sh --upgrade` now provisions a real
+# service account and grants real ACLs through the 0.11.0 migration (Task
+# 11.1). The dispatch tests below exercise upgrade bookkeeping unrelated to
+# that boundary (version marker, skill deployment, idempotency) and must
+# never attempt a real useradd/setfacl/systemctl against the host actually
+# running this suite, so this helper sources setup.sh and stubs the three
+# OS-mutating entry points exactly like tests/fixtures/install-e2e/
+# harness.bash already stubs them for the fresh-install path, then invokes
+# main() the same way a bare `bash setup.sh "$@"` would. Everything else —
+# migrations, deployment, marker bookkeeping — runs for real.
+run_setup_cli() {
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" NF_INSTALL_MARKER="$NF_INSTALL_MARKER" \
+    NF_TEST_SETUP="$NF_SETUP" bash -c '
+      set -- "$@"
+      source "$NF_TEST_SETUP" > /dev/null
+      nf_service_account_ensure() { NF_SERVICE_ACCOUNT_RESULT=hardened; }
+      nf_service_account_apply_acls() { :; }
+      nf_migrate_opencode_service_to_system_account() { :; }
+      main
+    ' _ "$@"
+}
+
 teardown() {
   nf_sandbox_teardown
 }
@@ -134,7 +156,7 @@ make_installer_dir() {
 
 @test "upgrade migrates an installation predating version markers" {
   nf_fake_legacy_install
-  run bash "${NF_SETUP}" --upgrade
+  run_setup_cli --upgrade
   [ "$status" -eq 0 ]
   run grep -c "^framework_version=${NF_FRAMEWORK_VERSION}\$" "${NF_INSTALL_MARKER}"
   [ "$output" = "1" ]
@@ -142,7 +164,7 @@ make_installer_dir() {
 
 @test "upgrade records the novels directory it migrated" {
   nf_fake_legacy_install
-  run bash "${NF_SETUP}" --upgrade
+  run_setup_cli --upgrade
   [ "$status" -eq 0 ]
   run grep '^novels_dir=' "${NF_INSTALL_MARKER}"
   [ "$output" = "novels_dir=${NF_NOVELS_DIR}" ]
@@ -150,8 +172,9 @@ make_installer_dir() {
 
 @test "upgrade is idempotent" {
   nf_fake_legacy_install
-  bash "${NF_SETUP}" --upgrade
-  run bash "${NF_SETUP}" --upgrade
+  run_setup_cli --upgrade
+  [ "$status" -eq 0 ]
+  run_setup_cli --upgrade
   [ "$status" -eq 0 ]
   run grep -c '^framework_version=' "${NF_INSTALL_MARKER}"
   [ "$output" = "1" ]
@@ -159,16 +182,17 @@ make_installer_dir() {
 
 @test "upgrade reports how many steps it applied" {
   nf_fake_legacy_install
-  run bash "${NF_SETUP}" --upgrade
+  run_setup_cli --upgrade
   [ "$status" -eq 0 ]
-  [[ "$output" == *"step(s) applied"* ]]
-  [[ "$output" != *"0 step(s) applied"* ]]
+  [[ "$output" =~ \(([0-9]+)\ step\(s\)\ applied\) ]]
+  [ "${BASH_REMATCH[1]}" -gt 0 ]
 }
 
 @test "upgrade does not claim to have upgraded when nothing was pending" {
   nf_fake_legacy_install
-  bash "${NF_SETUP}" --upgrade
-  run bash "${NF_SETUP}" --upgrade
+  run_setup_cli --upgrade
+  [ "$status" -eq 0 ]
+  run_setup_cli --upgrade
   [ "$status" -eq 0 ]
   [[ "$output" == *"No upgrade steps were needed"* ]]
   [[ "$output" != *"step(s) applied"* ]]
@@ -176,14 +200,16 @@ make_installer_dir() {
 
 @test "upgrade timestamps only the run that applied steps" {
   nf_fake_legacy_install
-  bash "${NF_SETUP}" --upgrade
+  run_setup_cli --upgrade
+  [ "$status" -eq 0 ]
   run grep '^upgraded_at=' "${NF_INSTALL_MARKER}"
   [ "$status" -eq 0 ]
   [[ "$output" =~ ^upgraded_at=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
 
   local before
   before="$(cat "${NF_INSTALL_MARKER}")"
-  bash "${NF_SETUP}" --upgrade
+  run_setup_cli --upgrade
+  [ "$status" -eq 0 ]
   [ "$(cat "${NF_INSTALL_MARKER}")" = "$before" ]
 }
 
@@ -205,7 +231,8 @@ make_installer_dir() {
 @test "a recorded novels directory is used when none is given" {
   export NF_NOVELS_DIR="${HOME}/elsewhere"
   nf_fake_legacy_install
-  bash "${NF_SETUP}" --novels-dir "${HOME}/elsewhere" --upgrade
+  run_setup_cli --novels-dir "${HOME}/elsewhere" --upgrade
+  [ "$status" -eq 0 ]
 
   unset NF_NOVELS_DIR
   run bash "${NF_SETUP}" --status

@@ -478,6 +478,15 @@ install_system_deps() {
   install_system_dependency "jq" jq jq || return 1
   install_system_dependency "git" git git || return 1
 
+  # setfacl/getfacl carry the whole canon boundary on Linux, and a minimal
+  # Ubuntu or Debian netinstall does not ship them. Without this the install
+  # creates an OS account and captures a metadata baseline, then dies at the
+  # ACL grant reporting an incapable filesystem — blaming the author's disk
+  # for a missing package. macOS needs nothing: chmod +a is built in.
+  if [[ "${NF_OS}" == "linux" ]]; then
+    install_system_dependency "POSIX ACL tools" setfacl acl || return 1
+  fi
+
   if [[ "$(detect_file_watcher)" == "missing" ]]; then
     log_info "Installing file watcher..."
     install_file_watcher_action || {
@@ -1118,12 +1127,25 @@ nf_capture_path_and_ancestors() {
 nf_capture_fresh_install_metadata_baseline() {
   local xdg_dir
 
-  if [[ -f "$NF_METADATA_BASELINE_FILE" ]]; then
+  if [[ "$(marker_get metadata_baseline_captured 2> /dev/null)" == true ]]; then
     log_info "Metadata baseline already captured at ${NF_METADATA_BASELINE_FILE}; not recapturing."
     return 0
   fi
 
-  log_info "Capturing pre-existing ownership and permission metadata before any ACL grant..."
+  # Task 11.6/11.13: a baseline file on disk without the completion marker
+  # above means a prior capture was interrupted, not that it finished — the
+  # marker is set only once every step below has succeeded. Resuming in
+  # NF_METADATA_CAPTURE_MODE=resume skips every path lib/metadata.sh already
+  # recorded and captures only what is missing, so re-entering here never
+  # re-captures (and so never overwrites) a path with state an ACL grant may
+  # have already changed since the interruption.
+  if [[ -f "$NF_METADATA_BASELINE_FILE" ]]; then
+    log_info "Resuming an interrupted metadata baseline capture at ${NF_METADATA_BASELINE_FILE}..."
+    NF_METADATA_CAPTURE_MODE=resume
+  else
+    log_info "Capturing pre-existing ownership and permission metadata before any ACL grant..."
+    NF_METADATA_CAPTURE_MODE=replace
+  fi
 
   if [[ -d "$NF_NOVELS_DIR" ]]; then
     nf_metadata_capture_tree "$NF_METADATA_BASELINE_FILE" "$NF_NOVELS_DIR" || {
@@ -1159,6 +1181,7 @@ nf_capture_fresh_install_metadata_baseline() {
     }
   fi
 
+  marker_set metadata_baseline_captured true || return 1
   log_ok "Metadata baseline captured at ${NF_METADATA_BASELINE_FILE}"
 }
 
@@ -1201,6 +1224,12 @@ nf_service_account_apply_acls() {
     log_error "Could not grant ${account} read access to ${NF_NOVELS_DIR}: ${NF_ACL_FAIL_DETAIL}"
     return 1
   }
+  # Task 2.6: setup_novels_repo() creates this on a fresh install, but an
+  # existing install upgraded or repaired through this same function never
+  # ran setup_novels_repo() and may predate this directory entirely —
+  # granting an ACL to a directory that does not exist is not satisfying
+  # this requirement, it is failing closed on every such install.
+  mkdir -p "${NF_NOVELS_DIR}/.forge/received" || return 1
   nf_acl_grant_tree_write "${NF_NOVELS_DIR}/.forge/received" "$account" || {
     log_error "Could not grant ${account} write access to ${NF_NOVELS_DIR}/.forge/received: ${NF_ACL_FAIL_DETAIL}"
     return 1
@@ -1212,12 +1241,26 @@ nf_service_account_apply_acls() {
   nf_create_series_staging || return 1
 
   if [[ -e "$NF_OPENCODE" ]]; then
-    nf_acl_grant_binary_read_execute "$NF_OPENCODE" "$account" || {
-      log_error "Could not grant ${account} execute access to ${NF_OPENCODE}: ${NF_ACL_FAIL_DETAIL}"
-      return 1
-    }
-    nf_acl_grant_ancestors_traverse "$NF_OPENCODE" "$account" || {
-      log_error "Could not grant ${account} traverse access to an ancestor of ${NF_OPENCODE}: ${NF_ACL_FAIL_DETAIL}"
+    # A system-wide OpenCode (/usr/local/bin/opencode) is root-owned and
+    # already world-executable, so the account can run it with no ACL at
+    # all — and setfacl on a file the author does not own fails with EPERM
+    # regardless. The requirement is that the account can execute the
+    # binary, not that an ACL entry exists, so ask the account first and
+    # only grant when the answer is no. The post-check runs either way: a
+    # skip still has to prove the access it is claiming.
+    if ! nf_acl_account_can "$account" x "$NF_OPENCODE"; then
+      nf_acl_grant_binary_read_execute "$NF_OPENCODE" "$account" || {
+        log_error "Could not grant ${account} execute access to ${NF_OPENCODE}: ${NF_ACL_FAIL_DETAIL}"
+        return 1
+      }
+      nf_acl_grant_ancestors_traverse "$NF_OPENCODE" "$account" || {
+        log_error "Could not grant ${account} traverse access to an ancestor of ${NF_OPENCODE}: ${NF_ACL_FAIL_DETAIL}"
+        return 1
+      }
+    fi
+    nf_acl_account_can "$account" x "$NF_OPENCODE" || {
+      log_error "${account} still cannot execute ${NF_OPENCODE} after granting access."
+      log_error "The managed editorial service cannot start without it."
       return 1
     }
   fi
@@ -1320,6 +1363,29 @@ nf_verify_acl_grants() {
 # ancestor), because this directory lives outside the author's home, where
 # ambient permissions are not something this capability is willing to
 # assume.
+# lib/platform.sh's nf_acl_grant_ancestors_traverse() runs unprivileged,
+# correct for every other ancestor-traverse grant in this file, which stops
+# at $HOME and targets directories the author already owns. This one stops
+# at "/" because NF_HEALTH_STATUS_DIR lives outside the author's home by
+# design, so its ancestors (/var, /var/log on the real default) are
+# root-owned, and setfacl/chmod +a on a path you do not own fails closed
+# with EPERM regardless of what you are trying to grant. lib/platform.sh
+# has no privileged variant of that primitive and this wave does not own
+# that file, so the one-line grant command it would otherwise issue is
+# reproduced here, routed through nf_sa_priv.
+nf_health_probe_grant_ancestor_traverse_priv() {
+  local target="$1" account="$2"
+  local dir
+
+  while IFS= read -r dir; do
+    if [[ "$NF_OS" == "linux" ]]; then
+      nf_sa_priv setfacl -m "u:${account}:x" "$dir" || return 1
+    else
+      nf_sa_priv chmod +a "${account} allow search" "$dir" || return 1
+    fi
+  done < <(nf_path_ancestors "$target" "/")
+}
+
 nf_health_probe_provision_status_dir() {
   local account="$NF_SERVICE_ACCOUNT_NAME"
   local status_group="${NF_SERVICE_STATUS_GROUP}"
@@ -1338,8 +1404,8 @@ nf_health_probe_provision_status_dir() {
     log_error "Could not set permissions on ${NF_HEALTH_STATUS_DIR}."
     return 1
   }
-  nf_acl_grant_ancestors_traverse "$NF_HEALTH_STATUS_DIR" "$account" "/" || {
-    log_error "Could not grant ${account} traverse access to an ancestor of ${NF_HEALTH_STATUS_DIR}: ${NF_ACL_FAIL_DETAIL}"
+  nf_health_probe_grant_ancestor_traverse_priv "$NF_HEALTH_STATUS_DIR" "$account" || {
+    log_error "Could not grant ${account} traverse access to an ancestor of ${NF_HEALTH_STATUS_DIR}."
     return 1
   }
   log_ok "Status directory ${NF_HEALTH_STATUS_DIR} ready (readable by ${status_group})"
@@ -1855,10 +1921,9 @@ install_opencode_launchd_daemon() {
 # LaunchDaemon), so there is no longer an "old-shaped" template to write
 # into the still-per-user path a not-yet-migrated install runs its opencode
 # service from. Converting that install to the new system-level unit is
-# Task Group 11's job (the service account has to exist and the ACL
-# baseline has to be captured first, neither of which an ordinary
-# `--upgrade` run does today); until that migration lands, an existing
-# install's opencode LaunchAgent is left exactly as it is.
+# nf_migrate_opencode_service_to_system_account() below (Task Group 11),
+# called from lib/migrations.sh's migrate_0_11_0_enforce_canon_os_boundary,
+# not this function.
 nf_migrate_launchd_secret_loading() {
   local plist
 
@@ -1870,6 +1935,65 @@ nf_migrate_launchd_secret_loading() {
   if launchctl list com.novel-forge.watcher > /dev/null 2>&1; then
     launchctl unload "$plist" || return 1
   fi
+}
+
+# enforce-canon-os-boundary Task 11.12: converts an existing install's
+# opencode service from the legacy per-login unit to the system-level,
+# service-account-owned one. Order is load-bearing, not incidental: stop the
+# prior service first (so nothing is running under two identities at once),
+# install and enable the new system unit, verify it actually starts and
+# passes the startup health probe (nf_verify_managed_services — the same
+# verification fresh_install()/run_repair() already rely on, which starts
+# the unit and checks it is active), and only once that verification passes
+# remove the prior unit file. Removing the old file before the new one is
+# proven to work would leave an install with neither a running legacy
+# service nor a confirmed-working new one if the new unit failed to start.
+#
+# Idempotent: once the system-level unit is already on disk and the legacy
+# one is already gone, this returns immediately without touching anything,
+# so re-running the migration (Task 11.15) or resuming it after an
+# interruption mid-conversion (Task 11.14) never re-stops an
+# already-stopped legacy unit or re-verifies a service this step already
+# confirmed healthy in a prior run.
+nf_migrate_opencode_service_to_system_account() {
+  local legacy new_present=false legacy_present=false
+
+  case "$NF_SERVICE_MANAGER" in
+    systemd)
+      legacy="${NF_SERVICE_DIR}/novel-forge-opencode.service"
+      [[ -e "${NF_OPENCODE_SERVICE_DIR}/novel-forge-opencode.service" ]] && new_present=true
+      [[ -e "$legacy" ]] && legacy_present=true
+      [[ "$new_present" == true && "$legacy_present" == false ]] && return 0
+
+      if [[ "$legacy_present" == true ]] && systemctl --user is-active --quiet novel-forge-opencode.service 2> /dev/null; then
+        systemctl --user disable --now novel-forge-opencode.service || return 1
+      fi
+      install_opencode_systemd_service || return 1
+      nf_verify_managed_services || return 1
+      if [[ "$legacy_present" == true ]]; then
+        rm -f "$legacy" || return 1
+        command -v systemctl > /dev/null 2>&1 && { systemctl --user daemon-reload || return 1; }
+      fi
+      ;;
+    launchd)
+      legacy="${NF_SERVICE_DIR}/com.novel-forge.opencode.plist"
+      [[ -e "${NF_OPENCODE_SERVICE_DIR}/com.novel-forge.opencode.plist" ]] && new_present=true
+      [[ -e "$legacy" ]] && legacy_present=true
+      [[ "$new_present" == true && "$legacy_present" == false ]] && return 0
+
+      if [[ "$legacy_present" == true ]] && launchctl list com.novel-forge.opencode > /dev/null 2>&1; then
+        launchctl unload "$legacy" || return 1
+      fi
+      install_opencode_launchd_daemon || return 1
+      nf_verify_managed_services || return 1
+      [[ "$legacy_present" == true ]] && { rm -f "$legacy" || return 1; }
+      ;;
+    *)
+      return 0
+      ;;
+  esac
+
+  log_ok "Migrated the managed OpenCode service to the system-level, ${NF_SERVICE_ACCOUNT_NAME}-owned unit."
 }
 
 # ─── Completion ─────────────────────────────────────────────────────────────
@@ -2200,6 +2324,7 @@ uninstall_list_targets() {
       ;;
   esac
   log_info "  ${NF_HEALTH_STATUS_DIR} (heartbeat and log output)"
+  log_info "  ${NF_SERVICE_ACCOUNT_NAME} service account, its groups, and its state directory (owned only; restores recorded ACLs and ownership first)"
   log_info "  ${HOME}/.local/bin/novel-forge-watcher"
   log_info "  ${HOME}/.local/bin/novel-forge"
   log_info "  ${HOME}/.local/bin/novel-forge-validator"
@@ -2293,6 +2418,190 @@ uninstall_falkordb() {
   docker rm -f "$container" > /dev/null
 }
 
+# ─── Metadata Restoration (enforce-canon-os-boundary Tasks 12.2, 12.3) ──────
+#
+# `setfacl --set-file=-`/macOS's `chmod -N` + replay both *replace* a path's
+# whole ACL rather than remove one named entry, so restoring from the exact
+# text lib/metadata.sh captured both strips every grant this framework ever
+# added (Task 12.2) and puts back whatever the author had before (Task
+# 12.3) in the same step — there is no window where a path carries neither.
+# A symlink is restored by ownership alone: Linux has no lchmod(2), so a
+# symlink's permission bits are not independently settable, and it never
+# carried an ACL of its own to begin with (lib/metadata.sh's own capture
+# comment explains why); `chown -h` never follows it to its target.
+# Routed through nf_sa_priv, not called directly: a path's recorded
+# ancestors can include a directory the author never owned in the first
+# place (an off-repository grant's ancestor chain can reach outside the
+# author's home into root-owned territory, for example /var on the real
+# NF_HEALTH_STATUS_DIR default), and restoring there needs exactly the
+# privilege granting it there would have needed.
+nf_acl_restore_linux() {
+  local path="$1" acl="$2"
+
+  if [[ -z "$acl" ]]; then
+    nf_sa_priv setfacl -b "$path"
+  else
+    printf '%s\n' "$acl" | nf_sa_priv setfacl --set-file=- "$path"
+  fi
+}
+
+# Unverified from this Linux development machine, the same caveat already
+# recorded for every other macOS ACL branch in this codebase: `chmod -N`
+# strips every existing ACE, then each recorded ACE line (already in
+# `chmod +a`'s own grammar, since lib/platform.sh's nf_acl_text() captures
+# macOS ACLs via `ls -le`) is replayed in order.
+nf_acl_restore_macos() {
+  local path="$1" acl="$2"
+  local line
+
+  nf_sa_priv chmod -N "$path" 2> /dev/null
+  [[ -z "$acl" ]] && return 0
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    nf_sa_priv chmod +a "$line" "$path" || return 1
+  done <<< "$acl"
+}
+
+nf_restore_path_from_baseline() {
+  local path="$NF_METADATA_READ_DECODED_PATH"
+  local owner_user="$NF_METADATA_READ_OWNER_USER"
+  local owner_group="$NF_METADATA_READ_OWNER_GROUP"
+  local mode="$NF_METADATA_READ_MODE"
+  local acl="$NF_METADATA_READ_ACL"
+  local type="$NF_METADATA_READ_TYPE"
+
+  [[ -e "$path" || -L "$path" ]] || return 0
+
+  if [[ -n "$owner_user" && -n "$owner_group" ]]; then
+    nf_sa_priv chown -h "${owner_user}:${owner_group}" "$path" || return 1
+  fi
+
+  [[ "$type" == "symlink" ]] && return 0
+
+  if [[ "$NF_OS" == "linux" ]]; then
+    nf_acl_restore_linux "$path" "$acl" || return 1
+  else
+    nf_acl_restore_macos "$path" "$acl" || return 1
+  fi
+
+  [[ -n "$mode" ]] && { nf_sa_priv chmod "$mode" "$path" || return 1; }
+}
+
+# Reads lib/metadata.sh's own baseline file (never re-derives its format)
+# and restores every recorded path, continuing past a single path's failure
+# so one unreadable or already-gone entry does not abandon the rest of the
+# repository in a half-restored state — the same partial-but-honest
+# pattern nf_metadata_capture_paths() itself uses.
+uninstall_restore_protected_metadata() {
+  local line restored=0 failed=0
+
+  [[ -f "$NF_METADATA_BASELINE_FILE" ]] || return 0
+
+  if ! nf_metadata_verify_integrity "$NF_METADATA_BASELINE_FILE"; then
+    log_error "Cannot restore pre-install ownership and ACL state: ${NF_METADATA_FAIL_REASON} (${NF_METADATA_FAIL_DETAIL})."
+    log_error "Leaving every ACL grant and ownership change exactly as installed rather than restoring from an unreadable record."
+    return 1
+  fi
+
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    if ! nf_metadata_read_entry "$line"; then
+      log_warn "Could not read a metadata baseline record; leaving the corresponding path untouched."
+      failed=1
+      continue
+    fi
+    if nf_restore_path_from_baseline; then
+      restored=$((restored + 1))
+    else
+      log_warn "Could not restore ${NF_METADATA_READ_DECODED_PATH} to its recorded ownership and ACL state."
+      failed=1
+    fi
+  done < "$NF_METADATA_BASELINE_FILE"
+
+  log_ok "Restored pre-install ownership, mode, and ACL state for ${restored} path(s)."
+  [[ $failed -eq 0 ]]
+}
+
+# ─── Service Account Removal (enforce-canon-os-boundary Task 12.4) ─────────
+#
+# Deletion lives here, not in lib/service_account.sh, which this wave does
+# not own; it reuses that file's read-only ownership-proof functions
+# (nf_sa_verify_account_owned/_group_owned/_state_dir_owned) exactly as
+# nf_service_account_ensure() does for hardening, applying the identical
+# "verify, then act" rule to deletion instead. Every verification runs
+# before anything is deleted, because deleting the account first would make
+# a later nf_sa_verify_group_owned() call (which itself re-verifies the
+# account) report the primary group as unowned purely because the account
+# it needs to check against is already gone — not because the group itself
+# ever stopped being Novel Forge's.
+nf_sa_delete_account() {
+  if [[ "$NF_OS" == "linux" ]]; then
+    nf_sa_priv userdel "$1"
+  else
+    nf_sa_priv dscl . -delete "/Users/$1"
+  fi
+}
+
+nf_sa_delete_group() {
+  if [[ "$NF_OS" == "linux" ]]; then
+    nf_sa_priv groupdel "$1"
+  else
+    nf_sa_priv dseditgroup -o delete "$1"
+  fi
+}
+
+uninstall_service_account() {
+  local account="$NF_SERVICE_ACCOUNT_NAME"
+  local group="$NF_SERVICE_ACCOUNT_GROUP"
+  local status_group="$NF_SERVICE_STATUS_GROUP"
+  local state_dir="$NF_SERVICE_ACCOUNT_HOME"
+  local account_owned=false primary_group_owned=false status_group_owned=false
+  local state_dir_owned=false
+
+  nf_sa_account_exists "$account" || return 0
+
+  if nf_sa_verify_account_owned "$account"; then
+    account_owned=true
+    nf_sa_verify_group_owned "$group" owned_service_account_group_gid &&
+      primary_group_owned=true
+    nf_sa_verify_group_owned "$status_group" owned_service_status_group_gid &&
+      status_group_owned=true
+    nf_sa_verify_state_dir_owned "$state_dir" && state_dir_owned=true
+  fi
+
+  if [[ "$state_dir_owned" == true ]]; then
+    nf_sa_priv rm -rf -- "$state_dir" || return 1
+    log_ok "Removed service account state directory: ${state_dir}"
+  elif [[ -e "$state_dir" ]]; then
+    log_warn "Preserved ${state_dir} because Novel Forge cannot prove it created it."
+  fi
+
+  if [[ "$account_owned" == true ]]; then
+    nf_sa_delete_account "$account" || return 1
+    log_ok "Removed service account ${account}"
+  else
+    log_warn "Preserved service account ${account} because Novel Forge cannot prove it created it."
+  fi
+
+  if nf_sa_group_exists "$group"; then
+    if [[ "$primary_group_owned" == true ]]; then
+      nf_sa_delete_group "$group" || return 1
+      log_ok "Removed group ${group}"
+    else
+      log_warn "Preserved group ${group} because Novel Forge cannot prove it created it."
+    fi
+  fi
+
+  if nf_sa_group_exists "$status_group"; then
+    if [[ "$status_group_owned" == true ]]; then
+      nf_sa_delete_group "$status_group" || return 1
+      log_ok "Removed group ${status_group}"
+    else
+      log_warn "Preserved group ${status_group} because Novel Forge cannot prove it created it."
+    fi
+  fi
+}
+
 uninstall_owned_directory() {
   local marker_key="$1"
   local token_key="$2"
@@ -2348,6 +2657,8 @@ uninstall_framework() {
   fi
 
   uninstall_services || return 1
+  uninstall_restore_protected_metadata || return 1
+  uninstall_service_account || return 1
   uninstall_falkordb || return 1
   uninstall_owned_file owned_watcher_launcher_sha256 \
     "${HOME}/.local/bin/novel-forge-watcher" || return 1

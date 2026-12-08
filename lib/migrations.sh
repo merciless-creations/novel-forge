@@ -19,6 +19,7 @@ NF_MIGRATIONS=(
   "0.8.0:migrate_0_8_0_installer_boundary_hardening"
   "0.9.0:migrate_0_9_0_seal_existing_ledgers"
   "0.10.0:migrate_0_10_0_remove_ai_writers_workshop"
+  "0.11.0:migrate_0_11_0_enforce_canon_os_boundary"
 )
 
 migrate_0_2_0_adopt_install_marker() {
@@ -656,6 +657,121 @@ migrate_0_10_0_remove_ai_writers_workshop() {
       log_warn "Preserved AI Writers Workshop checkout: ${NF_OWNED_DIRECTORY_DETAIL}."
       ;;
   esac
+}
+
+# enforce-canon-os-boundary Task 11.1: the migration that actually reaches an
+# existing install. Every function it calls already exists for a fresh
+# install/`--repair` and is already idempotent on its own, which is what
+# makes re-running this migration a no-op (Task 11.15) and what makes
+# resuming after an interruption at any one step safe (Tasks 11.13-11.14):
+# nothing here tracks its own progress, because every step it calls already
+# tolerates being asked to do work that is already done. Order matters and
+# is fixed: service account, then metadata baseline, then ACL grants, then
+# service-topology conversion — capturing before granting is a spec
+# requirement, not a style choice.
+#
+# This file is sourced on its own by its own test suite and by a few other
+# migrations (nf_migration_load_lifecycle_dependencies does the same thing
+# for lib/lifecycle.sh/lib/ledger.sh). The setup.sh-level steps below are
+# guarded with `command -v` the same way migrate_0_7_0_region_boundary and
+# migrate_0_8_0_installer_boundary_hardening already guard
+# install_opencode_json/install_watcher: real when setup.sh already defined
+# them (always true inside an actual `setup.sh --upgrade` run), skipped in a
+# lib-only context. The service account step is not optional the same way,
+# so when setup.sh's nf_service_account_provision wrapper is unavailable
+# this loads lib/service_account.sh/lib/metadata.sh directly and calls
+# nf_service_account_ensure() itself.
+nf_migration_load_service_account_dependencies() {
+  local lib_dir
+
+  lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || return 1
+
+  command -v nf_metadata_capture_tree > /dev/null 2>&1 || {
+    # shellcheck source=lib/metadata.sh
+    source "${lib_dir}/metadata.sh" || return 1
+  }
+  command -v nf_service_account_ensure > /dev/null 2>&1 || {
+    # shellcheck source=lib/service_account.sh
+    source "${lib_dir}/service_account.sh" || return 1
+  }
+}
+
+nf_migration_acl_tooling_present() {
+  [[ "${NF_OS}" == "linux" ]] || return 0
+  command -v setfacl > /dev/null 2>&1 && return 0
+  echo "migrate_0_11_0: setfacl is missing; install the 'acl' package, then re-run the upgrade" >&2
+  return 1
+}
+
+migrate_0_11_0_enforce_canon_os_boundary() {
+  # An upgrade never runs install_system_deps, so unlike a fresh install
+  # nothing here has installed the Linux ACL tooling this migration depends
+  # on. Checked before the account is provisioned: without it the migration
+  # creates an OS account and captures a baseline, then fails at the grant
+  # claiming the filesystem is incapable, when the real answer is one
+  # package.
+  nf_migration_acl_tooling_present || return 1
+
+  if command -v nf_service_account_provision > /dev/null 2>&1; then
+    nf_service_account_provision || return 1
+  else
+    nf_migration_load_service_account_dependencies || {
+      echo "migrate_0_11_0: service_account.sh/metadata.sh could not be loaded" >&2
+      return 1
+    }
+    if nf_service_account_ensure; then
+      case "$NF_SERVICE_ACCOUNT_RESULT" in
+        created)  echo "migrate_0_11_0: created service account ${NF_SERVICE_ACCOUNT_NAME}" ;;
+        hardened) echo "migrate_0_11_0: service account ${NF_SERVICE_ACCOUNT_NAME} already existed and verified as Novel Forge's; re-hardened" ;;
+      esac
+    else
+      echo "migrate_0_11_0: could not provision ${NF_SERVICE_ACCOUNT_NAME} (${NF_SA_FAIL_REASON}): ${NF_SA_FAIL_DETAIL}" >&2
+      return 1
+    fi
+  fi
+
+  # Deploys/refreshes the watcher, the author command, and
+  # lib/health_probe.sh under the novels repository before the service
+  # topology conversion below ever points a unit at
+  # <novels>/.novel-forge/health_probe.sh: an install that reached 0.8.0 (or
+  # later) before the health probe existed has never had install_watcher
+  # deploy that file, and this step is what guarantees it exists here rather
+  # than assuming a past migration already put it there.
+  if command -v install_watcher > /dev/null 2>&1; then
+    install_watcher || return 1
+  fi
+
+  # Task 11.2-11.8 / Fresh-install-and-migration baseline capture: MUST run
+  # before either ACL grant step below ever changes an owning user, group,
+  # mode, or ACL entry, so uninstall can restore exactly what an upgraded
+  # install had before this migration touched it (service-account-isolation's
+  # metadata-capture requirement; this ordering is itself a requirement, not
+  # an implementation choice).
+  if command -v nf_capture_fresh_install_metadata_baseline > /dev/null 2>&1; then
+    nf_capture_fresh_install_metadata_baseline || return 1
+  fi
+
+  # Task 11.9-11.11: the idempotent ACL/ownership conversion for every
+  # protected path under the novels repository and every off-repository
+  # grant, including the macOS direct-ACE retrofit for existing content —
+  # nf_service_account_apply_acls already performs all three through the
+  # same nf_acl_grant_tree_read/_write/_read_write primitives a fresh
+  # install uses, because those primitives apply the plain ACE to every
+  # existing path directly (not only the inheritable default entry), which
+  # is exactly Task 2.4/11.11's macOS retrofit requirement.
+  if command -v nf_service_account_apply_acls > /dev/null 2>&1; then
+    nf_service_account_apply_acls || return 1
+  fi
+
+  # Task 11.12: stops the prior per-user service, installs the system-level
+  # service, verifies the health probe, and only then removes the prior
+  # unit file — see nf_migrate_opencode_service_to_system_account()'s own
+  # header in setup.sh for why that exact order matters.
+  if command -v nf_migrate_opencode_service_to_system_account > /dev/null 2>&1; then
+    nf_migrate_opencode_service_to_system_account || return 1
+  fi
+
+  marker_set "enforce_canon_os_boundary_migration" "0.11.0"
 }
 
 # ─── Dispatcher ─────────────────────────────────────────────────────────────

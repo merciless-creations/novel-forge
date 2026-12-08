@@ -180,6 +180,13 @@ nf_e2e_prepare() {
   # harness's fake systemctl/launchctl on PATH above.
   install_opencode_systemd_service() { :; }
   install_opencode_launchd_daemon() { :; }
+  # Task Group 11's migration conversion step calls the two functions above
+  # plus nf_verify_managed_services and real systemctl/launchctl disable and
+  # daemon-reload calls against the system unit path; stubbed as a whole for
+  # the identical host-safety reason, not because the production migration
+  # skips this step. The real conversion (stop legacy, install system unit,
+  # verify, remove legacy) is covered by lib/migrations.sh's own tests.
+  nf_migrate_opencode_service_to_system_account() { :; }
   install_validator() {
     mkdir -p "$(dirname "$NF_VALIDATOR_BIN")"
     printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$NF_VALIDATOR_BIN"
