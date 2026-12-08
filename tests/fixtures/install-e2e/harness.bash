@@ -12,6 +12,13 @@ case "${1:-}" in
   --version)
     echo '1.19.3'
     ;;
+  --help)
+    cat <<'HELP'
+Commands:
+  opencode web                 start opencode server and open web interface
+  opencode serve               starts a headless opencode server
+HELP
+    ;;
   auth)
     if [[ "${NF_E2E_REVIEW_MODE:-success}" == missing-provider ]]; then
       echo '0 credentials'
@@ -98,7 +105,13 @@ log="${HOME}/.e2e-launchd.log"
 mkdir -p "$state"
 printf '%s\n' "$*" >> "$log"
 case "${1:-}" in
-  list) [[ -e "${state}/${2}" ]] ;;
+  list)
+    if [[ -e "${state}/${2}" ]]; then
+      printf '{\n\t"PID" = 4242;\n\t"LastExitStatus" = 0;\n};\n'
+    else
+      exit 1
+    fi
+    ;;
   load)
     service="$(basename "$2" .plist)"
     touch "${state}/${service}"
@@ -124,8 +137,18 @@ case "${1:-}" in
 esac
 STUB
 
+  # The surface probe asks an HTTP server on the configured port whether it
+  # answers. No service is really started here, so this stub stands in for
+  # the one real editor; the unstubbed proof is tests/container-install.sh,
+  # where a real systemd starts a real OpenCode on a real port.
+  cat > "${NF_E2E_BIN}/curl" <<'STUB'
+#!/usr/bin/env bash
+printf '%s' "${NF_E2E_SURFACE_CODE:-200}"
+exit 0
+STUB
+
   chmod +x "${NF_E2E_BIN}/opencode" "${NF_E2E_BIN}/systemctl" \
-    "${NF_E2E_BIN}/launchctl" "${NF_E2E_BIN}/docker"
+    "${NF_E2E_BIN}/launchctl" "${NF_E2E_BIN}/docker" "${NF_E2E_BIN}/curl"
 }
 
 nf_e2e_prepare() {
@@ -152,6 +175,10 @@ nf_e2e_prepare() {
   # harness must never touch the test runner's actual host.
   NF_OPENCODE_SERVICE_DIR="${HOME}/.e2e-system-services"
   NF_HEALTH_STATUS_DIR="${HOME}/.e2e-health-status"
+  # The real settle-and-recheck window (lib/verification.sh) would otherwise
+  # add several real seconds of sleep per verified service to every run of
+  # this suite; a stubbed environment has nothing that actually flaps.
+  NF_SERVICE_SETTLE_TIMEOUT=0
 
   sed_i() {
     local expression="$1"

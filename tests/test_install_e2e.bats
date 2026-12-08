@@ -38,8 +38,15 @@ snapshot_install_state() {
   local destination="$1" file
 
   : > "$destination"
+  # The marker records when the run happened, so two runs straddling a
+  # second boundary differ there legitimately. Checksumming it whole made
+  # this test pass only when both runs shared a wall-clock second. The
+  # claim being made is that re-running changes no installed state, and a
+  # timestamp recording that a run occurred is not installed state.
+  printf '%s  install-marker\n' \
+    "$(grep -v '^\(installed_at\|upgraded_at\)=' "$NF_INSTALL_MARKER" | sort | nf_sha256 /dev/stdin)" \
+    >> "$destination"
   for file in \
-    "$NF_INSTALL_MARKER" \
     "${NF_NOVELS_DIR}/opencode.json" \
     "${HOME}/.config/novel-forge/env" \
     "${HOME}/.bashrc"; do
