@@ -37,15 +37,26 @@ teardown() {
 
 account_can() {
   local flag="$1" path="$2"
-  sudo -n -u "$NF_NORM_TEST_ACCOUNT" test "-${flag}" "$path" 2> /dev/null
+  local probe=0
+  nf_acl_account_can "$NF_NORM_TEST_ACCOUNT" "$flag" "$path" || probe=$?
+  if [[ $probe -eq 2 ]]; then
+    echo "probe could not run as ${NF_NORM_TEST_ACCOUNT}: ${NF_ACL_PROBE_DETAIL}" >&2
+    return 1
+  fi
+  return "$probe"
 }
 
 # See tests/test_acl_grants.bats's identical helper for why a bare
 # `! account_can ...` line never actually fails a bats test.
 account_cannot() {
   local flag="$1" path="$2"
-  run sudo -n -u "$NF_NORM_TEST_ACCOUNT" test "-${flag}" "$path"
-  [ "$status" -ne 0 ]
+  run nf_acl_account_can "$NF_NORM_TEST_ACCOUNT" "$flag" "$path"
+  # Status 2 means the question was never asked, which would let this
+  # assertion pass on a host where the probe is broken.
+  [ "$status" -eq 1 ] || {
+    echo "expected a denial, got status ${status}: ${output}" >&2
+    return 1
+  }
 }
 
 make_series() {

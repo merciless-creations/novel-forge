@@ -33,7 +33,13 @@ teardown() {
 
 account_can() {
   local flag="$1" path="$2"
-  sudo -n -u "$NF_SWEEP_TEST_ACCOUNT" test "-${flag}" "$path" 2> /dev/null
+  local probe=0
+  nf_acl_account_can "$NF_SWEEP_TEST_ACCOUNT" "$flag" "$path" || probe=$?
+  if [[ $probe -eq 2 ]]; then
+    echo "probe could not run as ${NF_SWEEP_TEST_ACCOUNT}: ${NF_ACL_PROBE_DETAIL}" >&2
+    return 1
+  fi
+  return "$probe"
 }
 
 @test "the series sweep creates both staging and received and grants write to each" {
