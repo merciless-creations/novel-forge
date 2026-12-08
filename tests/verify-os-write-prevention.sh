@@ -676,8 +676,20 @@ verify_stray_grant_detection() {
     fi
   fi
 
+  # Withdrawing the grant needs a platform branch for the same reason adding
+  # it did. setfacl deletes an entry by the account it names. macOS matches
+  # an entry by the permissions it lists, so a partial subtraction can leave
+  # a residual entry behind; clearing the file's ACL outright and re-adding
+  # the read grant the fixture gave it is the only form that is certain to
+  # end with no write grant. Without this branch the stray grant survived on
+  # macOS, and the health-probe check that runs next then saw canon writable
+  # and reported a protected path rather than the off-repository one it was
+  # testing for.
   if [[ "$NF_OS" == "linux" ]]; then
     setfacl -x "u:${AGENT_ACCOUNT}" "$CANON_FILE" 2> /dev/null
+  else
+    chmod -N "$CANON_FILE" 2> /dev/null
+    nf_acl_set "$CANON_FILE" "$AGENT_ACCOUNT" read_traverse 2> /dev/null
   fi
   restore_target_if_needed canon 2> /dev/null
   if nf_acl_verify_no_unexpected_write "$ROOT" "$AGENT_ACCOUNT"; then
