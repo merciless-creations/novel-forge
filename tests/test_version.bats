@@ -111,6 +111,18 @@ line2"
   [ "$output" = "indeterminate" ]
 }
 
+@test "state is partial when the marker proves ownership but records no version" {
+  mkdir -p "${NF_CONFIG_DIR}"
+  printf '%s\n' \
+    'installed_at=2026-12-03T00:00:00Z' \
+    'owned_service_account_name=novel-forge-agent' \
+    'owned_service_account_token=abc123' > "${NF_INSTALL_MARKER}"
+
+  run detect_install_state
+  [ "$status" -eq 0 ]
+  [ "$output" = "partial" ]
+}
+
 @test "legacy installs resolve to the pre-marker version" {
   nf_fake_legacy_install
   [ "$(effective_installed_version legacy)" = "${NF_PRE_MARKER_VERSION}" ]

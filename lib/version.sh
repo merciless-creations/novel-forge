@@ -179,6 +179,16 @@ missing_components() {
 # separates the two.
 
 # shellcheck disable=SC2120  # novels dir is an optional override; default is the common case
+# True when the marker carries proof that this framework created something
+# outside the novels repository: a service account, a group, a state
+# directory. Those keys are written while an install is still in progress,
+# and they are the only evidence uninstall has that the artefact is ours to
+# remove. A marker holding them is never merely corrupt.
+marker_has_ownership_evidence() {
+  marker_exists || return 1
+  grep -q '^owned_' "${NF_INSTALL_MARKER}" 2> /dev/null
+}
+
 detect_install_state() {
   local novels="${1:-${NF_NOVELS_DIR:-${HOME}/novels}}"
   local present total recorded
@@ -186,6 +196,14 @@ detect_install_state() {
   if marker_exists; then
     recorded="$(installed_version)" || recorded=""
     if [[ -z "$recorded" ]]; then
+      # An install that provisioned an account and then failed leaves its
+      # ownership tokens behind without ever recording a version. That is a
+      # half-finished install, not an unreadable one, and repair is the
+      # honest route out of it.
+      if marker_has_ownership_evidence; then
+        echo "partial"
+        return 0
+      fi
       echo "indeterminate"
       return 1
     fi
