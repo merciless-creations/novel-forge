@@ -56,6 +56,7 @@ shell_sources() {
     "${REPO_ROOT}/lib/lifecycle.sh" \
     "${REPO_ROOT}/lib/findings.sh" \
     "${REPO_ROOT}/lib/ledger.sh" \
+    "${REPO_ROOT}/lib/metadata.sh" \
     "${REPO_ROOT}/lib/confirm.sh" \
     "${REPO_ROOT}/lib/promotion.sh" \
     "${REPO_ROOT}/lib/untrusted.sh" \

@@ -277,6 +277,57 @@ nf_file_mode() {
   stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"
 }
 
+# ─── Filesystem Ownership and ACL Inspection (lstat-based; never dereferences) ──
+# Every function here reports the path's own data, not a symlink target's.
+# GNU `stat` and BSD `stat` both default to lstat(2) semantics unless passed
+# `-L`, which none of these calls do; a caller that wants the target's data
+# must resolve the link itself first and decide that is the intended
+# behaviour, rather than get it silently from a "metadata" call.
+
+nf_file_owner_uid() {
+  stat -c '%u' "$1" 2>/dev/null || stat -f '%u' "$1"
+}
+
+nf_file_owner_gid() {
+  stat -c '%g' "$1" 2>/dev/null || stat -f '%g' "$1"
+}
+
+nf_file_owner_user() {
+  stat -c '%U' "$1" 2>/dev/null || stat -f '%Su' "$1"
+}
+
+nf_file_owner_group() {
+  stat -c '%G' "$1" 2>/dev/null || stat -f '%Sg' "$1"
+}
+
+# Raw ACL entry text for a single path, one entry per line, with no header
+# commentary. Returns empty (not an error) when the platform's ACL tool is
+# missing or the path carries only the base owner/group/other entries that a
+# tool like `getfacl -s` would call nothing worth reporting; an empty ACL is
+# a legitimate captured state, not a failure to capture.
+#
+# Callers MUST NOT pass a symlink here. Neither platform attaches a real ACL
+# to a symlink itself — Linux's getfacl has no way to address one without
+# falling through to the target, and macOS ACLs likewise describe whatever
+# the link resolves to — so the only safe reading is "a symlink has no ACL
+# of its own to capture," decided by the caller before this is reached.
+nf_acl_text() {
+  local path="$1"
+
+  if [[ "$NF_OS" == "linux" ]]; then
+    command -v getfacl > /dev/null 2>&1 || return 0
+    getfacl --omit-header --absolute-names -p "$path" 2> /dev/null | grep -v '^$' || true
+  elif [[ "$NF_OS" == "macos" ]]; then
+    # `ls -le` prints the ordinary long-listing line first, then one ACL
+    # entry per line beneath it; only the entry lines are the ACL itself.
+    # `find` has no equivalent to offer here — this is not a directory
+    # listing being parsed for filenames, it is the only way macOS exposes
+    # an ACL as text.
+    # shellcheck disable=SC2012
+    ls -le "$path" 2> /dev/null | tail -n +2
+  fi
+}
+
 # Job identifiers are generated, never derived from a dropped filename.
 # The output contains only lowercase hexadecimal characters and hyphens.
 nf_new_job_id() {
