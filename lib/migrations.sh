@@ -53,6 +53,8 @@ migrate_0_3_0_transactional_inbox() {
   mkdir -p "${inbox}/tmp" "${inbox}/ready" "${inbox}/quarantine" \
     "${NF_ARCHIVE_DIR:-${HOME}/.local/share/novel-forge/archive}" || return 1
 
+  migrate_publish_staged_inbox_jobs "$inbox" || return 1
+
   # The old watcher derived directory names from filenames, so a drop named
   # ".notes.zip" left a hidden directory behind. Collect the list before
   # touching anything so the glob setting is restored on every exit path.
@@ -73,6 +75,31 @@ migrate_0_3_0_transactional_inbox() {
   done
 }
 
+# Migration jobs already have complete manifests before legacy content enters
+# tmp/. Finishing that forward-only transaction matches live intake and avoids
+# putting author content back under a legacy name the new watcher may misread.
+migrate_publish_staged_inbox_jobs() {
+  local inbox="$1"
+  local staged job destination
+
+  for staged in "${inbox}/tmp"/*/; do
+    [[ -d "$staged" && -f "${staged}/.migration-0.3.0" ]] || continue
+    job="$(basename "$staged")"
+    destination="${inbox}/ready/${job}"
+
+    if [[ -d "${staged}/content" && -f "${staged}/manifest.json" ]]; then
+      [[ ! -e "$destination" ]] || return 1
+      mv "${staged%/}" "$destination" || return 1
+      continue
+    fi
+
+    # No content means interruption happened before the atomic legacy-directory
+    # move. Only migration-owned bookkeeping exists here; the source is intact.
+    rm -f "${staged}/.migration-0.3.0" "${staged}/manifest.json" || return 1
+    rmdir "${staged%/}" || return 1
+  done
+}
+
 # nf_write_manifest reads its fields from the NF_* globals set below. That data
 # flow crosses into intake.sh, where the linter cannot follow it.
 # shellcheck disable=SC2034
@@ -81,17 +108,13 @@ migrate_inbox_dir_to_job() {
   local name="$2"
   local job tmp_job entries
 
+  entries="$(cd "${inbox}/${name}" && find . -type f | sed 's|^\./||')" || return 1
   job="$(nf_new_job_id)" || return 1
   tmp_job="${inbox}/tmp/${job}"
 
   mkdir -p "$tmp_job" || return 1
 
-  # A single rename puts the old directory where content belongs. Nothing is
-  # copied and nothing is removed, so an interruption leaves either the
-  # original directory or a complete job, never a half-migrated one.
-  mv "${inbox}/${name}" "${tmp_job}/content" || return 1
-
-  entries="$(cd "${tmp_job}/content" && find . -type f | sed 's|^\./||')"
+  : > "${tmp_job}/.migration-0.3.0" || return 1
 
   NF_JOB_ID="$job"
   # The old layout kept no copy of the dropped file, so there is no checksum
@@ -103,7 +126,14 @@ migrate_inbox_dir_to_job() {
   NF_DUPLICATE_OF=""
   NF_ACCEPTED_AT="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 
+  # A completed manifest marks this as a migration-owned transaction. Writing
+  # it before the rename means content in tmp/ is always safe to publish later.
   nf_write_manifest "$tmp_job" "migrated" "pre_transactional_inbox" "$entries" || return 1
+
+  # A single rename puts the old directory where content belongs. Nothing is
+  # copied and nothing is removed, so an interruption leaves either the
+  # original directory or a complete job, never a half-migrated one.
+  mv "${inbox}/${name}" "${tmp_job}/content" || return 1
 
   mv "$tmp_job" "${inbox}/ready/${job}" || return 1
 }

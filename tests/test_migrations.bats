@@ -345,6 +345,95 @@ nf_backup_has_checksum() {
   [ "$(nf_ready_jobs | wc -l)" -eq 1 ]
 }
 
+@test "an interrupted inbox migration publishes its staged content on rerun" {
+  nf_fake_legacy_install
+  local legacy="${NF_NOVELS_DIR}/.inbox/book one"
+  local fake_bin="${NF_TEST_TMP}/fake-bin"
+  local blocked="${NF_TEST_TMP}/publish-blocked"
+  local original_path="$PATH"
+  local runner="${NF_TEST_TMP}/run-migration.sh"
+  local deadline pid child staged
+  mkdir -p "$legacy/nested" "$fake_bin"
+  printf '%s\n' 'chapter survives' > "$legacy/chapter-01.docx"
+  printf '%s\n' 'notes survive' > "$legacy/nested/notes.md"
+
+  export NF_REAL_MV
+  NF_REAL_MV="$(command -v mv)"
+  export NF_TEST_READY_BLOCK="$blocked"
+  cat > "${fake_bin}/mv" <<'STUB'
+#!/usr/bin/env bash
+destination=""
+for argument in "$@"; do
+  destination="$argument"
+done
+if [[ "$destination" == */.inbox/ready/* ]]; then
+  printf '%s\n' "$$" > "$NF_TEST_READY_BLOCK"
+  while kill -0 "$NF_TEST_MIGRATION_PID" 2> /dev/null; do :; done
+  exit 143
+fi
+exec "$NF_REAL_MV" "$@"
+STUB
+  chmod +x "${fake_bin}/mv"
+
+  cat > "$runner" <<RUNNER
+#!/usr/bin/env bash
+set -uo pipefail
+export HOME="${HOME}"
+export NF_NOVELS_DIR="${NF_NOVELS_DIR}"
+export NF_DROPZONE="${NF_DROPZONE}"
+export NF_TEST_READY_BLOCK="${blocked}"
+export NF_REAL_MV="${NF_REAL_MV}"
+export PATH="${fake_bin}:${PATH}"
+export NF_TEST_MIGRATION_PID=\$\$
+source "${NF_REPO_ROOT}/lib/platform.sh"
+source "${NF_REPO_ROOT}/lib/notify.sh"
+source "${NF_REPO_ROOT}/lib/intake.sh"
+source "${NF_REPO_ROOT}/lib/version.sh"
+source "${NF_REPO_ROOT}/lib/migrations.sh"
+nf_resolve_paths
+migrate_0_3_0_transactional_inbox
+RUNNER
+  chmod +x "$runner"
+
+  "$runner" > "${NF_TEST_TMP}/migration.log" 2>&1 &
+  pid=$!
+  deadline=$(( $(date +%s) + 10 ))
+  while kill -0 "$pid" 2> /dev/null && [[ ! -f "$blocked" ]] &&
+        [[ $(date +%s) -lt $deadline ]]; do :; done
+  [[ -f "$blocked" ]] || {
+    kill -9 "$pid" 2> /dev/null || true
+    wait "$pid" 2> /dev/null || true
+    printf 'never observed staged publication; runner log:\n%s\n' \
+      "$(cat "${NF_TEST_TMP}/migration.log")" >&2
+    return 1
+  }
+
+  child="$(< "$blocked")"
+  staged="$(find "${NF_NOVELS_DIR}/.inbox/tmp" -mindepth 2 -maxdepth 2 -type d -name content -print -quit)"
+  [[ -n "$staged" ]]
+  kill -9 "$pid" 2> /dev/null || true
+  wait "$pid" 2> /dev/null || true
+  deadline=$(( $(date +%s) + 10 ))
+  while kill -0 "$child" 2> /dev/null && [[ $(date +%s) -lt $deadline ]]; do :; done
+  if kill -0 "$child" 2> /dev/null; then
+    kill -9 "$child" 2> /dev/null || true
+    return 1
+  fi
+
+  PATH="$original_path"
+  export PATH
+  migrate_0_3_0_transactional_inbox
+
+  [ ! -e "$legacy" ]
+  [ "$(nf_ready_jobs | wc -l)" -eq 1 ]
+  local job
+  job="$(nf_ready_jobs)"
+  [ "$(< "${job}/content/chapter-01.docx")" = "chapter survives" ]
+  [ "$(< "${job}/content/nested/notes.md")" = "notes survive" ]
+  [ "$(nf_manifest_field "${job}/manifest.json" source_filename)" = "book one" ]
+  [ -z "$(find "${NF_NOVELS_DIR}/.inbox/tmp" -mindepth 1 -print -quit)" ]
+}
+
 @test "upgrading a four-skill install adds the three that were missing" {
   nf_fake_legacy_install
   [ "$(find "${NF_NOVELS_DIR}/.opencode/skills" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 4 ]
