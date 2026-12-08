@@ -26,6 +26,7 @@ NF_HP_DEPLOY=""
 NF_HP_NOVELS=""
 
 setup() {
+  nf_require_os_account_support
   nf_sandbox_setup
   # shellcheck source=lib/platform.sh
   source "${NF_REPO_ROOT}/lib/platform.sh"

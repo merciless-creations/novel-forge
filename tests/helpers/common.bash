@@ -135,3 +135,15 @@ nf_fake_partial_install() {
   mkdir -p "${NF_NOVELS_DIR}"
   touch "${NF_NOVELS_DIR}/AGENTS.md"
 }
+
+# These suites create a real throwaway OS account and grant it real ACLs,
+# because the canon boundary cannot be proven any other way. `useradd` is
+# Linux-only, so on any other platform they cannot run at all. Declared here
+# with its reason rather than left to fail sixty times with a confusing
+# message: the gap this leaves is recorded against the macOS verification
+# task, not hidden.
+nf_require_os_account_support() {
+  if ! command -v useradd > /dev/null 2>&1; then
+    skip "needs a throwaway OS account; useradd is unavailable on this platform (see enforce-canon-os-boundary task 7.13)"
+  fi
+}

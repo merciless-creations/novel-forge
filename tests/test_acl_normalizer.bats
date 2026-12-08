@@ -14,6 +14,7 @@ load 'helpers/fixtures'
 NF_NORM_TEST_ACCOUNT=""
 
 setup() {
+  nf_require_os_account_support
   nf_sandbox_setup
   nf_load_intake_lib
 
