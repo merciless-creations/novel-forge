@@ -522,6 +522,42 @@ nf_promotion_prepare_transaction() {
   done < "${transaction}/work.tsv"
 }
 
+# Refuses to overwrite canon that has drifted from what the ledger recorded.
+# A target the ledger has never seen is new content and is left alone; a
+# target the ledger knows, whose bytes no longer match, was changed by
+# something other than a promotion, and writing over it would destroy that
+# change with no record it ever existed.
+#
+# This compares content only, and deliberately does not call
+# nf_ledger_reconcile: that function also compares the document's declared
+# state, and the state in a work row is the artefact's claim about what it
+# supersedes rather than the live document's own. Feeding it that value
+# reports a disagreement on every legitimate second promotion of a path.
+# Whether the declared states agree is already settled by
+# nf_promotion_validate_manifest.
+nf_promotion_reconcile_targets() {
+  local series_dir="$1"
+  local transaction="$2"
+  local target prior new finding supersedes current
+
+  while IFS='|' read -r target prior new finding supersedes; do
+    [[ -n "$target" ]] || continue
+    [[ -f "${series_dir}/${target}" ]] || continue
+    nf_ledger_latest_for_path "$series_dir" "$target" || continue
+    [[ -n "$NF_LEDGER_LATEST_HASH" ]] || continue
+
+    current="$(nf_sha256 "${series_dir}/${target}")" || {
+      nf_promotion_fail "target_unreadable" "could not hash ${target} to compare it against the lifecycle ledger"
+      return 1
+    }
+    if [[ "$current" != "$NF_LEDGER_LATEST_HASH" ]]; then
+      nf_promotion_fail "target_drifted" \
+        "${target} has changed since the lifecycle ledger recorded it; promoting over it would discard that change"
+      return 1
+    fi
+  done < "${transaction}/work.tsv"
+}
+
 nf_promotion_build_validation_root() {
   local series_dir="$1"
   local transaction="$2"
@@ -801,6 +837,7 @@ nf_promote() {
 
   if ! nf_promotion_prepare_transaction "$series_dir" "$identifier" "$transaction" ||
      ! nf_promotion_validate_staged "$series_dir" "$transaction" ||
+     ! nf_promotion_reconcile_targets "$series_dir" "$transaction" ||
      ! nf_promotion_install_transaction "$series_dir" "$transaction" ||
      ! nf_promotion_resolve_findings "$series_dir" "$transaction" ||
      ! nf_promotion_append_ledger "$series_dir" "$identifier" "$token" "$transaction" ||

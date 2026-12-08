@@ -560,3 +560,25 @@ book/manuscript/chapter-02-two.md:7" ]
   [[ "$output" == *"${NF_NOVELS_DIR}/absent-series"* ]]
   [[ "$output" == *"${elsewhere}/absent-series"* ]]
 }
+
+@test "promotion refuses to supersede a canon file that changed outside it" {
+  make_artefact "first" "book/manuscript/chapter-old.md" "the accepted text" "imported"
+  promote_artefact "first"
+
+  local accepted="${NF_SERIES_DIR}/book/manuscript/chapter-old.md"
+  printf '%s\n' "a line nothing recorded" >> "$accepted"
+
+  make_artefact "second" "book/manuscript/chapter-new.md" "a later revision" "proposed" \
+    "book/manuscript/chapter-old.md"
+  validate_and_confirm "second"
+  # nf_promote directly: promote_artefact ends in an assignment, so its own
+  # exit status is always zero and says nothing about the promotion.
+  if nf_promote "$NF_SERIES_DIR" "second" "$PROMOTION_TOKEN"; then
+    false
+  fi
+
+  [ "$NF_PROMOTION_FAIL_REASON" = "target_drifted" ]
+  # The out-of-band change survives, and the supersession never happened.
+  grep -q "a line nothing recorded" "$accepted"
+  [ ! -e "${NF_SERIES_DIR}/book/manuscript/chapter-new.md" ]
+}
