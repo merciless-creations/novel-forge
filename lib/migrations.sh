@@ -392,13 +392,30 @@ nf_region_boundary_enable_allowed() {
   fi
 }
 
+# enforce-canon-os-boundary Task 2.15: extends this existing sweep — already
+# run by setup.sh on every install, upgrade, and --repair — to also apply the
+# service account's write ACL to .forge/staging/ and .forge/received/ for
+# every series it finds, so a series the author creates by hand after
+# installation is covered the next time setup.sh runs, with no root-wide
+# default ACL and no administrator privilege (the author already owns every
+# series directory they create). The ACL half is skipped, not failed, when
+# no service account is configured or provisioned yet — callers that only
+# care about directory creation (every test that sources this file without
+# also sourcing lib/service_account.sh, and any install step that runs this
+# before Task Group 1 provisions the account) keep working unchanged.
 nf_create_series_staging() {
   local novels="${NF_NOVELS_DIR:-${HOME}/novels}"
-  local series_file
+  local account="${NF_SERVICE_ACCOUNT_NAME:-}"
+  local series_file series_dir
 
   [[ -d "$novels" ]] || return 0
   while IFS= read -r -d '' series_file; do
-    mkdir -p "$(dirname "$series_file")/.forge/staging" || return 1
+    series_dir="$(dirname "$series_file")"
+    mkdir -p "${series_dir}/.forge/staging" "${series_dir}/.forge/received" || return 1
+    if [[ -n "$account" ]] && id -u "$account" > /dev/null 2>&1; then
+      nf_acl_grant_tree_write "${series_dir}/.forge/staging" "$account" || return 1
+      nf_acl_grant_tree_write "${series_dir}/.forge/received" "$account" || return 1
+    fi
   done < <(find "$novels" -type f -name 'SERIES.yaml' -print0)
 }
 
