@@ -281,6 +281,15 @@ nf_promotion_acquire_lock() {
   local lock="${series_dir}/.forge/promotion.lock"
   local owner=""
 
+  # mkdir also fails when .forge itself is missing, which is the ordinary
+  # state of a series nothing has been staged into yet. Reporting that as
+  # contention sent a reader hunting for a lock holder that cannot exist.
+  if [[ ! -d "${series_dir}/.forge" ]]; then
+    nf_promotion_fail "series_not_staged" \
+      "${series_dir} has no .forge directory yet, so nothing has been staged for it"
+    return 1
+  fi
+
   if ! mkdir "$lock" 2>/dev/null; then
     [[ -r "${lock}/pid" ]] && owner="$(< "${lock}/pid")"
     if [[ "$owner" =~ ^[0-9]+$ ]] && ! kill -0 "$owner" 2>/dev/null; then

@@ -598,3 +598,45 @@ book/manuscript/chapter-02-two.md:7" ]
   grep -q "a line nothing recorded" "$accepted"
   [ ! -e "${NF_SERIES_DIR}/book/manuscript/chapter-new.md" ]
 }
+
+@test "a series with no forge directory is named as unstaged, not as locked" {
+  local series="${NF_TEST_TMP}/unstaged-series"
+  mkdir -p "${series}/canon"
+  printf '%s\n' 'name: Unstaged' > "${series}/SERIES.yaml"
+
+  local rc=0
+  nf_promotion_acquire_lock "$series" || rc=$?
+
+  [ "$rc" -ne 0 ]
+  [ "$NF_PROMOTION_FAIL_REASON" = "series_not_staged" ]
+  [[ "$NF_PROMOTION_FAIL_DETAIL" != *"another promotion owns"* ]]
+  [[ "$NF_PROMOTION_FAIL_DETAIL" == *".forge"* ]]
+}
+
+@test "a real lock holder is still reported as contention" {
+  local series="${NF_TEST_TMP}/locked-series"
+  mkdir -p "${series}/.forge/promotion.lock"
+  printf '%s\n' "$$" > "${series}/.forge/promotion.lock/pid"
+
+  local rc=0
+  nf_promotion_acquire_lock "$series" || rc=$?
+
+  [ "$rc" -ne 0 ]
+  [ "$NF_PROMOTION_FAIL_REASON" = "promotion_busy" ]
+}
+
+@test "the command tells an author with nothing staged what to do next" {
+  local bare="${NF_NOVELS_DIR}/nothing-staged"
+  mkdir -p "${bare}/canon"
+  printf '%s\n' 'name: Nothing Staged' > "${bare}/SERIES.yaml"
+  printf '%s\n' 'name: Test Series' > "${NF_SERIES_DIR}/SERIES.yaml"
+  install_flat_cli
+
+  run env HOME="$HOME" NF_NOVELS_DIR="$NF_NOVELS_DIR" "$NF_INSTALLED_CLI" reconcile nothing-staged
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"nothing has been staged for this series yet"* ]]
+  [[ "$output" == *"DropZone"* ]]
+  [[ "$output" != *"another promotion owns"* ]]
+  [[ "$output" != *"correct the named filesystem problem"* ]]
+}

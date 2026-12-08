@@ -76,6 +76,11 @@ resolve_series() {
   fi
 
   if ! nf_promotion_initialize "$NF_CLI_SERIES_DIR"; then
+    if [[ "${NF_PROMOTION_FAIL_REASON:-}" == "series_not_staged" ]]; then
+      fail "nothing has been staged for this series yet." \
+        "Drop a manuscript into your DropZone first. The forge prepares a series the first time it imports work into it."
+      return 1
+    fi
     fail "the series could not be recovered: ${NF_PROMOTION_FAIL_DETAIL:-promotion recovery failed}." \
       "Do not edit affected canon paths; correct the named filesystem problem and run this command again."
     return 1
