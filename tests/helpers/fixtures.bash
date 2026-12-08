@@ -124,3 +124,68 @@ except OSError as error:
     raise
 '
 }
+
+# A deterministic stand-in for the model-driven manuscript processor. It
+# exercises the on-disk closure protocol without depending on a model provider.
+nf_fixture_process_ready_job() {
+  local job_dir="$1"
+  local staging_dir="$2"
+  local process_log="$3"
+
+  nf_require_python3 || return 1
+  NF_FIXTURE_JOB_DIR="$job_dir" NF_FIXTURE_STAGING_DIR="$staging_dir" \
+    NF_FIXTURE_PROCESS_LOG="$process_log" python3 - <<'PY'
+import datetime
+import json
+import os
+import pathlib
+import sys
+
+job_dir = pathlib.Path(os.environ["NF_FIXTURE_JOB_DIR"])
+staging_dir = pathlib.Path(os.environ["NF_FIXTURE_STAGING_DIR"])
+process_log = pathlib.Path(os.environ["NF_FIXTURE_PROCESS_LOG"])
+record_path = job_dir / "processed.json"
+job_id = job_dir.name
+
+if not record_path.is_file():
+    raise SystemExit(3)
+
+manifest = json.loads((job_dir / "manifest.json").read_text(encoding="utf-8"))
+if record_path.stat().st_size:
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        raise SystemExit(2)
+    valid = (
+        isinstance(record, dict)
+        and record.get("schema") == 1
+        and isinstance(record.get("job_id"), str)
+        and record.get("job_id") == job_id == manifest.get("job_id")
+        and isinstance(record.get("processed_at"), str)
+        and isinstance(record.get("report_path"), str)
+        and isinstance(record.get("staged_sources"), list)
+        and all(isinstance(path, str) for path in record["staged_sources"])
+        and (record.get("artefact_id") is None or isinstance(record.get("artefact_id"), str))
+    )
+    raise SystemExit(0 if valid else 2)
+
+staged_source = staging_dir / job_id / "chapter.md"
+staged_source.parent.mkdir(parents=True, exist_ok=True)
+staged_source.write_text("staged chapter\n", encoding="utf-8")
+with process_log.open("a", encoding="utf-8") as handle:
+    handle.write(job_id + "\n")
+
+record = {
+    "schema": 1,
+    "job_id": job_id,
+    "processed_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "report_path": str(staging_dir / job_id / "report.md"),
+    "staged_sources": [str(staged_source)],
+    "artefact_id": None,
+}
+with record_path.open("r+", encoding="utf-8") as handle:
+    json.dump(record, handle, indent=2)
+    handle.write("\n")
+    handle.truncate()
+PY
+}

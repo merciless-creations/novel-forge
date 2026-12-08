@@ -62,7 +62,11 @@ The intake job may be closed by writing its `processed.json`, as described below
 ## Step 1: Read the Published Job
 
 1. Read `.inbox/ready/<job-id>/manifest.json` and use its job id, source filename, SHA-256, archive path, entry list, and optional `duplicate_of` value in the report.
-2. If `processed.json` already exists, report that the job was handled earlier and stop. Never process a job twice.
+2. Inspect the already-existing `processed.json` before doing any processing:
+   - If it is zero bytes, it is the watcher's placeholder. Continue with this job.
+   - If it is non-empty, parse it as JSON and validate the Step 7 closure-record schema. A valid record has `schema: 1`; string `job_id`, `processed_at`, and `report_path` fields; a `staged_sources` array containing only strings; and an `artefact_id` that is either a string or `null`. The `job_id` must equal both this job directory's name and the `job_id` in `manifest.json`. Only such a valid, matching record means the job was handled earlier; report that fact and stop without staging anything.
+   - If non-empty content is malformed JSON, has a missing field or wrong field type, uses an unsupported schema number, or names a different job id, refuse to process automatically. Report the specific validation failure and this job id, and leave both the job directory and `processed.json` unchanged for the author to inspect. Do not call it completed and do not retry it.
+   - If `processed.json` is missing, report a broken intake job and stop. Do not create it; the watcher owns creation and grants this service write access only to that pre-existing file.
 3. Recursively inventory `.inbox/ready/<job-id>/content/` for `.docx` and `.md` files, case-insensitively, in alphabetical order.
 4. Ignore other file types without deleting them.
 5. If no supported manuscript files exist, report that fact and stop without closing the job.
@@ -219,6 +223,23 @@ Do not suppress a staged import because it has blockers. State the blockers plai
 ## Step 7: Close the Job Safely
 
 Write `.inbox/ready/<job-id>/processed.json` only when every supported source has a staged path and intended target recorded in the report. A conversion failure remains in the report and leaves the job open for the author; it is never treated as processed or retried silently.
+
+The completion record has this schema:
+
+```json
+{
+  "schema": 1,
+  "job_id": "<job-id>",
+  "processed_at": "<UTC timestamp>",
+  "report_path": "<series-dir>/.forge/staging/imports/<job-id>/report.md",
+  "staged_sources": ["<staged source path>"],
+  "artefact_id": null
+}
+```
+
+Set `artefact_id` to the artefact identifier string when one exists; otherwise keep it `null`.
+
+Open the existing zero-byte `processed.json` for truncation and write this record through that same pathname. Do not create a replacement file and do not use write-new-then-rename: the service account has write access to this file's inode but no create, rename, or directory-write right under `.inbox/`. After writing, parse and validate the record against the same schema and matching-job-id rule from Step 1 before reporting the job closed.
 
 Record the job id, UTC timestamp, report path, every staged source path, and any artefact identifier. Never claim that canon files were placed; they remain staged until promotion.
 

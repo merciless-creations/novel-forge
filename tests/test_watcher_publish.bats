@@ -12,6 +12,74 @@ teardown() {
   nf_sandbox_teardown
 }
 
+@test "publication includes an empty processed placeholder with its leaf ACL prepared before rename" {
+  nf_drop_file "chapter.md" "Chapter text"
+  export NF_SERVICE_ACCOUNT_NAME
+  NF_SERVICE_ACCOUNT_NAME="$(id -un)"
+  local granted_path="" granted_account=""
+  nf_acl_grant_file_read_write() {
+    granted_path="$1"
+    granted_account="$2"
+  }
+
+  nf_process_drop "${NF_DROPZONE}/chapter.md"
+
+  local job="${NF_INBOX_READY_DIR}/${NF_JOB_ID}"
+  [ -f "${job}/processed.json" ]
+  [ ! -s "${job}/processed.json" ]
+  [ "$granted_path" = "${NF_INBOX_TMP_DIR}/${NF_JOB_ID}/processed.json" ]
+  [ "$granted_account" = "$NF_SERVICE_ACCOUNT_NAME" ]
+}
+
+@test "a processed placeholder ACL failure leaves no half-published job in ready" {
+  nf_drop_file "chapter.md" "Chapter text"
+  export NF_SERVICE_ACCOUNT_NAME
+  NF_SERVICE_ACCOUNT_NAME="$(id -un)"
+  nf_acl_grant_file_read_write() {
+    return 1
+  }
+
+  local status=0
+  nf_process_drop "${NF_DROPZONE}/chapter.md" || status=$?
+
+  [ "$status" -ne 0 ]
+  [ "$(nf_ready_jobs | wc -l)" -eq 0 ]
+  [ "$(nf_quarantined_jobs | wc -l)" -eq 1 ]
+  [ "$(nf_manifest_field "$(nf_quarantined_jobs)/manifest.json" reason)" = "closure_acl_failed" ]
+}
+
+@test "a published placeholder closes exactly once and a valid matching record stops a rerun" {
+  nf_drop_file "chapter.md" "Chapter text"
+  nf_process_drop "${NF_DROPZONE}/chapter.md"
+  local job="${NF_INBOX_READY_DIR}/${NF_JOB_ID}"
+  local staging="${NF_TEST_TMP}/staging"
+  local process_log="${NF_TEST_TMP}/processed-jobs"
+
+  nf_fixture_process_ready_job "$job" "$staging" "$process_log"
+  nf_fixture_process_ready_job "$job" "$staging" "$process_log"
+
+  [ "$(wc -l < "$process_log")" -eq 1 ]
+  [ "$(find "$staging" -type f | wc -l)" -eq 1 ]
+  [ "$(nf_manifest_field "${job}/processed.json" schema)" = "1" ]
+  [ "$(nf_manifest_field "${job}/processed.json" job_id)" = "$NF_JOB_ID" ]
+}
+
+@test "a malformed non-empty closure record refuses both completion and reprocessing" {
+  nf_drop_file "chapter.md" "Chapter text"
+  nf_process_drop "${NF_DROPZONE}/chapter.md"
+  local job="${NF_INBOX_READY_DIR}/${NF_JOB_ID}"
+  local staging="${NF_TEST_TMP}/staging"
+  local process_log="${NF_TEST_TMP}/processed-jobs"
+  printf '%s' '{"schema":1,"job_id":' > "${job}/processed.json"
+
+  run nf_fixture_process_ready_job "$job" "$staging" "$process_log"
+
+  [ "$status" -eq 2 ]
+  [ ! -e "$staging" ]
+  [ ! -e "$process_log" ]
+  [ "$(cat "${job}/processed.json")" = '{"schema":1,"job_id":' ]
+}
+
 @test "final publication failure returns non-zero without reporting import success" {
   nf_drop_file "chapter.md" "Chapter text"
   mv() {

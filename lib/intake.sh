@@ -26,6 +26,8 @@
 #   ratio_exceeded        compression ratio above NF_MAX_COMPRESSION_RATIO
 #   extraction_failed     unzip exited non-zero during extraction
 #   archive_failed        the dropped file could not be moved into the archive
+#   closure_placeholder_failed processed.json could not be created before publish
+#   closure_acl_failed    the service account's leaf ACL could not be granted
 #
 # shellcheck disable=SC2034
 
@@ -583,6 +585,7 @@ nf_quarantine_job() {
 nf_process_drop() {
   local source_path="$1"
   local job_tmp entries source_name_invalid=0
+  local service_account="${NF_SERVICE_ACCOUNT_NAME:-novel-forge-agent}"
 
   NF_JOB_ID=""
   NF_FAIL_REASON=""
@@ -678,6 +681,18 @@ nf_process_drop() {
   if ! nf_write_manifest "$job_tmp" "ready" "" "$entries"; then
     nf_quarantine_job "$job_tmp" "manifest_write_failed"
     return 1
+  fi
+  if ! : > "${job_tmp}/processed.json"; then
+    nf_quarantine_job "$job_tmp" "closure_placeholder_failed"
+    return 1
+  fi
+  # The rename below is the publish commit point. Preparing the placeholder and
+  # its inode ACL here keeps every state visible under ready/ complete.
+  if id -u "$service_account" > /dev/null 2>&1; then
+    if ! nf_acl_grant_file_read_write "${job_tmp}/processed.json" "$service_account"; then
+      nf_quarantine_job "$job_tmp" "closure_acl_failed"
+      return 1
+    fi
   fi
   if ! mv "$job_tmp" "${NF_INBOX_READY_DIR}/${NF_JOB_ID}"; then
     nf_quarantine_job "$job_tmp" "publication_failed"
