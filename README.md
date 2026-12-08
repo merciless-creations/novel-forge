@@ -528,6 +528,7 @@ a guarantee.
 | `novel-forge finding <series> <finding-id>` | Show one finding in detail |
 | `novel-forge promote <series> <artefact-id>` | Review and promote a staged artefact |
 | `novel-forge revert <series> <promotion-id>` | Revert a promotion transaction |
+| `novel-forge status <series>` | Show the managed service's heartbeat and recent log — no administrator privilege required |
 | `novel-forge help` | Show this list |
 
 `<series>` can be a full path, or a bare folder name. A bare name is looked for inside
@@ -671,25 +672,46 @@ A superseded document is history and is never consulted for current truth.
 
 ## Managing the Services
 
-| Service | Purpose | URL |
-|---------|---------|-----|
-| **File Watcher** | Monitors `~/DropZone/` for new drops | |
-| **OpenCode Web** | Browser chat with the editor | `http://localhost:4096` (or your `--port`) |
+| Service | Purpose | Runs as | URL |
+|---------|---------|---------|-----|
+| **File Watcher** | Monitors `~/DropZone/` for new drops | you | |
+| **OpenCode Web** | Browser chat with the editor | the hidden `novel-forge-agent` service account | `http://localhost:4096` (or your `--port`) |
 
-Both start when you log in and restart if they crash.
+Both start at boot and restart if they crash. They are managed differently, because they
+run as different accounts: the watcher owns your DropZone and your repository's intake
+state, so it stays a per-login service under your own account exactly as before. The
+editor process can read your canon but can write only to each series' staging area (see
+[What Stops the Editor Writing to Your Manuscript](#what-stops-the-editor-writing-to-your-manuscript)),
+so it runs as a system-level service — administrator privilege is required to install,
+start, stop, or restart it, same as any other system service on your machine. That is a
+real behavior change from earlier versions of Novel Forge, not an oversight.
+
+**You do not need administrator privilege just to see that it is running.** Setup creates
+a second group, `novel-forge-status`, adds your account to it, and the editor's startup
+check writes a small heartbeat file and routes its log output to a location that group
+can read:
+
+```bash
+novel-forge status "My Series"
+```
+
+This reports the heartbeat and a recent log tail without running `systemctl`,
+`launchctl`, or anything else that needs `sudo`. If you were just added to
+`novel-forge-status`, log out and back in once so your session picks up the new group.
 
 <details>
 <summary><strong>Linux (systemd)</strong></summary>
 
 ```bash
+# The watcher: a per-login unit, no sudo needed, as before.
 systemctl --user status novel-forge-watcher
-systemctl --user status novel-forge-opencode
-
 systemctl --user restart novel-forge-watcher
-systemctl --user restart novel-forge-opencode
-
 journalctl --user -u novel-forge-watcher -f
-journalctl --user -u novel-forge-opencode -f
+
+# The editor: a system unit now. Every one of these needs sudo.
+sudo systemctl status novel-forge-opencode
+sudo systemctl restart novel-forge-opencode
+sudo journalctl -u novel-forge-opencode -f
 ```
 </details>
 
@@ -697,13 +719,17 @@ journalctl --user -u novel-forge-opencode -f
 <summary><strong>macOS (launchd)</strong></summary>
 
 ```bash
-launchctl list | grep novel-forge
-
+# The watcher: a per-user LaunchAgent, no sudo needed, as before.
+launchctl list | grep com.novel-forge.watcher
 launchctl unload ~/Library/LaunchAgents/com.novel-forge.watcher.plist
 launchctl load ~/Library/LaunchAgents/com.novel-forge.watcher.plist
-
 tail -f ~/Library/Logs/novel-forge-watcher.log
-tail -f ~/Library/Logs/novel-forge-opencode.log
+
+# The editor: a LaunchDaemon now, in the privileged system domain. Every one
+# of these needs sudo.
+sudo launchctl list | grep com.novel-forge.opencode
+sudo launchctl unload /Library/LaunchDaemons/com.novel-forge.opencode.plist
+sudo launchctl load /Library/LaunchDaemons/com.novel-forge.opencode.plist
 ```
 </details>
 
@@ -713,7 +739,8 @@ tail -f ~/Library/Logs/novel-forge-opencode.log
 |---|-------|-------|
 | File watching | `inotifywait` | `fswatch` |
 | Desktop notifications | `notify-send` | `osascript` |
-| Background services | systemd (user) | launchd |
+| Watcher background service | systemd (user) | launchd (per-user agent) |
+| Editor background service | systemd (system) | launchd (system daemon) |
 
 ---
 
@@ -961,11 +988,12 @@ first.
 <details>
 <summary><strong>"OpenCode server not reachable"</strong></summary>
 
-The watcher cannot reach the editor. Check the service:
+The watcher cannot reach the editor, or run `novel-forge status "My Series"` to check it
+without administrator privilege. To inspect the system-level service itself:
 
 ```bash
-systemctl --user status novel-forge-opencode   # Linux
-launchctl list | grep novel-forge              # macOS
+sudo systemctl status novel-forge-opencode   # Linux
+sudo launchctl list | grep com.novel-forge.opencode   # macOS
 ```
 
 Then `bash setup.sh --verify` to get a full diagnosis.
@@ -1087,10 +1115,12 @@ and does not fail the run, so "it exited zero" is not the same as "review works"
 Individually:
 
 ```bash
-# Linux
-systemctl --user is-active novel-forge-watcher && systemctl --user is-active novel-forge-opencode
-# macOS
-launchctl list | grep novel-forge
+# Linux: the watcher needs no sudo; the editor is a system unit and does.
+systemctl --user is-active novel-forge-watcher && sudo systemctl is-active novel-forge-opencode
+# macOS: likewise, the editor is a system daemon now.
+launchctl list | grep com.novel-forge.watcher && sudo launchctl list | grep com.novel-forge.opencode
+# Either platform, no administrator privilege required:
+~/.local/bin/novel-forge status "My Series"
 
 ls ~/novels/AGENTS.md && ls ~/DropZone/
 ~/.local/bin/novel-forge-validator --version

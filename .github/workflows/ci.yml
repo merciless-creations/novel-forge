@@ -93,6 +93,19 @@ jobs:
       - name: Unit tests
         run: ./tests/run-tests.sh unit
 
+      # enforce-canon-os-boundary Task 7.13: the macOS half of the OS-level
+      # write-prevention battery, wired into this existing macos-latest leg
+      # rather than a new job — a GitHub-hosted macos-latest runner is
+      # already a fresh, single-use VM with passwordless sudo, discarded
+      # after this job, which is exactly the disposable environment the
+      # capability's own spec requires ("Scenario: Verification runs in a
+      # disposable privileged environment"). Run under system bash, like the
+      # parse step above, since that is what the installed watcher runs
+      # under in production on macOS.
+      - name: OS-level write-prevention battery (macOS)
+        if: runner.os == 'macOS'
+        run: /bin/bash ./tests/verify-os-write-prevention.sh
+
   container:
     name: End-to-end install
     runs-on: ubuntu-latest
@@ -109,6 +122,22 @@ jobs:
 
       - name: Run the installer in a throwaway image
         run: ./tests/run-tests.sh container
+
+  os-boundary-linux:
+    name: OS-level write-prevention battery (Linux, disposable container)
+    runs-on: ubuntu-latest
+    # enforce-canon-os-boundary Task 7.12: this battery creates and removes a
+    # real OS account and real POSIX ACLs; it runs here as its own job,
+    # inside the disposable container tests/os-boundary-container.sh builds,
+    # rather than as a step inside the ordinary "test" job's unit-test run,
+    # so account creation at this scale is visible framework tooling with
+    # its own setup and teardown, not logic a contributor stumbles into by
+    # running the unit suite locally.
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the OS-level write-prevention battery in a throwaway container
+        run: ./tests/os-boundary-container.sh
 
   validator:
     name: Validator (${{ matrix.os }})

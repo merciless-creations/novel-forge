@@ -11,6 +11,7 @@
 #   ./tests/run-tests.sh unit       # bats suites only
 #   ./tests/run-tests.sh pins       # validator pins match a build of this tree
 #   ./tests/run-tests.sh container  # end-to-end install in a throwaway image
+#   ./tests/run-tests.sh os-boundary # real-UID write prevention in a throwaway image
 
 set -euo pipefail
 
@@ -64,6 +65,9 @@ shell_sources() {
     "${REPO_ROOT}/lib/secrets.sh" \
     "${REPO_ROOT}/lib/secret_validation.sh" \
     "${REPO_ROOT}/lib/verification.sh" \
+    "${REPO_ROOT}/lib/health_probe.sh" \
+    "${REPO_ROOT}/tests/verify-os-write-prevention.sh" \
+    "${REPO_ROOT}/tests/os-boundary-container.sh" \
     "${REPO_ROOT}/tests/check-mcp-components.sh" \
     "${REPO_ROOT}/tests/check-validator-rule-docs.sh" \
     "${REPO_ROOT}/tests/check-validator-pins.sh" \
@@ -315,6 +319,11 @@ run_container() {
   "${REPO_ROOT}/tests/container-install.sh"
 }
 
+run_os_boundary() {
+  heading "OS write prevention"
+  "${REPO_ROOT}/tests/os-boundary-container.sh"
+}
+
 main() {
   local target="${1:-all}"
   local status=0
@@ -325,6 +334,7 @@ main() {
     unit) run_unit || status=1 ;;
     pins) run_pins || status=1 ;;
     container) run_container || status=1 ;;
+    os-boundary) run_os_boundary || status=1 ;;
     all)
       run_lint || status=1
       run_checks || status=1
@@ -332,19 +342,21 @@ main() {
       run_unit || status=1
       ;;
     -h | --help)
-      say "Usage: ${BASH_SOURCE[0]##*/} [all|lint|checks|pins|unit|container]"
+      say "Usage: ${BASH_SOURCE[0]##*/} [all|lint|checks|pins|unit|container|os-boundary]"
       say ""
-      say "  all        lint, repository checks, pins, and unit suites (default)"
-      say "  pins       verify pins.env describes a build of this tree"
-      say "  container  end-to-end install in a disposable Linux image"
+      say "  all          lint, repository checks, pins, and unit suites (default)"
+      say "  pins         verify pins.env describes a build of this tree"
+      say "  container    end-to-end install in a disposable Linux image"
+      say "  os-boundary  real-UID write prevention battery in a disposable image"
       say ""
-      say "The container target is excluded from 'all' because it needs"
-      say "Docker, privileged containers, and network access."
+      say "The container and os-boundary targets are excluded from 'all'."
+      say "Both need Docker and network access, and os-boundary creates a"
+      say "real operating system account to attempt real writes as it."
       return 0
       ;;
     *)
       fail "unknown target: ${target}"
-      say "       valid targets: all, lint, checks, pins, unit, container"
+      say "       valid targets: all, lint, checks, pins, unit, container, os-boundary"
       return 1
       ;;
   esac
