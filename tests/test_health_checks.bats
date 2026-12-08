@@ -8,6 +8,7 @@ setup() {
   NF_FAKE_SERVER="${NF_TEST_TMP}/mcp-server"
   NF_SECRET_FILE="${HOME}/.config/novel-forge/env"
   mkdir -p "$(dirname "$NF_SECRET_FILE")"
+  export NF_SERVICE_SETTLE_TIMEOUT=0
 }
 
 teardown() {
@@ -117,4 +118,168 @@ STUB
 
   [ "$status" -ne 0 ]
   [[ "$output" == *"unit entered failed state"* ]]
+}
+
+@test "the settle loop catches a systemd unit that reports active once then inactive" {
+  local fake_bin="${NF_TEST_TMP}/bin"
+  local calls="${NF_TEST_TMP}/is-active-calls"
+  mkdir -p "$fake_bin"
+  : > "$calls"
+  cat > "${fake_bin}/systemctl" <<STUB
+#!/usr/bin/env bash
+case "\$2" in
+  start) exit 0 ;;
+  is-active)
+    printf 'x' >> "$calls"
+    count=\$(wc -c < "$calls")
+    [[ "\$count" -eq 1 ]] && exit 0
+    exit 3
+    ;;
+  status)
+    echo "novel-forge-watcher.service: failed (Result: exit-code)" >&2
+    exit 3
+    ;;
+  *) exit 0 ;;
+esac
+STUB
+  chmod +x "${fake_bin}/systemctl"
+
+  run env HOME="$HOME" PATH="${fake_bin}:${PATH}" NF_TEST_SETUP="$NF_SETUP" \
+    NF_SERVICE_SETTLE_TIMEOUT=4 NF_SERVICE_SETTLE_INTERVAL=1 bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      NF_SERVICE_MANAGER=systemd
+      nf_verify_managed_services
+    '
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"did not stay active"* ]]
+  [[ "$output" == *"failed (Result: exit-code)"* ]]
+  # Exactly two is-active polls: the loop must fail the moment the second
+  # poll reports inactive, not keep polling out to the full settle window.
+  [ "$(wc -c < "$calls")" -eq 2 ]
+}
+
+@test "the launchd settle loop catches a job that reports a PID once then exits nonzero" {
+  local fake_bin="${NF_TEST_TMP}/bin"
+  local calls="${NF_TEST_TMP}/list-calls"
+  mkdir -p "$fake_bin"
+  : > "$calls"
+  cat > "${fake_bin}/launchctl" <<STUB
+#!/usr/bin/env bash
+case "\$1" in
+  load) exit 0 ;;
+  list)
+    printf 'x' >> "$calls"
+    count=\$(wc -c < "$calls")
+    case "\$count" in
+      1) exit 1 ;;
+      2) printf '{\n\t"PID" = 4242;\n};\n'; exit 0 ;;
+      *) printf '{\n\t"LastExitStatus" = 1;\n};\n'; exit 0 ;;
+    esac
+    ;;
+  *) exit 1 ;;
+esac
+STUB
+  chmod +x "${fake_bin}/launchctl"
+
+  run env HOME="$HOME" PATH="${fake_bin}:${PATH}" NF_TEST_SETUP="$NF_SETUP" \
+    NF_SERVICE_SETTLE_TIMEOUT=4 NF_SERVICE_SETTLE_INTERVAL=1 bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      NF_SERVICE_MANAGER=launchd
+      NF_SERVICE_DIR="$HOME/Library/LaunchAgents"
+      nf_verify_managed_services
+    '
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"did not stay running"* ]]
+  # One pre-check (not yet loaded), one poll that sees the PID, one poll that
+  # finds it gone with a nonzero LastExitStatus — the loop must stop there.
+  [ "$(wc -c < "$calls")" -eq 3 ]
+}
+
+@test "the launchd settle loop rejects a job that loads but is never once alive" {
+  local fake_bin="${NF_TEST_TMP}/bin"
+  mkdir -p "$fake_bin"
+  cat > "${fake_bin}/launchctl" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+  load) exit 0 ;;
+  list) printf '{\n\t"LastExitStatus" = 1;\n};\n'; exit 0 ;;
+  *) exit 1 ;;
+esac
+STUB
+  chmod +x "${fake_bin}/launchctl"
+
+  run env HOME="$HOME" PATH="${fake_bin}:${PATH}" NF_TEST_SETUP="$NF_SETUP" \
+    NF_SERVICE_SETTLE_TIMEOUT=2 NF_SERVICE_SETTLE_INTERVAL=1 bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      NF_SERVICE_MANAGER=launchd
+      NF_SERVICE_DIR="$HOME/Library/LaunchAgents"
+      nf_verify_managed_services
+    '
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"did not stay running"* ]]
+  [[ "$output" != *"is running"* ]]
+}
+
+@test "verification fails when the service is up but no editor answers the port" {
+  local fake_bin="${NF_TEST_TMP}/bin"
+  mkdir -p "$fake_bin"
+  cat > "${fake_bin}/systemctl" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+  cat > "${fake_bin}/curl" <<'STUB'
+#!/usr/bin/env bash
+printf '000'
+exit 0
+STUB
+  chmod +x "${fake_bin}/systemctl" "${fake_bin}/curl"
+
+  run env HOME="$HOME" PATH="${fake_bin}:${PATH}" NF_TEST_SETUP="$NF_SETUP" \
+    NF_SERVICE_SETTLE_TIMEOUT=0 NF_SURFACE_READY_TIMEOUT=0 bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      NF_SERVICE_MANAGER=systemd
+      NF_OPENCODE_PORT=4096
+      NF_OPENCODE_SERVICE_DIR="$HOME/none"
+      nf_verify_managed_services
+    '
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"No editor answered"* ]]
+  [[ "$output" == *"4096"* ]]
+}
+
+@test "verification accepts any HTTP answer from the editor port" {
+  local fake_bin="${NF_TEST_TMP}/bin"
+  mkdir -p "$fake_bin"
+  cat > "${fake_bin}/systemctl" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+  cat > "${fake_bin}/curl" <<'STUB'
+#!/usr/bin/env bash
+printf '404'
+exit 0
+STUB
+  chmod +x "${fake_bin}/systemctl" "${fake_bin}/curl"
+
+  run env HOME="$HOME" PATH="${fake_bin}:${PATH}" NF_TEST_SETUP="$NF_SETUP" \
+    NF_SERVICE_SETTLE_TIMEOUT=0 NF_SURFACE_READY_TIMEOUT=0 bash -c '
+      set --
+      source "$NF_TEST_SETUP" > /dev/null
+      NF_SERVICE_MANAGER=systemd
+      NF_OPENCODE_PORT=7777
+      NF_OPENCODE_SERVICE_DIR="$HOME/none"
+      nf_verify_managed_services
+    '
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Editor surface is answering"* ]]
+  [[ "$output" == *"7777"* ]]
 }

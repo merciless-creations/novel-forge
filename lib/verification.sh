@@ -7,6 +7,14 @@ NF_REVIEW_FIXTURE="${NF_REVIEW_FIXTURE:-${SCRIPT_DIR}/fixtures/review/chapter.md
 export NF_REVIEW_STATUS="not-run"
 NF_GRAPHITI_VERIFICATION_STATE="${NF_GRAPHITI_VERIFICATION_STATE:-not-run}"
 
+# `Type=simple` reports a unit active the instant the process forks, not once
+# it has stayed up; `systemctl start` followed by one `is-active` therefore
+# reports success for a process about to exit. Named after and matching the
+# NF_FILE_SETTLE_TIMEOUT/NF_FILE_SETTLE_INTERVAL convention lib/intake.sh
+# already uses for its own bounded-poll settling.
+NF_SERVICE_SETTLE_TIMEOUT="${NF_SERVICE_SETTLE_TIMEOUT:-6}"
+NF_SERVICE_SETTLE_INTERVAL="${NF_SERVICE_SETTLE_INTERVAL:-2}"
+
 nf_load_service_environment() {
   local env_file="${NF_SECRET_FILE:-${HOME}/.config/novel-forge/env}"
 
@@ -106,6 +114,55 @@ nf_verify_graphiti() {
   return 1
 }
 
+# Polls "$@" (an is-active-style command that exits 0 while the service is
+# considered up) across a bounded settle window, failing the moment any poll
+# reports the service is no longer active rather than trusting the single
+# immediate check performed right after `start` returns.
+nf_wait_for_service_settled() {
+  local elapsed=0
+
+  while true; do
+    "$@" || return 1
+    [[ $elapsed -ge $NF_SERVICE_SETTLE_TIMEOUT ]] && return 0
+    sleep "$NF_SERVICE_SETTLE_INTERVAL"
+    elapsed=$((elapsed + NF_SERVICE_SETTLE_INTERVAL))
+  done
+}
+
+NF_SURFACE_READY_TIMEOUT="${NF_SURFACE_READY_TIMEOUT:-30}"
+NF_SURFACE_READY_INTERVAL="${NF_SURFACE_READY_INTERVAL:-2}"
+
+# A service manager reporting a live process says the binary did not exit;
+# it says nothing about whether the editor the author is sent to actually
+# answers. Those came apart once already: the units invoked an `opencode`
+# subcommand a current release no longer has, the process crash-looped, and
+# every install still reported the service running and finished green.
+#
+# Any HTTP status proves an HTTP server answered on the port, which is the
+# whole claim. Asserting a particular code would couple this to OpenCode's
+# routing, which differs between the `web` and `serve` subcommands the
+# installer chooses between. Only curl's own 000 — no response at all —
+# means nothing is listening.
+nf_verify_editor_surface() {
+  local url="http://127.0.0.1:${NF_OPENCODE_PORT}/"
+  local elapsed=0 code
+
+  while true; do
+    code="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 "$url" 2> /dev/null)" || code=""
+    if [[ -n "$code" && "$code" != "000" ]]; then
+      log_ok "Editor surface is answering at ${url}"
+      return 0
+    fi
+    [[ $elapsed -ge $NF_SURFACE_READY_TIMEOUT ]] && break
+    sleep "$NF_SURFACE_READY_INTERVAL"
+    elapsed=$((elapsed + NF_SURFACE_READY_INTERVAL))
+  done
+
+  log_error "No editor answered at ${url} within ${NF_SURFACE_READY_TIMEOUT}s."
+  log_error "The service is running but the browser chat the author is sent to is unreachable."
+  return 1
+}
+
 nf_verify_managed_services() {
   case "$NF_SERVICE_MANAGER" in
     systemd)
@@ -117,16 +174,22 @@ nf_verify_managed_services() {
       nf_verify_opencode_service_launchd || return 1
       ;;
   esac
+  nf_verify_editor_surface || return 1
 }
 
 nf_verify_watcher_service_systemd() {
   local service="novel-forge-watcher.service"
   local output
 
-  if ! output="$(systemctl --user start "$service" 2>&1)" ||
-     ! systemctl --user is-active --quiet "$service"; then
-    [[ -n "$output" ]] || output="$(systemctl --user status "$service" 2>&1)" || :
+  if ! output="$(systemctl --user start "$service" 2>&1)"; then
+    [[ -n "$output" ]] || output="$(systemctl --user status --no-pager "$service" 2>&1)" || :
     log_error "${service} failed to start."
+    [[ -z "$output" ]] || log_error "$output"
+    return 1
+  fi
+  if ! nf_wait_for_service_settled systemctl --user is-active --quiet "$service"; then
+    output="$(systemctl --user status --no-pager "$service" 2>&1)" || :
+    log_error "${service} did not stay active within ${NF_SERVICE_SETTLE_TIMEOUT}s of starting."
     [[ -z "$output" ]] || log_error "$output"
     return 1
   fi
@@ -145,10 +208,15 @@ nf_verify_opencode_service_systemd() {
   local output
 
   if [[ -e "${NF_OPENCODE_SERVICE_DIR}/${service}" ]]; then
-    if ! output="$(nf_sa_priv systemctl start "$service" 2>&1)" ||
-       ! nf_sa_priv systemctl is-active --quiet "$service"; then
-      [[ -n "$output" ]] || output="$(nf_sa_priv systemctl status "$service" 2>&1)" || :
+    if ! output="$(nf_sa_priv systemctl start "$service" 2>&1)"; then
+      [[ -n "$output" ]] || output="$(nf_sa_priv systemctl status --no-pager "$service" 2>&1)" || :
       log_error "${service} failed to start (system unit)."
+      [[ -z "$output" ]] || log_error "$output"
+      return 1
+    fi
+    if ! nf_wait_for_service_settled nf_sa_priv systemctl is-active --quiet "$service"; then
+      output="$(nf_sa_priv systemctl status --no-pager "$service" 2>&1)" || :
+      log_error "${service} did not stay active within ${NF_SERVICE_SETTLE_TIMEOUT}s of starting (system unit)."
       [[ -z "$output" ]] || log_error "$output"
       return 1
     fi
@@ -156,14 +224,73 @@ nf_verify_opencode_service_systemd() {
     return 0
   fi
 
-  if ! output="$(systemctl --user start "$service" 2>&1)" ||
-     ! systemctl --user is-active --quiet "$service"; then
-    [[ -n "$output" ]] || output="$(systemctl --user status "$service" 2>&1)" || :
+  if ! output="$(systemctl --user start "$service" 2>&1)"; then
+    [[ -n "$output" ]] || output="$(systemctl --user status --no-pager "$service" 2>&1)" || :
     log_error "${service} failed to start."
     [[ -z "$output" ]] || log_error "$output"
     return 1
   fi
+  if ! nf_wait_for_service_settled systemctl --user is-active --quiet "$service"; then
+    output="$(systemctl --user status --no-pager "$service" 2>&1)" || :
+    log_error "${service} did not stay active within ${NF_SERVICE_SETTLE_TIMEOUT}s of starting."
+    [[ -z "$output" ]] || log_error "$output"
+    return 1
+  fi
   log_ok "${service} is running"
+}
+
+# launchd settle-and-recheck, mirroring the systemd one above for the one
+# platform where `launchctl list <label>` exiting 0 means only "loaded", not
+# "running": its property-list-shaped output carries a `"PID" = <n>;` entry
+# only while the job is actually alive right now and drops it the instant
+# the process exits, independent of whether the job stays loaded. NOT
+# executable or verifiable from this Linux development machine; written to
+# launchctl(1)'s and launchd.plist(5)'s documented `list` output shape and
+# must be confirmed on a real macOS host, the same caveat
+# lib/service_account.sh already carries for its dscl branches.
+nf_launchd_list_has_pid() {
+  grep -q '"PID"[[:space:]]*=' <<< "$1"
+}
+
+nf_launchd_list_exit_status_nonzero() {
+  local status
+  status="$(sed -n 's/.*"LastExitStatus"[[:space:]]*=[[:space:]]*\(-\{0,1\}[0-9][0-9]*\);.*/\1/p' <<< "$1" | head -1)"
+  [[ -n "$status" && "$status" != 0 ]]
+}
+
+# "$@" is the already privilege-resolved list command, e.g.
+# `launchctl list "$label"` or `nf_sa_priv launchctl list "$label"`.
+NF_SERVICE_SETTLE_DETAIL=""
+
+nf_wait_for_launchd_settled() {
+  local elapsed=0 output seen_pid=0
+
+  NF_SERVICE_SETTLE_DETAIL=""
+  while true; do
+    if ! output="$("$@" 2>&1)"; then
+      NF_SERVICE_SETTLE_DETAIL="$output"
+      return 1
+    fi
+    if nf_launchd_list_has_pid "$output"; then
+      seen_pid=1
+    elif [[ $seen_pid -eq 1 ]] && nf_launchd_list_exit_status_nonzero "$output"; then
+      NF_SERVICE_SETTLE_DETAIL="$output"
+      return 1
+    fi
+    if [[ $elapsed -ge $NF_SERVICE_SETTLE_TIMEOUT ]]; then
+      # A job whose process died before the first poll is loaded and never
+      # alive, so no poll ever carries a PID and the crash is invisible to
+      # the exit-status branch above, which only fires once a PID has been
+      # seen. Reaching the end of the window without having observed one
+      # means the service never demonstrated it was running, which is the
+      # crash loop this whole settle window exists to catch.
+      [[ $seen_pid -eq 1 ]] && return 0
+      NF_SERVICE_SETTLE_DETAIL="$output"
+      return 1
+    fi
+    sleep "$NF_SERVICE_SETTLE_INTERVAL"
+    elapsed=$((elapsed + NF_SERVICE_SETTLE_INTERVAL))
+  done
 }
 
 nf_verify_watcher_service_launchd() {
@@ -177,8 +304,9 @@ nf_verify_watcher_service_launchd() {
       return 1
     fi
   fi
-  if ! launchctl list "$service" > /dev/null 2>&1; then
-    log_error "${service} was loaded but is not running."
+  if ! nf_wait_for_launchd_settled launchctl list "$service"; then
+    log_error "${service} did not stay running within ${NF_SERVICE_SETTLE_TIMEOUT}s of loading."
+    [[ -z "$NF_SERVICE_SETTLE_DETAIL" ]] || log_error "$NF_SERVICE_SETTLE_DETAIL"
     return 1
   fi
   log_ok "${service} is running"
@@ -196,8 +324,9 @@ nf_verify_opencode_service_launchd() {
         return 1
       fi
     fi
-    if ! nf_sa_priv launchctl list "$service" > /dev/null 2>&1; then
-      log_error "${service} was loaded but is not running (system daemon)."
+    if ! nf_wait_for_launchd_settled nf_sa_priv launchctl list "$service"; then
+      log_error "${service} did not stay running within ${NF_SERVICE_SETTLE_TIMEOUT}s of loading (system daemon)."
+      [[ -z "$NF_SERVICE_SETTLE_DETAIL" ]] || log_error "$NF_SERVICE_SETTLE_DETAIL"
       return 1
     fi
     log_ok "${service} is running (system daemon, UserName=${NF_SERVICE_ACCOUNT_NAME:-?})"
@@ -211,8 +340,9 @@ nf_verify_opencode_service_launchd() {
       return 1
     fi
   fi
-  if ! launchctl list "$service" > /dev/null 2>&1; then
-    log_error "${service} was loaded but is not running."
+  if ! nf_wait_for_launchd_settled launchctl list "$service"; then
+    log_error "${service} did not stay running within ${NF_SERVICE_SETTLE_TIMEOUT}s of loading."
+    [[ -z "$NF_SERVICE_SETTLE_DETAIL" ]] || log_error "$NF_SERVICE_SETTLE_DETAIL"
     return 1
   fi
   log_ok "${service} is running"
