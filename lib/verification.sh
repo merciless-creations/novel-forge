@@ -321,62 +321,85 @@ nf_verify_review() {
     return 1
   }
 
-  prompt='Review the attached fixture as fiction using the installed editorial instructions. Return at least one genuine finding for its deliberate violations. End with exactly one line beginning NOVEL_FORGE_REVIEW_RESULT followed by compact JSON with provider, model, and a findings array. Do not include that marker earlier.'
-  status=0
-  # Changing directory rather than passing --dir: that flag exists in some
-  # OpenCode releases and not others, and a verification step that cannot
-  # survive a routine upgrade of the tool it verifies is worthless. Running a
-  # command somewhere is the shell's job and every version agrees on it.
-  (
-    cd "${NF_NOVELS_DIR}" || exit 1
-    nf_run_with_timeout "$NF_VERIFICATION_TIMEOUT" \
-      "${NF_OPENCODE}" run --model "$selected_model" --format json \
-      --file "$NF_REVIEW_FIXTURE" "$prompt"
-  ) > "$output_file" 2> "$error_file" || status=$?
+  prompt='Review the attached fixture as fiction using the installed editorial instructions. It contains deliberate violations; report them. End with exactly one line beginning NOVEL_FORGE_REVIEW_RESULT followed by compact JSON holding a findings array. Do not include that marker earlier.'
 
-  if [[ $status -ne 0 ]]; then
-    result="$(< "$error_file")"
-    output_error="$(jq -rs '
-      [.[] | select(.type == "error") | .error.message // empty] |
-      map(select(type == "string")) | join("\n")
-    ' "$output_file")" || output_error=""
-    if [[ -n "$output_error" ]]; then
-      if [[ -n "$result" ]]; then
-        result="${result}"$'\n'"${output_error}"
-      else
-        result="$output_error"
+  # The model is asked to review, not to introspect. An earlier prompt also made
+  # it name its own provider and model, and the install failed whenever it got
+  # that wrong about itself, which proves nothing about the review pipeline. The
+  # selection above is the authoritative pair, so take it from there instead.
+  provider="${selected_model%%/*}"
+  model="${selected_model#*/}"
+
+  # A review is a model call, so one empty answer is a coin toss rather than a
+  # verdict, and a novelist whose only provider shrugged once should not be told
+  # their installation is broken. A second attempt costs one more call and keeps
+  # the check honest: finding nothing twice in a fixture built entirely of
+  # violations is a real failure, and the message below says exactly that.
+  local attempt attempts=2
+  for ((attempt = 1; attempt <= attempts; attempt++)); do
+    status=0
+    : > "$output_file"
+    : > "$error_file"
+    # Changing directory rather than passing --dir: that flag exists in some
+    # OpenCode releases and not others, and a verification step that cannot
+    # survive a routine upgrade of the tool it verifies is worthless. Running a
+    # command somewhere is the shell's job and every version agrees on it.
+    (
+      cd "${NF_NOVELS_DIR}" || exit 1
+      nf_run_with_timeout "$NF_VERIFICATION_TIMEOUT" \
+        "${NF_OPENCODE}" run --model "$selected_model" --format json \
+        --file "$NF_REVIEW_FIXTURE" "$prompt"
+    ) > "$output_file" 2> "$error_file" || status=$?
+
+    if [[ $status -ne 0 ]]; then
+      result="$(< "$error_file")"
+      output_error="$(jq -rs '
+        [.[] | select(.type == "error") | .error.message // empty] |
+        map(select(type == "string")) | join("\n")
+      ' "$output_file")" || output_error=""
+      if [[ -n "$output_error" ]]; then
+        if [[ -n "$result" ]]; then
+          result="${result}"$'\n'"${output_error}"
+        else
+          result="$output_error"
+        fi
       fi
-    fi
-    if [[ $provider_state -eq 1 ]] || nf_review_error_is_missing_provider "$result"; then
-      log_error "Review verification failed: OpenCode has no usable model provider configured."
-      log_error "Run 'opencode auth login' to complete provider setup, then re-run verification."
+      if [[ $provider_state -eq 1 ]] || nf_review_error_is_missing_provider "$result"; then
+        log_error "Review verification failed: OpenCode has no usable model provider configured."
+        log_error "Run 'opencode auth login' to complete provider setup, then re-run verification."
+        NF_REVIEW_STATUS="failed"
+        rm -rf -- "$work_dir"
+        return 1
+      fi
+      if nf_review_error_is_unreachable "$result"; then
+        log_warn "Review capability is unverified because the configured provider is unreachable."
+        NF_REVIEW_STATUS="unverified"
+        rm -rf -- "$work_dir"
+        return 2
+      fi
+      # A provider that answered with an error has given a verdict, so retrying
+      # it would only spend the author's quota repeating the same refusal.
+      log_error "Review verification failed: ${result:-OpenCode returned status ${status}.}"
       NF_REVIEW_STATUS="failed"
       rm -rf -- "$work_dir"
       return 1
     fi
-    if nf_review_error_is_unreachable "$result"; then
-      log_warn "Review capability is unverified because the configured provider is unreachable."
-      NF_REVIEW_STATUS="unverified"
-      rm -rf -- "$work_dir"
-      return 2
-    fi
-    log_error "Review verification failed: ${result:-OpenCode returned status ${status}.}"
-    NF_REVIEW_STATUS="failed"
-    rm -rf -- "$work_dir"
-    return 1
-  fi
 
-  result="$(nf_review_result_json "$output_file")" || {
-    log_error "Review verification failed: the provider returned no structured review result."
-    NF_REVIEW_STATUS="failed"
-    rm -rf -- "$work_dir"
-    return 1
-  }
-  provider="$(printf '%s\n' "$result" | jq -r '.provider // empty')"
-  model="$(printf '%s\n' "$result" | jq -r '.model // empty')"
-  findings="$(printf '%s\n' "$result" | jq -r '.findings | if type == "array" then length else -1 end')"
-  if [[ -z "$provider" || -z "$model" || "$findings" -lt 1 ]]; then
-    log_error "Review verification failed: the fixture review returned zero findings or incomplete provider metadata."
+    findings=-1
+    if result="$(nf_review_result_json "$output_file")"; then
+      findings="$(printf '%s\n' "$result" | jq -r '.findings | if type == "array" then length else -1 end')"
+    fi
+    if [[ "$findings" -ge 1 ]]; then
+      break
+    fi
+    if [[ $attempt -lt $attempts ]]; then
+      log_warn "The review returned no findings; asking ${selected_model} once more."
+    fi
+  done
+
+  if [[ "$findings" -lt 1 ]]; then
+    log_error "Review verification failed: ${selected_model} reported no findings for a fixture written entirely of violations, in ${attempts} attempts."
+    log_error "The editorial pipeline is installed but this model is not reviewing with it. Try a stronger model with 'opencode auth login'."
     NF_REVIEW_STATUS="failed"
     rm -rf -- "$work_dir"
     return 1

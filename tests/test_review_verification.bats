@@ -58,6 +58,7 @@ if [[ "\$1" == models ]]; then
 fi
 if [[ "\$1" == run ]]; then
   printf '%s\n' "\$@" > "$NF_TEST_TMP/opencode.args"
+  printf 'x' >> "$NF_TEST_TMP/opencode.runs"
   case "$run_mode" in
     success)
       printf '%s\n' '{"type":"text","part":{"text":"NOVEL_FORGE_REVIEW_RESULT {\"provider\":\"fixture-provider\",\"model\":\"fixture-model\",\"findings\":[{\"severity\":\"warning\"}]}"}}'
@@ -139,22 +140,33 @@ run_review_verification() {
     '
 }
 
-@test "review verification accepts a structured result with at least one finding and reports its provider model" {
+@test "review verification reports the model it invoked, not the one the answer claims to be" {
   write_opencode_stub success
 
   run_review_verification
 
   [ "$status" -eq 0 ]
-  [[ "$output" == *"fixture-provider/fixture-model"* ]]
+  [[ "$output" == *"github-copilot/claude-sonnet-4.5"* ]]
+  [[ "$output" != *"fixture-provider/fixture-model"* ]]
 }
 
-@test "review verification rejects a structured result containing zero findings" {
+@test "a review that answers on the first attempt is not asked again" {
+  write_opencode_stub success
+
+  run_review_verification
+
+  [ "$status" -eq 0 ]
+  [ "$(wc -c < "${NF_TEST_TMP}/opencode.runs" | tr -d ' ')" -eq 1 ]
+}
+
+@test "review verification asks a second time before rejecting an empty review" {
   write_opencode_stub zero
 
   run_review_verification
 
   [ "$status" -ne 0 ]
-  [[ "$output" == *"zero findings"* ]]
+  [[ "$output" == *"no findings"* ]]
+  [ "$(wc -c < "${NF_TEST_TMP}/opencode.runs" | tr -d ' ')" -eq 2 ]
 }
 
 @test "review verification fails with provider setup guidance when no provider is configured" {
