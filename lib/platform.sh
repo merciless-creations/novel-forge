@@ -636,9 +636,28 @@ nf_acl_grant_ancestors_traverse() {
 # host actually has, without the full real-syscall primitive-and-invariant
 # battery canon-write-prevention's verification requirement reserves for a
 # disposable privileged CI environment (Task Group 7, not this function).
+# Answers one access question about one path, asked as the account itself.
+# The sentinel in the output is what makes the answer trustworthy: a bare
+# `test` exits 1 both when the access is denied and when sudo could not run
+# the check at all, and a caller that reads "could not ask" as "cannot
+# write" reports a boundary it never verified. Returns 0 for yes, 1 for no,
+# and 2 for could-not-determine with the reason in NF_ACL_PROBE_DETAIL.
 nf_acl_account_can() {
-  local account="$1" flag="$2" path="$3"
-  sudo -n -u "$account" test "-${flag}" "$path" 2> /dev/null
+  local account="$1" flag="$2" path="$3" answer
+
+  NF_ACL_PROBE_DETAIL=""
+  answer="$(sudo -n -u "$account" sh -c \
+    'if test -'"$flag"' "$1"; then echo nf-probe-yes; else echo nf-probe-no; fi' \
+    nf-probe "$path" 2>&1)"
+
+  case "$answer" in
+    *nf-probe-yes) return 0 ;;
+    *nf-probe-no) return 1 ;;
+    *)
+      NF_ACL_PROBE_DETAIL="${answer:-sudo -u ${account} produced no output}"
+      return 2
+      ;;
+  esac
 }
 
 # Task 2.17: walks the whole repository and confirms nothing outside the
@@ -647,7 +666,7 @@ nf_acl_account_can() {
 # the service account.
 nf_acl_verify_no_unexpected_write() {
   local novels_dir="$1" account="$2"
-  local entry rel failed=0
+  local entry rel probe failed=0
 
   NF_ACL_FAIL_REASON=""
   NF_ACL_FAIL_DETAIL=""
@@ -662,9 +681,15 @@ nf_acl_verify_no_unexpected_write() {
       .forge/received | .forge/received/* | */.forge/received | */.forge/received/*) continue ;;
       .inbox/ready/*/processed.json) continue ;;
     esac
-    if nf_acl_account_can "$account" w "$entry"; then
+    probe=0
+    nf_acl_account_can "$account" w "$entry" || probe=$?
+    if [[ $probe -eq 0 ]]; then
       NF_ACL_FAIL_DETAIL="${NF_ACL_FAIL_DETAIL}${entry}"$'\n'
       failed=1
+    elif [[ $probe -eq 2 ]]; then
+      NF_ACL_FAIL_REASON="probe_unavailable"
+      NF_ACL_FAIL_DETAIL="could not ask whether ${account} can write ${entry}: ${NF_ACL_PROBE_DETAIL}"
+      return 1
     fi
   done < <(find "$novels_dir" -print0)
 

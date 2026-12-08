@@ -1317,7 +1317,7 @@ nf_service_account_apply_acls() {
 # own fail-closed requirement, not a grant this install is allowed to claim.
 nf_verify_acl_grants() {
   local account="$1"
-  local xdg_dir
+  local xdg_dir probe
 
   if ! nf_acl_verify_no_unexpected_write "$NF_NOVELS_DIR" "$account"; then
     log_error "Post-grant verification found a protected path writable by ${account}:"
@@ -1325,9 +1325,16 @@ nf_verify_acl_grants() {
     return 1
   fi
 
-  if [[ -e "$NF_OPENCODE" ]] && nf_acl_account_can "$account" w "$NF_OPENCODE"; then
-    log_error "Post-grant verification found the OpenCode binary writable by ${account}."
-    return 1
+  if [[ -e "$NF_OPENCODE" ]]; then
+    probe=0
+    nf_acl_account_can "$account" w "$NF_OPENCODE" || probe=$?
+    if [[ $probe -eq 0 ]]; then
+      log_error "Post-grant verification found the OpenCode binary writable by ${account}."
+      return 1
+    elif [[ $probe -eq 2 ]]; then
+      log_error "Post-grant verification could not ask whether ${account} can write ${NF_OPENCODE}: ${NF_ACL_PROBE_DETAIL}"
+      return 1
+    fi
   fi
 
   for xdg_dir in \
@@ -1340,10 +1347,16 @@ nf_verify_acl_grants() {
     }
   done
 
-  if [[ "$NF_OS" == "macos" && -e "${HOME}/.config/novel-forge/env" ]] &&
-    nf_acl_account_can "$account" w "${HOME}/.config/novel-forge/env"; then
-    log_error "Post-grant verification found the secret-store env file writable by ${account}."
-    return 1
+  if [[ "$NF_OS" == "macos" && -e "${HOME}/.config/novel-forge/env" ]]; then
+    probe=0
+    nf_acl_account_can "$account" w "${HOME}/.config/novel-forge/env" || probe=$?
+    if [[ $probe -eq 0 ]]; then
+      log_error "Post-grant verification found the secret-store env file writable by ${account}."
+      return 1
+    elif [[ $probe -eq 2 ]]; then
+      log_error "Post-grant verification could not ask whether ${account} can write the secret store: ${NF_ACL_PROBE_DETAIL}"
+      return 1
+    fi
   fi
 }
 
