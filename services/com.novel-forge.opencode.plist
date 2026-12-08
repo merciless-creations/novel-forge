@@ -5,20 +5,53 @@
     <key>Label</key>
     <string>com.novel-forge.opencode</string>
 
+    <!-- enforce-canon-os-boundary Task 3.3: a LaunchDaemon (installed under
+         /Library/LaunchDaemons, not ~/Library/LaunchAgents), with UserName
+         and GroupName naming the service account. UserName/GroupName are
+         only honoured for a job loaded into the privileged system domain
+         (launchd.plist(5)), which is exactly why this plist has to move out
+         of the per-user LaunchAgent domain to take effect at all. -->
+    <key>UserName</key>
+    <string>__SERVICE_ACCOUNT__</string>
+    <key>GroupName</key>
+    <string>__SERVICE_ACCOUNT__</string>
+
+    <!-- Decimal 23 = octal 0027: new content this job creates (the
+         heartbeat file, its own log output) is group-readable by
+         construction. launchd.plist(5): "Property lists don't support
+         octal, so please convert the value to decimal." -->
+    <key>Umask</key>
+    <integer>23</integer>
+
+    <!-- enforce-canon-os-boundary Task 3.2: __HOME__ and __NOVELS_DIR__
+         below are the author's literal, already-resolved absolute paths,
+         substituted by setup.sh at install/migration time — never a value
+         that would resolve against the service account's own home. The
+         OpenCode binary path is the literal default and is further
+         rewritten in place only when the author's actual binary lives
+         somewhere else, the same conditional rewrite this plist already
+         used before this task. Task 4.1-4.3: the health probe runs first,
+         as this same UserName/GroupName, i.e. as the agent UID
+         (verification only, per Task 4.5); `&&` stops this line before
+         `exec` ever reaches the OpenCode binary on a non-zero exit, so
+         launchd's own KeepAlive policy governs retries exactly as it would
+         for any other failed launch. -->
     <key>ProgramArguments</key>
     <array>
         <string>/bin/bash</string>
         <string>-c</string>
-        <string>if [[ -f __HOME__/.config/novel-forge/env ]]; then set -a; source __HOME__/.config/novel-forge/env; set +a; fi; exec __HOME__/.opencode/bin/opencode web --port 4096</string>
+        <string>if [[ -f __HOME__/.config/novel-forge/env ]]; then set -a; source __HOME__/.config/novel-forge/env; set +a; fi; bash __NOVELS_DIR__/.novel-forge/health_probe.sh check && exec __HOME__/.opencode/bin/opencode web --port 4096</string>
     </array>
 
     <key>WorkingDirectory</key>
-    <string>__HOME__/novels</string>
+    <string>__NOVELS_DIR__</string>
 
     <key>EnvironmentVariables</key>
     <dict>
         <key>HOME</key>
         <string>__HOME__</string>
+        <key>NF_NOVELS_DIR</key>
+        <string>__NOVELS_DIR__</string>
         <key>PATH</key>
         <string>__HOME__/.opencode/bin:__HOME__/.local/bin:/usr/local/bin:/usr/bin:/bin</string>
     </dict>
@@ -32,11 +65,15 @@
         <false/>
     </dict>
 
+    <!-- Task 3.5: routed to a location the dedicated novel-forge-status
+         group can read, so a non-administrator author can see recent
+         output via `novel-forge status` (Task 3.6) without `launchctl` or
+         Full Disk Access to Console.app's unified log. -->
     <key>StandardOutPath</key>
-    <string>__HOME__/Library/Logs/novel-forge-opencode.log</string>
+    <string>__HEALTH_LOG__</string>
 
     <key>StandardErrorPath</key>
-    <string>__HOME__/Library/Logs/novel-forge-opencode.log</string>
+    <string>__HEALTH_LOG__</string>
 
     <key>ThrottleInterval</key>
     <integer>10</integer>
