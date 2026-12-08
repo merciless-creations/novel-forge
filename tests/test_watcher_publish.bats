@@ -148,6 +148,40 @@ teardown() {
   grep -q 'findings/' "$capture"
 }
 
+@test "the staging algorithm builds a chapter from the fence alone after content/ is gone" {
+  nf_drop_file "chapter.md" "Chapter text"
+
+  nf_process_drop "${NF_DROPZONE}/chapter.md"
+
+  local job="${NF_INBOX_READY_DIR}/${NF_JOB_ID}"
+  rm -f "${job}/content/chapter.md"
+
+  local staged="${NF_TEST_TMP}/staging/sources/chapter.md"
+  nf_fixture_stage_entry_from_untrusted "$job" "chapter.md" "$staged"
+
+  [ -f "$staged" ]
+  [ "$(cat "$staged")" = "Chapter text" ]
+}
+
+@test "the staging algorithm builds a chapter from a DOCX fence alone after content/ is gone" {
+  command -v pandoc > /dev/null || { echo "pandoc is a declared dependency"; false; }
+
+  printf '%s\n\n%s\n' '# Chapter One' 'The road bent north.' > "${NF_TEST_TMP}/src.md"
+  pandoc -f markdown -t docx -o "${NF_DROPZONE}/CHAPTER.DOCX" "${NF_TEST_TMP}/src.md"
+
+  nf_process_drop "${NF_DROPZONE}/CHAPTER.DOCX"
+
+  local job="${NF_INBOX_READY_DIR}/${NF_JOB_ID}"
+  rm -f "${job}/content/CHAPTER.DOCX"
+
+  local staged="${NF_TEST_TMP}/staging/sources/chapter-one.md"
+  nf_fixture_stage_entry_from_untrusted "$job" "CHAPTER.DOCX" "$staged"
+
+  [ -f "$staged" ]
+  grep -q 'Chapter One' "$staged"
+  grep -q 'The road bent north' "$staged"
+}
+
 @test "a directive inside an uppercase DOCX is accepted, rendered, fenced, and reported" {
   nf_load_intake_lib
   command -v pandoc > /dev/null || { echo "pandoc is a declared dependency"; false; }

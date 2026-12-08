@@ -125,6 +125,29 @@ except OSError as error:
 '
 }
 
+# A deterministic stand-in for the manuscript-processor skill's Step 3: builds
+# a staged chapter source from the fenced rendering at
+# untrusted/<entry>.untrusted.txt using the same awk extraction the skill
+# documents. Deliberately never reads content/<entry> — a future edit that
+# reaches into content/ here would reintroduce the fence bypass this fixture
+# exists to catch.
+nf_fixture_stage_entry_from_untrusted() {
+  local job_dir="$1"
+  local entry="$2"
+  local output="$3"
+
+  mkdir -p "$(dirname "$output")"
+  awk '
+    NR <= 5 { next }
+    /^<<<END-NOVEL-FORGE-UNTRUSTED-DOCUMENT / { exit }
+    { buf[++n] = $0 }
+    END {
+      if (n > 0 && buf[n] == "") n--
+      for (i = 1; i <= n; i++) print buf[i]
+    }
+  ' "${job_dir}/untrusted/${entry}.untrusted.txt" > "$output"
+}
+
 # A deterministic stand-in for the model-driven manuscript processor. It
 # exercises the on-disk closure protocol without depending on a model provider.
 nf_fixture_process_ready_job() {
