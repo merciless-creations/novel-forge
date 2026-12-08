@@ -493,32 +493,54 @@ Exit status: `0` clean, `3` advisory candidates only, `1` an invariant violation
 This is the part that differs from most AI writing tools, and it is worth understanding
 exactly, including where it stops.
 
-**Promotion is enforced in code.** It refuses any path outside the region it was asked
-to touch, validates the proposed result before installing it, and attempts a rollback
-on failure. That is a real boundary, written in `lib/promotion.sh` and covered by
-tests. The rollback is an attempt, not a guarantee: see
+**The editor runs as a different operating-system account.** Setup creates a dedicated
+local service account, `novel-forge-agent`, and the managed OpenCode service runs as
+that account rather than as you. The operating system grants it read access to your
+accepted content and write access only to each series' staging area, the per-job file
+it uses to mark a job finished, and its own state directory. Direct modification,
+replacement, deletion, permission changes, and Git-mediated writes to your
+`manuscript/`, `canon/`, `lore/`, and `outline/` directories are denied by the
+operating system regardless of which command or tool the agent reaches for. A shell
+command, a Python or Perl one-liner, a `git checkout` or `git restore` — including one
+run with Git's own ownership check explicitly overridden — all fail the same way,
+because the kernel refuses them rather than a pattern list declining to match.
+
+That claim is verified rather than asserted. The battery in
+`tests/verify-os-write-prevention.sh` creates a real throwaway account, grants it real
+ACLs, and attempts real writes as its real user ID against every protected resource
+class — canon, lore, manuscript, outline, `.git`, `opencode.json`, installed plugins,
+and the lifecycle ledger and its seal — then compares the inventory, bytes, owner,
+group, mode, ACLs, file type, link target, inode, and link count afterwards. It runs
+the same battery as you, expecting every one of those writes to succeed, because a
+boundary that blocks the novelist is broken. Run it yourself with
+`./tests/run-tests.sh os-boundary`.
+
+**Promotion runs as you, and is the only route in.** The `novel-forge` command never
+switches accounts or elevates privilege. It refuses any path outside the region it was
+asked to touch, validates the proposed result before installing it, and attempts a
+rollback on failure. The rollback is an attempt, not a guarantee: see
 [Promote](#5-promote) for what happens when it fails.
 
-**Direct writes are a different matter.** The agent is told not to write to
-`manuscript/`, `canon/`, `lore/`, or `outline/`, and the `opencode.json` that setup
-generates backs that with deny rules: the edit tool is denied on those paths, a list of
-shell command patterns that could write to them is denied, `git commit` is denied, and
-`.forge/staging/` is explicitly allowed. A deny list can only forbid what it has been
-told to forbid. Every review of this project has found another way around one.
+The deny rules in the generated `opencode.json` are still there, and the agent is still
+told not to write to your manuscript. Both are now second lines of defence behind the
+operating system rather than the thing holding the door.
 
-**And a write that slips past is not reliably detected.** It would show up as an
-uncommitted change in your repository, which is where you would find it. The lifecycle
-ledger has a reconciliation routine that would notice a file whose state does not match
-its records, but nothing in the shipped product calls it yet. Do not count on being told.
+### Where it stops
 
-So: a strong default, a real gate on the promotion path, and no sandbox. A stronger
-operating-system-level boundary is specified and not yet built. Treat the current
-arrangement as worth having, because a model that can silently rewrite
-`canon/characters.md` can silently rewrite your novel's facts, and because a bad import
-costs you a `revert` instead of a forensic dig through git history. Do not treat it as
-a guarantee.
+This boundary covers the Novel Forge-managed service. It cannot protect you against
+software you run directly under your own account, against anything with administrator
+access, or against an agent you launch yourself as you — if you start OpenCode by hand
+in your novels directory, it runs as you and has your permissions. Setup refuses to
+finish if it cannot create the account or verify the grants, so an installation either
+has this boundary or tells you it does not.
 
----
+A denied write simply fails. The operating system does not hand Novel Forge a record of
+it, so there is no log of refused attempts to show you and the forge will not notify you
+that one happened. What *is* observable is a write that reached promotion's own
+validation and was rejected there: that becomes a recorded lifecycle entry. Separately,
+`novel-forge reconcile <series>` compares every tracked document against its lifecycle
+record and reports anything whose content no longer matches, and the managed service
+runs that same comparison at startup and prints the result as advisory output.
 
 ## The `novel-forge` Command
 
