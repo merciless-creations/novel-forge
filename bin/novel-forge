@@ -28,6 +28,7 @@ Author commands:
   finding <series> <finding-id>     Show one finding in detail
   promote <series> <artefact-id>    Review and promote a staged artefact
   revert <series> <promotion-id>    Revert a promotion transaction
+  status <series>                   Show the managed service's heartbeat and recent log, no administrator privilege required
   help                              Show this help
 
 <series> may be its full path, or a folder name found in your novels
@@ -233,6 +234,26 @@ revert_promotion() {
     "$transaction" "$NF_PROMOTION_TRANSACTION_ID" "$NF_PROMOTION_COMMIT"
 }
 
+# enforce-canon-os-boundary Task 3.6: reads the managed service's heartbeat
+# and recent log tail, run as the author, with no administrator privilege
+# and no systemctl/launchctl invocation at all (service-account-isolation's
+# status-and-logging requirement). <series> is validated the same way every
+# other command here validates it, for a consistent command shape, even
+# though the heartbeat and log themselves are not per-series: there is one
+# managed OpenCode service for the whole installation, not one per series.
+show_status() {
+  local series="$1"
+  local probe="${NF_NOVELS_DIR}/.novel-forge/health_probe.sh"
+
+  resolve_series "$series" || return 1
+  if [[ ! -f "$probe" ]]; then
+    fail "the health probe is not installed at ${probe}." \
+      "Run setup.sh (or setup.sh --repair) to install it."
+    return 1
+  fi
+  bash "$probe" status
+}
+
 main() {
   local command="${1:-help}"
   [[ $# -eq 0 ]] || shift
@@ -253,6 +274,10 @@ main() {
     revert)
       [[ $# -eq 2 ]] || fail "revert needs a series name and promotion identifier." "Use the transaction printed after promotion."
       revert_promotion "$1" "$2"
+      ;;
+    status)
+      [[ $# -eq 1 ]] || fail "status needs a series name." "Run 'novel-forge help' for an example."
+      show_status "$1"
       ;;
     help|-h|--help) usage ;;
     *)

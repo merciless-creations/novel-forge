@@ -8,6 +8,16 @@ setup() {
   NF_SECRET_FILE="${HOME}/.config/novel-forge/env"
   NF_FAKE_BIN="${NF_TEST_TMP}/bin"
   mkdir -p "${HOME}/.opencode/bin" "${HOME}/.local/bin" "$NF_FAKE_BIN"
+
+  # enforce-canon-os-boundary Task 4.1-4.3: the opencode plist's inline
+  # wrapper now runs the health probe before exec'ing the stubbed program
+  # below; a stub that always passes keeps this file's own tests scoped to
+  # what they actually exercise (secret loading), not the probe's own
+  # behaviour, which tests/test_health_probe.bats covers directly.
+  export NF_TEST_NOVELS_DIR="${NF_TEST_TMP}/novels"
+  mkdir -p "${NF_TEST_NOVELS_DIR}/.novel-forge"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "${NF_TEST_NOVELS_DIR}/.novel-forge/health_probe.sh"
+  chmod +x "${NF_TEST_NOVELS_DIR}/.novel-forge/health_probe.sh"
 }
 
 teardown() {
@@ -19,6 +29,7 @@ plist_command() {
     sub(/^[[:space:]]*<string>/, "")
     sub(/<\/string>[[:space:]]*$/, "")
     gsub(/__HOME__/, ENVIRON["HOME"])
+    gsub(/__NOVELS_DIR__/, ENVIRON["NF_TEST_NOVELS_DIR"])
     print
     exit
   }' "$1"
@@ -95,12 +106,18 @@ STUB
 }
 
 @test "both systemd units tolerate an absent shared secret store" {
-  local unit
-  for unit in novel-forge-opencode.service novel-forge-watcher.service; do
-    run awk -F= '/^EnvironmentFile=/ { print $2 }' "${NF_REPO_ROOT}/services/${unit}"
-    [ "$status" -eq 0 ]
-    [ "$output" = '-%h/.config/novel-forge/env' ]
-  done
+  run awk -F= '/^EnvironmentFile=/ { print $2 }' "${NF_REPO_ROOT}/services/novel-forge-watcher.service"
+  [ "$status" -eq 0 ]
+  [ "$output" = '-%h/.config/novel-forge/env' ]
+
+  # enforce-canon-os-boundary Task 3.2: the opencode unit no longer uses %h
+  # at all — once User= names the service account, %h resolves against
+  # *that* account's own home, not the author's — so this one is still a
+  # placeholder, but install_opencode_systemd_service() substitutes it with
+  # the author's literal, already-resolved home at install time.
+  run awk -F= '/^EnvironmentFile=/ { print $2 }' "${NF_REPO_ROOT}/services/novel-forge-opencode.service"
+  [ "$status" -eq 0 ]
+  [ "$output" = '-__HOME__/.config/novel-forge/env' ]
 }
 
 @test "secret store creation and permission repair restrict both paths to the owner" {
@@ -205,7 +222,7 @@ STUB
   [ "$(cksum "$HOME/.bashrc")" = "$before" ]
 }
 
-@test "launchd migration rewrites existing agents before shell cleanup can run" {
+@test "launchd migration rewrites the watcher agent before shell cleanup can run, and leaves the opencode agent for Task Group 11's migration" {
   mkdir -p "${HOME}/Library/LaunchAgents"
   printf 'old opencode agent\n' > "${HOME}/Library/LaunchAgents/com.novel-forge.opencode.plist"
   printf 'old watcher agent\n' > "${HOME}/Library/LaunchAgents/com.novel-forge.watcher.plist"
@@ -225,9 +242,18 @@ STUB
 
   [ "$status" -eq 0 ]
   run awk '/\.config\/novel-forge\/env/ { found=1 } END { exit found ? 0 : 1 }' \
-    "${HOME}/Library/LaunchAgents/com.novel-forge.opencode.plist" \
     "${HOME}/Library/LaunchAgents/com.novel-forge.watcher.plist"
   [ "$status" -eq 0 ]
+
+  # enforce-canon-os-boundary Task 3.3 replaced the opencode plist's on-disk
+  # template entirely (per-user LaunchAgent -> system LaunchDaemon), so this
+  # migration step -- scoped to the unrelated, already-shipped
+  # secret-loading fix -- has no correct content left to write into the
+  # still-per-user path a not-yet-migrated install runs its opencode service
+  # from; converting that install is Task Group 11's job, so this file is
+  # left exactly as found rather than overwritten with the new unit's
+  # content at the wrong location.
+  [ "$(cat "${HOME}/Library/LaunchAgents/com.novel-forge.opencode.plist")" = "old opencode agent" ]
 }
 
 @test "valid provider credentials are reported verified" {

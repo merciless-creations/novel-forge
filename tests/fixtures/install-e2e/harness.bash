@@ -144,6 +144,15 @@ nf_e2e_prepare() {
   fi
   nf_resolve_paths
 
+  # enforce-canon-os-boundary Task 3.1-3.5: the managed OpenCode service's
+  # system unit, and its heartbeat/log directory, live at fixed real-system
+  # paths (/etc/systemd/system, /Library/LaunchDaemons, /var/log/...) by
+  # design, reached only through nf_sa_priv/sudo. Sandboxed here for the
+  # same reason account creation and ACL grants are stubbed below: this
+  # harness must never touch the test runner's actual host.
+  NF_OPENCODE_SERVICE_DIR="${HOME}/.e2e-system-services"
+  NF_HEALTH_STATUS_DIR="${HOME}/.e2e-health-status"
+
   sed_i() {
     local expression="$1"
     local file="$2"
@@ -163,6 +172,14 @@ nf_e2e_prepare() {
   # never creates on the test runner's actual host; this stays stubbed for
   # the same reason nf_service_account_provision is.
   nf_service_account_apply_acls() { :; }
+  # The managed OpenCode service's system unit needs administrator
+  # privilege to write and enable, exactly like account creation and ACL
+  # grants above; stubbed for the identical reason, not because this
+  # harness is avoiding coverage. install_systemd_services()/
+  # install_launchd_services()'s watcher half stays real and exercises the
+  # harness's fake systemctl/launchctl on PATH above.
+  install_opencode_systemd_service() { :; }
+  install_opencode_launchd_daemon() { :; }
   install_validator() {
     mkdir -p "$(dirname "$NF_VALIDATOR_BIN")"
     printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$NF_VALIDATOR_BIN"

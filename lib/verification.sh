@@ -107,40 +107,115 @@ nf_verify_graphiti() {
 }
 
 nf_verify_managed_services() {
-  local service output
-
   case "$NF_SERVICE_MANAGER" in
     systemd)
-      for service in novel-forge-opencode.service novel-forge-watcher.service; do
-        if ! output="$(systemctl --user start "$service" 2>&1)" ||
-           ! systemctl --user is-active --quiet "$service"; then
-          if [[ -z "$output" ]]; then
-            output="$(systemctl --user status "$service" 2>&1)" || :
-          fi
-          log_error "${service} failed to start."
-          [[ -z "$output" ]] || log_error "$output"
-          return 1
-        fi
-        log_ok "${service} is running"
-      done
+      nf_verify_watcher_service_systemd || return 1
+      nf_verify_opencode_service_systemd || return 1
       ;;
     launchd)
-      for service in com.novel-forge.opencode com.novel-forge.watcher; do
-        if ! launchctl list "$service" > /dev/null 2>&1; then
-          if ! output="$(launchctl load "${NF_SERVICE_DIR}/${service}.plist" 2>&1)"; then
-            log_error "${service} failed to load."
-            [[ -z "$output" ]] || log_error "$output"
-            return 1
-          fi
-        fi
-        if ! launchctl list "$service" > /dev/null 2>&1; then
-          log_error "${service} was loaded but is not running."
-          return 1
-        fi
-        log_ok "${service} is running"
-      done
+      nf_verify_watcher_service_launchd || return 1
+      nf_verify_opencode_service_launchd || return 1
       ;;
   esac
+}
+
+nf_verify_watcher_service_systemd() {
+  local service="novel-forge-watcher.service"
+  local output
+
+  if ! output="$(systemctl --user start "$service" 2>&1)" ||
+     ! systemctl --user is-active --quiet "$service"; then
+    [[ -n "$output" ]] || output="$(systemctl --user status "$service" 2>&1)" || :
+    log_error "${service} failed to start."
+    [[ -z "$output" ]] || log_error "$output"
+    return 1
+  fi
+  log_ok "${service} is running"
+}
+
+# enforce-canon-os-boundary Task 3.4: the managed OpenCode service may be
+# either the legacy per-login unit (an install Task Group 11 has not yet
+# migrated) or the new system unit this wave installs for a fresh install or
+# `--repair`. Whichever is actually on disk is the one that is verified; a
+# system-level start/status query needs administrator privilege, exactly as
+# installing, stopping, or restarting it does (`nf_sa_priv`, from
+# lib/service_account.sh, already sourced by setup.sh).
+nf_verify_opencode_service_systemd() {
+  local service="novel-forge-opencode.service"
+  local output
+
+  if [[ -e "${NF_OPENCODE_SERVICE_DIR}/${service}" ]]; then
+    if ! output="$(nf_sa_priv systemctl start "$service" 2>&1)" ||
+       ! nf_sa_priv systemctl is-active --quiet "$service"; then
+      [[ -n "$output" ]] || output="$(nf_sa_priv systemctl status "$service" 2>&1)" || :
+      log_error "${service} failed to start (system unit)."
+      [[ -z "$output" ]] || log_error "$output"
+      return 1
+    fi
+    log_ok "${service} is running (system unit, User=${NF_SERVICE_ACCOUNT_NAME:-?})"
+    return 0
+  fi
+
+  if ! output="$(systemctl --user start "$service" 2>&1)" ||
+     ! systemctl --user is-active --quiet "$service"; then
+    [[ -n "$output" ]] || output="$(systemctl --user status "$service" 2>&1)" || :
+    log_error "${service} failed to start."
+    [[ -z "$output" ]] || log_error "$output"
+    return 1
+  fi
+  log_ok "${service} is running"
+}
+
+nf_verify_watcher_service_launchd() {
+  local service="com.novel-forge.watcher"
+  local output
+
+  if ! launchctl list "$service" > /dev/null 2>&1; then
+    if ! output="$(launchctl load "${NF_SERVICE_DIR}/${service}.plist" 2>&1)"; then
+      log_error "${service} failed to load."
+      [[ -z "$output" ]] || log_error "$output"
+      return 1
+    fi
+  fi
+  if ! launchctl list "$service" > /dev/null 2>&1; then
+    log_error "${service} was loaded but is not running."
+    return 1
+  fi
+  log_ok "${service} is running"
+}
+
+nf_verify_opencode_service_launchd() {
+  local service="com.novel-forge.opencode"
+  local output
+
+  if [[ -e "${NF_OPENCODE_SERVICE_DIR}/${service}.plist" ]]; then
+    if ! nf_sa_priv launchctl list "$service" > /dev/null 2>&1; then
+      if ! output="$(nf_sa_priv launchctl load "${NF_OPENCODE_SERVICE_DIR}/${service}.plist" 2>&1)"; then
+        log_error "${service} failed to load (system daemon)."
+        [[ -z "$output" ]] || log_error "$output"
+        return 1
+      fi
+    fi
+    if ! nf_sa_priv launchctl list "$service" > /dev/null 2>&1; then
+      log_error "${service} was loaded but is not running (system daemon)."
+      return 1
+    fi
+    log_ok "${service} is running (system daemon, UserName=${NF_SERVICE_ACCOUNT_NAME:-?})"
+    return 0
+  fi
+
+  if ! launchctl list "$service" > /dev/null 2>&1; then
+    if ! output="$(launchctl load "${NF_SERVICE_DIR}/${service}.plist" 2>&1)"; then
+      log_error "${service} failed to load."
+      [[ -z "$output" ]] || log_error "$output"
+      return 1
+    fi
+  fi
+  if ! launchctl list "$service" > /dev/null 2>&1; then
+    log_error "${service} was loaded but is not running."
+    return 1
+  fi
+  log_ok "${service} is running"
 }
 
 nf_review_error_is_unreachable() {

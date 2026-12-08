@@ -73,14 +73,21 @@ snapshot_install_state() {
   run_setup_flow macos success
 
   [ "$status" -eq 0 ]
-  local plist matches
-  for plist in \
-    "${HOME}/Library/LaunchAgents/com.novel-forge.opencode.plist" \
-    "${HOME}/Library/LaunchAgents/com.novel-forge.watcher.plist"; do
-    grep -q "${HOME}/.config/novel-forge/env" "$plist"
-    ! grep -q '.zshrc' "$plist"
-  done
+  # enforce-canon-os-boundary Task 3.3: the managed OpenCode service is now
+  # a LaunchDaemon written to the privileged system domain
+  # (/Library/LaunchDaemons), administrator-gated exactly like real account
+  # creation and ACL grants above, so install_opencode_launchd_daemon() is
+  # stubbed here for the identical reason — this harness never touches the
+  # test runner's actual host; services/com.novel-forge.opencode.plist's own
+  # secret-loading rendering is proven for real in
+  # tests/test_secrets.bats's "both launchd agents load secrets from the
+  # protected store". The watcher stays a real per-user LaunchAgent this
+  # harness renders and loads for real via its fake launchctl on PATH.
+  local plist="${HOME}/Library/LaunchAgents/com.novel-forge.watcher.plist"
+  grep -q "${HOME}/.config/novel-forge/env" "$plist"
+  ! grep -q '.zshrc' "$plist"
   [ "$(< "${HOME}/.zshrc")" = 'author-zsh-setting=kept' ]
+  local matches
   matches="$(grep -rl 'mac-render-secret' "$HOME")"
   [ "$matches" = "${HOME}/.config/novel-forge/env" ]
 }
@@ -142,14 +149,26 @@ snapshot_install_state() {
   [ "$status" -eq 0 ]
   [ "$(< "${HOME}/.zshrc")" = $'keep-before\nkeep-after' ]
   [ "$(< "${HOME}/.config/novel-forge/env")" = 'OPENAI_API_KEY=legacy-mac-secret' ]
-  local service
-  for service in com.novel-forge.opencode com.novel-forge.watcher; do
-    grep -q "${HOME}/.config/novel-forge/env" \
-      "${HOME}/Library/LaunchAgents/${service}.plist"
-    [ -e "${HOME}/.e2e-launchd/${service}" ]
-    grep -q "unload .*${service}.plist" "${HOME}/.e2e-launchd.log"
-    grep -q "load .*${service}.plist" "${HOME}/.e2e-launchd.log"
-  done
+
+  # The watcher is migrated for real: rewritten to source the protected
+  # secret store, and unloaded/reloaded to pick that up.
+  grep -q "${HOME}/.config/novel-forge/env" \
+    "${HOME}/Library/LaunchAgents/com.novel-forge.watcher.plist"
+  [ -e "${HOME}/.e2e-launchd/com.novel-forge.watcher" ]
+  grep -q "unload .*com.novel-forge.watcher.plist" "${HOME}/.e2e-launchd.log"
+  grep -q "load .*com.novel-forge.watcher.plist" "${HOME}/.e2e-launchd.log"
+
+  # enforce-canon-os-boundary Task 3.3 replaced the opencode plist's
+  # on-disk template entirely (per-user LaunchAgent -> system LaunchDaemon),
+  # so nf_migrate_launchd_secret_loading() no longer has correct content to
+  # write into this still-per-user path; converting this install to the
+  # system-level unit is Task Group 11's job. The legacy plist is left
+  # exactly as found, and — never unloaded, so never needing a reload — its
+  # already-active marker from this test's own setup is simply never
+  # disturbed.
+  [ "$(< "${HOME}/Library/LaunchAgents/com.novel-forge.opencode.plist")" = 'legacy opencode plist' ]
+  [ -e "${HOME}/.e2e-launchd/com.novel-forge.opencode" ]
+  ! grep -q 'com.novel-forge.opencode.plist' "${HOME}/.e2e-launchd.log"
   [ "$(awk -F= '$1 == "framework_version" { print $2 }' "$NF_INSTALL_MARKER")" \
     = "$(awk -F'"' '/^NF_FRAMEWORK_VERSION=/ { print $2 }' "${NF_REPO_ROOT}/lib/version.sh")" ]
 }

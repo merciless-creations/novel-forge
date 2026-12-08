@@ -50,6 +50,29 @@ NF_GRAPHITI_CREDENTIAL_STATE=missing
 NF_GRAPHITI_CREATED=false
 NF_GRAPHITI_OWNER_TOKEN=""
 
+# ─── Service Topology (enforce-canon-os-boundary Task Group 3) ─────────────
+#
+# Where the system-level managed OpenCode unit lives, as opposed to
+# NF_SERVICE_DIR (lib/platform.sh), which stays the per-user directory the
+# watcher unit still uses (the watcher is not converted by this change; see
+# lib/watcher.sh's own file header). NF_HEALTH_STATUS_DIR/_HEARTBEAT_FILE/
+# _LOG_FILE intentionally duplicate lib/health_probe.sh's own defaults
+# rather than sourcing that file: health_probe.sh is an executable entry
+# point in the shape of lib/watcher.sh, with its own SCRIPT_DIR self-
+# reference, and sourcing it here would silently overwrite setup.sh's own
+# SCRIPT_DIR (the repo checkout root every other `source` and `cp` in this
+# file depends on) with health_probe.sh's own (its deployed directory). Both
+# definitions are overridable by the identical environment variable, so a
+# test overriding one overrides the other identically.
+if [[ "$NF_SERVICE_MANAGER" == "systemd" ]]; then
+  NF_OPENCODE_SERVICE_DIR="/etc/systemd/system"
+else
+  NF_OPENCODE_SERVICE_DIR="/Library/LaunchDaemons"
+fi
+NF_HEALTH_STATUS_DIR="${NF_HEALTH_STATUS_DIR:-/var/log/novel-forge-agent}"
+NF_HEALTH_HEARTBEAT_FILE="${NF_HEALTH_HEARTBEAT_FILE:-${NF_HEALTH_STATUS_DIR}/heartbeat}"
+NF_HEALTH_LOG_FILE="${NF_HEALTH_LOG_FILE:-${NF_HEALTH_STATUS_DIR}/opencode.log}"
+
 nf_component_classification() {
   local wanted="$1"
   local component classification rest
@@ -1234,6 +1257,14 @@ nf_service_account_apply_acls() {
 
   nf_verify_acl_grants "$account" || return 1
 
+  # Task 3.5's heartbeat/log area: a plain Unix-permission directory, not an
+  # ACL grant (see nf_health_probe_provision_status_dir()'s own header for
+  # why), provisioned here rather than as its own top-level fresh_install()/
+  # run_repair() step so that stubbing this single function — the existing
+  # convention every install-flow test in this project already follows —
+  # continues to cover it, with no separate stub required.
+  nf_health_probe_provision_status_dir || return 1
+
   log_ok "Service account access grants applied and verified"
 }
 
@@ -1271,6 +1302,47 @@ nf_verify_acl_grants() {
     log_error "Post-grant verification found the secret-store env file writable by ${account}."
     return 1
   fi
+}
+
+# ─── Status Directory (enforce-canon-os-boundary Tasks 3.5, 2.14) ──────────
+#
+# The heartbeat file and the managed service's log output
+# (service-account-isolation's status-and-logging requirement) live in a
+# plain Unix-permission area, not an ACL grant: the agent creates both files
+# itself, directly, every single time, so there is no moved-in-content /
+# non-retroactive-inheritance gap here for an ACL to close the way there is
+# under a protected tree. Owned <service-account>:<novel-forge-status
+# group>, setgid so content the agent creates inside inherits the status
+# group regardless of the agent's own primary group — the group ownership a
+# plain creating process would otherwise carry is its own primary group, not
+# this one. The traverse-only ACL grant on the parent directory still
+# applies (Task 2.14: a literal path is not reachable through a closed
+# ancestor), because this directory lives outside the author's home, where
+# ambient permissions are not something this capability is willing to
+# assume.
+nf_health_probe_provision_status_dir() {
+  local account="$NF_SERVICE_ACCOUNT_NAME"
+  local status_group="${NF_SERVICE_STATUS_GROUP}"
+
+  if [[ ! -d "$NF_HEALTH_STATUS_DIR" ]]; then
+    nf_sa_priv mkdir -p "$NF_HEALTH_STATUS_DIR" || {
+      log_error "Could not create ${NF_HEALTH_STATUS_DIR} for the managed service's heartbeat and log output."
+      return 1
+    }
+  fi
+  nf_sa_priv chown "${account}:${status_group}" "$NF_HEALTH_STATUS_DIR" || {
+    log_error "Could not set ownership of ${NF_HEALTH_STATUS_DIR} to ${account}:${status_group}."
+    return 1
+  }
+  nf_sa_priv chmod 2750 "$NF_HEALTH_STATUS_DIR" || {
+    log_error "Could not set permissions on ${NF_HEALTH_STATUS_DIR}."
+    return 1
+  }
+  nf_acl_grant_ancestors_traverse "$NF_HEALTH_STATUS_DIR" "$account" "/" || {
+    log_error "Could not grant ${account} traverse access to an ancestor of ${NF_HEALTH_STATUS_DIR}: ${NF_ACL_FAIL_DETAIL}"
+    return 1
+  }
+  log_ok "Status directory ${NF_HEALTH_STATUS_DIR} ready (readable by ${status_group})"
 }
 
 # ─── Helper: Configure git identity ────────────────────────────────────────
@@ -1594,6 +1666,7 @@ CLIEOF
   cp "${SCRIPT_DIR}/lib/ledger.sh" "${NF_NOVELS_DIR}/.novel-forge/ledger.sh" || return 1
   cp "${SCRIPT_DIR}/lib/findings.sh" "${NF_NOVELS_DIR}/.novel-forge/findings.sh" || return 1
   cp "${SCRIPT_DIR}/lib/lifecycle.sh" "${NF_NOVELS_DIR}/.novel-forge/lifecycle.sh" || return 1
+  cp "${SCRIPT_DIR}/lib/health_probe.sh" "${NF_NOVELS_DIR}/.novel-forge/health_probe.sh" || return 1
   cp "${SCRIPT_DIR}/bin/novel-forge" "${NF_NOVELS_DIR}/.novel-forge/novel-forge" || return 1
   chmod +x "${NF_NOVELS_DIR}/.novel-forge/novel-forge" || return 1
 
@@ -1603,10 +1676,12 @@ CLIEOF
       "${NF_NOVELS_DIR}/.novel-forge/watcher.sh" || return 1
     sed_i "s|source \"\${SCRIPT_DIR}/${dep}.sh\"|source \"${NF_NOVELS_DIR}/.novel-forge/${dep}.sh\"|" \
       "${NF_NOVELS_DIR}/.novel-forge/novel-forge" || return 1
+    sed_i "s|source \"\${SCRIPT_DIR}/${dep}.sh\"|source \"${NF_NOVELS_DIR}/.novel-forge/${dep}.sh\"|" \
+      "${NF_NOVELS_DIR}/.novel-forge/health_probe.sh" || return 1
   done
   chmod +x "${NF_NOVELS_DIR}/.novel-forge/novel-forge" || return 1
 
-  for installed in watcher.sh novel-forge; do
+  for installed in watcher.sh novel-forge health_probe.sh; do
     if grep -q 'SCRIPT_DIR}/' "${NF_NOVELS_DIR}/.novel-forge/${installed}"; then
       log_error "The installed ${installed} still refers to its source directory."
       log_error "Every dependency must be rewritten to an absolute path."
@@ -1646,91 +1721,155 @@ install_services() {
 install_systemd_services() {
   mkdir -p "${NF_SERVICE_DIR}" || return 1
 
-  # Watcher service
+  # Watcher service — stays a per-login systemd --user unit; the watcher is
+  # not converted by enforce-canon-os-boundary (it performs intake and runs
+  # the ACL normaliser, both of which require the author's own authority;
+  # see lib/watcher.sh's own file header).
   local watcher_unit="${NF_SERVICE_DIR}/novel-forge-watcher.service"
   cp "${SCRIPT_DIR}/services/novel-forge-watcher.service" "$watcher_unit" || return 1
-  # Substitute user-specific values
   sed_i "s|NF_NOVELS_DIR=%h/novels|NF_NOVELS_DIR=${NF_NOVELS_DIR}|" "$watcher_unit" || return 1
   sed_i "s|NF_DROPZONE=%h/DropZone|NF_DROPZONE=${NF_DROPZONE}|" "$watcher_unit" || return 1
   sed_i "s|NF_OPENCODE_PORT=4096|NF_OPENCODE_PORT=${NF_OPENCODE_PORT}|" "$watcher_unit" || return 1
   log_ok "Watcher systemd unit written"
 
-  # OpenCode service
-  local opencode_unit="${NF_SERVICE_DIR}/novel-forge-opencode.service"
-  cp "${SCRIPT_DIR}/services/novel-forge-opencode.service" "$opencode_unit" || return 1
-  # Substitute user-specific values
-  sed_i "s|WorkingDirectory=%h/novels|WorkingDirectory=${NF_NOVELS_DIR}|" "$opencode_unit" || return 1
-  sed_i "s|--port 4096|--port ${NF_OPENCODE_PORT}|" "$opencode_unit" || return 1
-  if [[ "$NF_OPENCODE" != "%h/.opencode/bin/opencode" ]]; then
-    sed_i "s|%h/.opencode/bin/opencode|${NF_OPENCODE}|g" "$opencode_unit" || return 1
-    sed_i "s|Environment=PATH=%h/.opencode/bin:|Environment=PATH=$(dirname "${NF_OPENCODE}"):|" \
-      "$opencode_unit" || return 1
-  fi
-  log_ok "OpenCode systemd unit written"
-
-  # Reload and enable
   systemctl --user daemon-reload || return 1
   systemctl --user enable novel-forge-watcher.service || return 1
-  systemctl --user enable novel-forge-opencode.service || return 1
+
+  install_opencode_systemd_service || return 1
   log_ok "Services enabled; verification will start and check them"
 }
 
-install_launchd_services() {
-  write_launchd_service_files || return 1
+# enforce-canon-os-boundary Tasks 3.1/3.2/3.4: the managed OpenCode service
+# is a system unit under /etc/systemd/system, not a per-login
+# `systemctl --user` unit, so writing, enabling, starting, stopping, and
+# restarting it all require administrator privilege — the accepted,
+# disclosed cost of running it as the service account rather than the
+# author. Every path substituted into the unit is the author's literal,
+# already-resolved absolute path (see services/novel-forge-opencode.service's
+# own header for why `%h` cannot be used once `User=` names the account).
+install_opencode_systemd_service() {
+  local unit="${NF_OPENCODE_SERVICE_DIR}/novel-forge-opencode.service"
+  local staged="${NF_CONFIG_DIR}/novel-forge-opencode.service.$$"
+  local account="$NF_SERVICE_ACCOUNT_NAME"
 
-  if ! launchctl list com.novel-forge.opencode > /dev/null 2>&1; then
-    launchctl load "${NF_SERVICE_DIR}/com.novel-forge.opencode.plist" || return 1
+  mkdir -p "${NF_CONFIG_DIR}" || return 1
+  cp "${SCRIPT_DIR}/services/novel-forge-opencode.service" "$staged" || return 1
+  sed_i "s|__SERVICE_ACCOUNT__|${account}|g" "$staged" || { rm -f "$staged"; return 1; }
+  sed_i "s|__NOVELS_DIR__|${NF_NOVELS_DIR}|g" "$staged" || { rm -f "$staged"; return 1; }
+  sed_i "s|__HOME__|${HOME}|g" "$staged" || { rm -f "$staged"; return 1; }
+  sed_i "s|__HEALTH_LOG__|${NF_HEALTH_LOG_FILE}|g" "$staged" || { rm -f "$staged"; return 1; }
+  sed_i "s|--port 4096|--port ${NF_OPENCODE_PORT}|" "$staged" || { rm -f "$staged"; return 1; }
+  # The template's binary path is the literal default; rewritten further
+  # only when the author's actual binary lives somewhere else, exactly as
+  # this unit already did for %h before Task 3.2 replaced it with a literal
+  # home.
+  if [[ "$NF_OPENCODE" != "${HOME}/.opencode/bin/opencode" ]]; then
+    sed_i "s|${HOME}/.opencode/bin/opencode|${NF_OPENCODE}|g" "$staged" || { rm -f "$staged"; return 1; }
+    sed_i "s|Environment=PATH=${HOME}/.opencode/bin:|Environment=PATH=$(dirname "${NF_OPENCODE}"):|" \
+      "$staged" || { rm -f "$staged"; return 1; }
   fi
+
+  nf_sa_priv mkdir -p "$NF_OPENCODE_SERVICE_DIR" || { rm -f "$staged"; return 1; }
+  nf_sa_priv cp "$staged" "$unit" || { rm -f "$staged"; return 1; }
+  rm -f "$staged"
+  nf_sa_priv chown root:root "$unit" || return 1
+  nf_sa_priv chmod 644 "$unit" || return 1
+
+  nf_sa_priv systemctl daemon-reload || return 1
+  nf_sa_priv systemctl enable novel-forge-opencode.service || return 1
+  log_ok "OpenCode systemd unit written at ${unit} (system-level; User=${account})"
+}
+
+install_launchd_services() {
+  write_watcher_launchd_plist || return 1
+
   if ! launchctl list com.novel-forge.watcher > /dev/null 2>&1; then
     launchctl load "${NF_SERVICE_DIR}/com.novel-forge.watcher.plist" || return 1
   fi
+
+  install_opencode_launchd_daemon || return 1
   log_info "OpenCode web UI: http://localhost:${NF_OPENCODE_PORT}"
 }
 
-write_launchd_service_files() {
+# Watcher only — stays a per-user LaunchAgent; the watcher is not converted
+# by enforce-canon-os-boundary (see install_systemd_services()'s identical
+# note for the Linux side).
+write_watcher_launchd_plist() {
   mkdir -p "${NF_SERVICE_DIR}" || return 1
-
-  # Ensure log directory exists
   mkdir -p "${HOME}/Library/Logs" || return 1
 
-  # Watcher plist — replace __HOME__ placeholder with actual home directory
   local watcher_plist="${NF_SERVICE_DIR}/com.novel-forge.watcher.plist"
   sed "s|__HOME__|${HOME}|g" "${SCRIPT_DIR}/services/com.novel-forge.watcher.plist" > "$watcher_plist" || return 1
-  # Substitute user-specific values
   sed_i "s|${HOME}/DropZone|${NF_DROPZONE}|g" "$watcher_plist" || return 1
   sed_i "s|${HOME}/novels|${NF_NOVELS_DIR}|g" "$watcher_plist" || return 1
   sed_i "s|<string>4096</string>|<string>${NF_OPENCODE_PORT}</string>|g" "$watcher_plist" || return 1
   log_ok "Watcher launchd plist written"
-
-  # OpenCode plist — replace __HOME__ placeholder with actual home directory
-  local opencode_plist="${NF_SERVICE_DIR}/com.novel-forge.opencode.plist"
-  sed "s|__HOME__|${HOME}|g" "${SCRIPT_DIR}/services/com.novel-forge.opencode.plist" > "$opencode_plist" || return 1
-  # Substitute user-specific values
-  sed_i "s|${HOME}/novels|${NF_NOVELS_DIR}|g" "$opencode_plist" || return 1
-  sed_i "s|--port 4096|--port ${NF_OPENCODE_PORT}|g" "$opencode_plist" || return 1
-  # Replace opencode path if user has it installed elsewhere
-  if [[ "$NF_OPENCODE" != "${HOME}/.opencode/bin/opencode" ]]; then
-    sed_i "s|${HOME}/.opencode/bin/opencode|${NF_OPENCODE}|g" "$opencode_plist" || return 1
-  fi
-  log_ok "OpenCode launchd plist written"
 }
 
+# enforce-canon-os-boundary Tasks 3.3/3.4: the managed OpenCode service is a
+# LaunchDaemon under /Library/LaunchDaemons (the privileged system domain —
+# UserName/GroupName are only honoured there, launchd.plist(5)), not a
+# per-user LaunchAgent. launchd refuses to load a system daemon plist that
+# is not root-owned and mode 644 (confirmed against launchd.plist(5) and
+# Apple's own "Creating Launch Daemons and Agents" guide while building
+# this), so every step below runs through nf_sa_priv.
+write_opencode_launchd_daemon_plist() {
+  local staged="${NF_CONFIG_DIR}/com.novel-forge.opencode.plist.$$"
+  local daemon="${NF_OPENCODE_SERVICE_DIR}/com.novel-forge.opencode.plist"
+  local account="$NF_SERVICE_ACCOUNT_NAME"
+
+  mkdir -p "${NF_CONFIG_DIR}" || return 1
+  sed "s|__HOME__|${HOME}|g" "${SCRIPT_DIR}/services/com.novel-forge.opencode.plist" > "$staged" || return 1
+  sed_i "s|__SERVICE_ACCOUNT__|${account}|g" "$staged" || { rm -f "$staged"; return 1; }
+  sed_i "s|__NOVELS_DIR__|${NF_NOVELS_DIR}|g" "$staged" || { rm -f "$staged"; return 1; }
+  sed_i "s|__HEALTH_LOG__|${NF_HEALTH_LOG_FILE}|g" "$staged" || { rm -f "$staged"; return 1; }
+  sed_i "s|--port 4096|--port ${NF_OPENCODE_PORT}|g" "$staged" || { rm -f "$staged"; return 1; }
+  # The template's binary path is the literal default; rewritten further
+  # only when the author's actual binary lives somewhere else, exactly as
+  # this plist already did before this task.
+  if [[ "$NF_OPENCODE" != "${HOME}/.opencode/bin/opencode" ]]; then
+    sed_i "s|${HOME}/.opencode/bin/opencode|${NF_OPENCODE}|g" "$staged" || { rm -f "$staged"; return 1; }
+  fi
+
+  nf_sa_priv mkdir -p "$NF_OPENCODE_SERVICE_DIR" || { rm -f "$staged"; return 1; }
+  nf_sa_priv cp "$staged" "$daemon" || { rm -f "$staged"; return 1; }
+  rm -f "$staged"
+  nf_sa_priv chown root:wheel "$daemon" || return 1
+  nf_sa_priv chmod 644 "$daemon" || return 1
+  log_ok "OpenCode launchd daemon plist written at ${daemon} (system domain; UserName=${account})"
+}
+
+install_opencode_launchd_daemon() {
+  local label="com.novel-forge.opencode"
+  local daemon="${NF_OPENCODE_SERVICE_DIR}/${label}.plist"
+
+  write_opencode_launchd_daemon_plist || return 1
+  if ! nf_sa_priv launchctl list "$label" > /dev/null 2>&1; then
+    nf_sa_priv launchctl load "$daemon" || return 1
+  fi
+}
+
+# This migration step is scoped to the watcher only. The opencode plist it
+# used to also rewrite had its on-disk template replaced entirely by
+# enforce-canon-os-boundary Task 3.3 (per-user LaunchAgent -> system
+# LaunchDaemon), so there is no longer an "old-shaped" template to write
+# into the still-per-user path a not-yet-migrated install runs its opencode
+# service from. Converting that install to the new system-level unit is
+# Task Group 11's job (the service account has to exist and the ACL
+# baseline has to be captured first, neither of which an ordinary
+# `--upgrade` run does today); until that migration lands, an existing
+# install's opencode LaunchAgent is left exactly as it is.
 nf_migrate_launchd_secret_loading() {
   local plist
 
   [[ "$NF_SERVICE_MANAGER" == launchd ]] || return 0
-  plist="${NF_SERVICE_DIR}/com.novel-forge.opencode.plist"
+  plist="${NF_SERVICE_DIR}/com.novel-forge.watcher.plist"
   [[ -f "$plist" ]] || return 0
 
-  write_launchd_service_files || return 1
-  if launchctl list com.novel-forge.opencode > /dev/null 2>&1; then
-    launchctl unload "$plist" || return 1
-  fi
-  plist="${NF_SERVICE_DIR}/com.novel-forge.watcher.plist"
+  write_watcher_launchd_plist || return 1
   if launchctl list com.novel-forge.watcher > /dev/null 2>&1; then
     launchctl unload "$plist" || return 1
   fi
-
 }
 
 # ─── Completion ─────────────────────────────────────────────────────────────
@@ -1985,6 +2124,7 @@ nf_watcher_install_needs_repair() {
   [[ "$current" == "$recorded" ]] || return 0
   [[ -f "${NF_NOVELS_DIR}/.novel-forge/watcher.sh" ]] || return 0
   [[ -x "${NF_NOVELS_DIR}/.novel-forge/novel-forge" ]] || return 0
+  [[ -f "${NF_NOVELS_DIR}/.novel-forge/health_probe.sh" ]] || return 0
   for dep in platform notify intake promotion confirm untrusted ledger findings lifecycle; do
     [[ -f "${NF_NOVELS_DIR}/.novel-forge/${dep}.sh" ]] || return 0
     cmp -s "${SCRIPT_DIR}/lib/${dep}.sh" \
@@ -1992,8 +2132,10 @@ nf_watcher_install_needs_repair() {
   done
   bash -n "${NF_NOVELS_DIR}/.novel-forge/watcher.sh" || return 0
   bash -n "${NF_NOVELS_DIR}/.novel-forge/novel-forge" || return 0
+  bash -n "${NF_NOVELS_DIR}/.novel-forge/health_probe.sh" || return 0
   grep -q 'SCRIPT_DIR}/' "${NF_NOVELS_DIR}/.novel-forge/watcher.sh" && return 0
   grep -q 'SCRIPT_DIR}/' "${NF_NOVELS_DIR}/.novel-forge/novel-forge" && return 0
+  grep -q 'SCRIPT_DIR}/' "${NF_NOVELS_DIR}/.novel-forge/health_probe.sh" && return 0
   return 1
 }
 
@@ -2048,13 +2190,16 @@ uninstall_list_targets() {
   case "$NF_SERVICE_MANAGER" in
     systemd)
       log_info "  ${NF_SERVICE_DIR}/novel-forge-watcher.service"
-      log_info "  ${NF_SERVICE_DIR}/novel-forge-opencode.service"
+      log_info "  ${NF_SERVICE_DIR}/novel-forge-opencode.service (legacy per-login unit, if present)"
+      log_info "  ${NF_OPENCODE_SERVICE_DIR}/novel-forge-opencode.service (system unit, administrator privilege required)"
       ;;
     launchd)
       log_info "  ${NF_SERVICE_DIR}/com.novel-forge.watcher.plist"
-      log_info "  ${NF_SERVICE_DIR}/com.novel-forge.opencode.plist"
+      log_info "  ${NF_SERVICE_DIR}/com.novel-forge.opencode.plist (legacy per-user agent, if present)"
+      log_info "  ${NF_OPENCODE_SERVICE_DIR}/com.novel-forge.opencode.plist (system daemon, administrator privilege required)"
       ;;
   esac
+  log_info "  ${NF_HEALTH_STATUS_DIR} (heartbeat and log output)"
   log_info "  ${HOME}/.local/bin/novel-forge-watcher"
   log_info "  ${HOME}/.local/bin/novel-forge"
   log_info "  ${HOME}/.local/bin/novel-forge-validator"
@@ -2069,8 +2214,18 @@ uninstall_list_targets() {
   fi
 }
 
+# enforce-canon-os-boundary Task 3.4: the system-level opencode unit/daemon
+# needs administrator privilege to stop and remove, same as installing or
+# restarting it; the per-user units (the watcher, always; opencode, only on
+# an install Task Group 11 has not yet migrated) need none, exactly as
+# before this change.
 uninstall_services() {
   local service path
+
+  case "$NF_SERVICE_MANAGER" in
+    systemd | launchd) : ;;
+    *) return 0 ;; # preserves the existing "NF_SERVICE_MANAGER=none is a no-op" test convention
+  esac
 
   case "$NF_SERVICE_MANAGER" in
     systemd)
@@ -2084,6 +2239,13 @@ uninstall_services() {
       if command -v systemctl > /dev/null 2>&1; then
         systemctl --user daemon-reload || return 1
       fi
+
+      path="${NF_OPENCODE_SERVICE_DIR}/novel-forge-opencode.service"
+      if [[ -e "$path" ]]; then
+        nf_sa_priv systemctl disable --now novel-forge-opencode.service || return 1
+        nf_sa_priv rm -f "$path" || return 1
+        nf_sa_priv systemctl daemon-reload || return 1
+      fi
       ;;
     launchd)
       for service in com.novel-forge.watcher com.novel-forge.opencode; do
@@ -2095,8 +2257,31 @@ uninstall_services() {
           rm -f "$path" || return 1
         fi
       done
+
+      path="${NF_OPENCODE_SERVICE_DIR}/com.novel-forge.opencode.plist"
+      if [[ -e "$path" ]]; then
+        if nf_sa_priv launchctl list com.novel-forge.opencode > /dev/null 2>&1; then
+          nf_sa_priv launchctl unload "$path" || return 1
+        fi
+        nf_sa_priv rm -f "$path" || return 1
+      fi
       ;;
   esac
+
+  # The status directory carries no ownership token the way the service
+  # account, its groups, and its state directory do (Tasks 1.8-1.10): it is
+  # out of scope for that mechanism, which Task Group 1 defined narrowly
+  # around the account itself. A plain ownership check is this wave's
+  # proportionate stand-in for "leave what we cannot prove we created
+  # alone" — it still refuses to recurse into a path some other process
+  # happens to own at the same name.
+  if [[ -d "$NF_HEALTH_STATUS_DIR" ]]; then
+    if [[ "$(nf_file_owner_user "$NF_HEALTH_STATUS_DIR" 2> /dev/null)" == "$NF_SERVICE_ACCOUNT_NAME" ]]; then
+      nf_sa_priv rm -rf -- "$NF_HEALTH_STATUS_DIR" || return 1
+    else
+      log_warn "Left ${NF_HEALTH_STATUS_DIR} in place because it is not owned by ${NF_SERVICE_ACCOUNT_NAME}."
+    fi
+  fi
 }
 
 uninstall_falkordb() {
