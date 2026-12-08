@@ -54,7 +54,7 @@
 - [ ] 4.2 Implement the health probe's check of every off-repository grant (binary, XDG application directories, the macOS env-file grant) for writability beyond what is enumerated
 - [ ] 4.3 Fail service startup and report the specific writable path when either check in 4.1/4.2 finds one
 - [ ] 4.4 Integrate the probe's reconciliation summary (see Task Group 9) as advisory output that does not itself gate startup, including the plain statement that OS-level write denials are not observed or logged
-- [ ] 4.5 Document and enforce, in the health probe's implementation, that it performs verification only (Tasks 4.1-4.3) and SHALL NOT attempt to create, modify, or reapply any ACL entry — because it runs as the agent UID, and an ACL grantee cannot alter the ACL entries that grant it, on either platform; attribute all ACL reapplication for non-retroactive inheritance, across staging, received, and protected-tree content alike, to the watcher's normaliser (Tasks 2.19-2.22) instead
+- [ ] 4.5 Document and enforce, in the health probe's implementation, that it performs verification only (Tasks 4.1-4.3) and SHALL NOT attempt to create, modify, or reapply any ACL entry — because it runs as the agent UID, and an ACL grantee cannot alter the ACL entries that grant it, on either platform; attribute all ACL reapplication for non-retroactive inheritance, across staging, received, and protected-tree content alike, to the watcher's normaliser (Tasks 2.20-2.22) instead
 
 ## 5. Author-Side Process Ownership
 
@@ -107,9 +107,9 @@
 ## 11. Upgrade Migration
 
 - [ ] 11.1 Add the migration step (via `lib/migrations.sh`'s existing ordered-step convention) that creates the service account and the `novel-forge-status` group for an existing install if they do not exist
-- [ ] 11.2 Define the metadata-record schema (path, owning user, owning group, mode, ACL entries, path type [regular/symlink], captured timestamp) and its on-disk format, scoped to every protected path under the novels repository and every off-repository path this capability's ACL grants touch (the OpenCode binary, its ancestor directories, OpenCode's XDG application directories, and the macOS env-file grant)
-- [ ] 11.3 Implement path encoding for the metadata record so an arbitrary path, including one containing characters a chapter filename might use, round-trips exactly
-- [ ] 11.4 Implement atomic capture (write-new-then-rename) so a crash mid-capture never leaves a partially written record observed as complete
+- [x] 11.2 Define the metadata-record schema (path, owning user, owning group, mode, ACL entries, path type [regular/symlink], captured timestamp) and its on-disk format, scoped to every protected path under the novels repository and every off-repository path this capability's ACL grants touch (the OpenCode binary, its ancestor directories, OpenCode's XDG application directories, and the macOS env-file grant)
+- [x] 11.3 Implement path encoding for the metadata record so an arbitrary path, including one containing characters a chapter filename might use, round-trips exactly
+- [x] 11.4 Implement atomic capture (write-new-then-rename) so a crash mid-capture never leaves a partially written record observed as complete
 - [ ] 11.5 Implement integrity checking of the captured record (for example a checksum or an expected entry count) so a truncated or corrupted record is detected rather than silently trusted before restoration
 - [ ] 11.6 Implement resume-state tracking so an interrupted capture can determine which paths were already recorded and continue without re-capturing or duplicating entries
 - [ ] 11.7 Implement symlink handling in the capture step: record the symlink's own ownership and mode, never the target's, consistent with the metadata-capture requirement's symlink-safety guarantee
