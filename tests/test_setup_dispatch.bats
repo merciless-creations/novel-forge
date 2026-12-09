@@ -662,3 +662,74 @@ SUBCOMMANDS
   guard "${NF_TEST_TMP}/checkout/"
   [ "$status" -eq 0 ]
 }
+
+# ─── Access probe and ancestor grants (lib/platform.sh) ─────────────────────
+# Both of these decide whether an installation proceeds, and both were found
+# by running the suite on a real Mac: the probe's verdict depended on which
+# of stdout and stderr reached the capture first, and the ancestor walk
+# failed an install outright when a directory the framework does not own
+# refused a change it did not need.
+
+nf_run_probe() {
+  local sudo_body="$1" path="${2:-/}"
+  run bash -c '
+    platform="$1"; body="$2"; target="$3"
+    set --
+    source "$platform" > /dev/null
+    eval "sudo() { ${body}; }"
+    nf_acl_account_can probe-acct x "$target"
+    echo "rc=$?"
+  ' _ "${NF_REPO_ROOT}/lib/platform.sh" "$sudo_body" "$path"
+}
+
+@test "the access probe reads an answer that arrives before a shell warning" {
+  nf_run_probe "printf 'nf-probe-yes\nshell-init: error retrieving current directory\n'"
+  [[ "$output" == *"rc=0"* ]]
+}
+
+@test "the access probe reads an answer that arrives after a shell warning" {
+  nf_run_probe "printf 'shell-init: error retrieving current directory\nnf-probe-yes\n'"
+  [[ "$output" == *"rc=0"* ]]
+}
+
+@test "the access probe reports a denial it was actually told" {
+  nf_run_probe "printf 'nf-probe-no\n'"
+  [[ "$output" == *"rc=1"* ]]
+}
+
+@test "the access probe reports could-not-determine when it was told nothing" {
+  nf_run_probe "printf 'sudo: unknown user\n'"
+  [[ "$output" == *"rc=2"* ]]
+}
+
+nf_run_ancestor_grant() {
+  local can_body="$1"
+  run bash -c '
+    platform="$1"; body="$2"
+    set --
+    source "$platform" > /dev/null
+    nf_acl_set() { return 1; }
+    nf_path_ancestors() { printf "/\n"; }
+    NF_PROBE_CALLS=0
+    eval "nf_acl_account_can() { NF_PROBE_CALLS=\$((NF_PROBE_CALLS+1)); ${body}; }"
+    nf_acl_grant_ancestors_traverse /some/leaf probe-acct /
+    echo "rc=$?"
+  ' _ "${NF_REPO_ROOT}/lib/platform.sh" "$can_body"
+}
+
+@test "a refused ancestor the account can already walk through does not fail the grant" {
+  # The first ask is the skip, which says no, so the grant is attempted and
+  # refused; the second is the re-check, which proves the access is there.
+  nf_run_ancestor_grant '[ "$NF_PROBE_CALLS" -ge 2 ]'
+  [[ "$output" == *"rc=0"* ]]
+}
+
+@test "a refused ancestor the account cannot walk through fails the grant" {
+  nf_run_ancestor_grant 'return 1'
+  [[ "$output" == *"rc=1"* ]]
+}
+
+@test "a refused ancestor whose access cannot be proven fails the grant" {
+  nf_run_ancestor_grant 'return 2'
+  [[ "$output" == *"rc=1"* ]]
+}

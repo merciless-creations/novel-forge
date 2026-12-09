@@ -715,6 +715,15 @@ nf_acl_grant_ancestors_traverse() {
       continue
     fi
     nf_acl_set "$dir" "$account" traverse_only || {
+      # The comment above commits to not failing an installation over a
+      # directory this framework does not own, and this is where that has
+      # to hold: / sits on a read-only system volume on macOS, so the
+      # change is refused outright. Refused is only a problem when the
+      # account cannot already walk through, which it must be able to
+      # prove, not be assumed.
+      if nf_acl_account_can "$account" x "$dir"; then
+        continue
+      fi
       NF_ACL_FAIL_REASON="grant_failed"
       NF_ACL_FAIL_DETAIL="could not grant traverse access on ${dir}"
       return 1
@@ -741,9 +750,14 @@ nf_acl_account_can() {
     'if test -'"$flag"' "$1"; then echo nf-probe-yes; else echo nf-probe-no; fi' \
     nf-probe "$path" 2>&1)"
 
+  # The sentinel is matched wherever it lands, not only at the end. stderr
+  # is unbuffered and the captured stdout is not, so a warning the shell
+  # emits about the working directory can arrive either side of the answer;
+  # anchoring to the end makes the verdict depend on that race and returns
+  # "could not ask" for a question that was answered.
   case "$answer" in
-    *nf-probe-yes) return 0 ;;
-    *nf-probe-no) return 1 ;;
+    *nf-probe-yes*) return 0 ;;
+    *nf-probe-no*) return 1 ;;
     *)
       NF_ACL_PROBE_DETAIL="${answer:-sudo -u ${account} produced no output}"
       return 2
