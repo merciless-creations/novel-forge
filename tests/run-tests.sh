@@ -252,6 +252,22 @@ run_checks() {
                 listing && NF == 0 { exit }' "${REPO_ROOT}/bin/novel-forge")
   [[ $status -eq 0 ]] && pass "documentation lists every author command"
 
+  # The upgrade guide tells the reader which version this installer provides, so
+  # they can compare it against what --status reports. That number went stale the
+  # moment a migration landed without anyone opening the README. Comparing it to
+  # its source keeps the guide honest without relying on someone remembering.
+  local framework_version
+  framework_version="$(awk -F'"' '/^NF_FRAMEWORK_VERSION=/ { print $2 }' "${REPO_ROOT}/lib/version.sh")"
+  if [[ -z "$framework_version" ]]; then
+    fail "could not read NF_FRAMEWORK_VERSION from lib/version.sh"
+    status=1
+  elif ! grep -Fq "**${framework_version}**" "${REPO_ROOT}/README.md"; then
+    fail "README.md does not state the framework version ${framework_version}"
+    status=1
+  else
+    pass "documentation states the framework version this tree provides"
+  fi
+
   # A skill that tells the agent to write findings without naming the record
   # format gets Markdown, and the author command reads only *.json, so the
   # findings exist on disk and the author never sees one. A real import did
