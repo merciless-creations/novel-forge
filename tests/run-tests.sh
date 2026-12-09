@@ -270,6 +270,24 @@ run_checks() {
                 }' "${REPO_ROOT}/tests/run-tests.sh")
   [[ $status -eq 0 ]] && pass "documentation lists every test target"
 
+  # Every flag the installer accepts is a promise to someone reading the README.
+  # An undocumented flag is one the author never finds, and a flag the README
+  # names that setup no longer parses sends them to an error. The flags are read
+  # from the dispatch rather than from usage(), because usage() is prose that can
+  # drift from what the parser actually accepts.
+  local flag
+  while IFS= read -r flag; do
+    if ! grep -Fq -- "$flag" "${REPO_ROOT}/README.md"; then
+      fail "installer flag '${flag}' is not documented in README.md"
+      status=1
+    fi
+  done < <(awk 'match($0, /^[[:space:]]+--[a-z-]+(\|-[a-z])?\)/) {
+                  sub(/^[[:space:]]+/, "")
+                  sub(/[|)].*/, "")
+                  print
+                }' "${REPO_ROOT}/setup.sh")
+  [[ $status -eq 0 ]] && pass "documentation lists every installer flag"
+
   # The upgrade guide tells the reader which version this installer provides, so
   # they can compare it against what --status reports. That number went stale the
   # moment a migration landed without anyone opening the README. Comparing it to
