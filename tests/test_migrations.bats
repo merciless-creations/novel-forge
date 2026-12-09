@@ -17,6 +17,16 @@ setup() {
   # stub, and a test that wants to exercise migrate_0_11_0's own wiring
   # overrides it again locally.
   nf_service_account_ensure() { NF_SERVICE_ACCOUNT_RESULT=hardened; }
+  # The same reasoning extends to migrate_0_13_0_service_account_home's
+  # credential staging call: nf_migration_load_service_account_dependencies
+  # only re-sources lib/service_account.sh when nf_service_account_ensure is
+  # undefined, so the stub above (needed by every generic migration test
+  # that runs the full chain through run_migrations/upgrade_install) also
+  # hides nf_service_account_stage_opencode_credential from ever loading for
+  # real. Stubbed here for the identical reason — no real sudo/file work
+  # against this suite's sandboxed HOME — and overridden locally by the
+  # 0.13.0 tests that exercise the real function.
+  nf_service_account_stage_opencode_credential() { NF_SA_CREDENTIAL_STAGE_RESULT=absent; }
 }
 
 teardown() {
@@ -1088,6 +1098,24 @@ STUB
   [ "$status" -ne 0 ]
 }
 
+# The bug this install renders around (confirmed in a live container): HOME=
+# pointed at the author's home, OpenCode chmod'd its own state file there,
+# chmod requires ownership an ACL write grant cannot substitute for, and the
+# service crash-looped forever. This proves the rendered unit never regresses
+# back to the author's HOME, which an "unknown-placeholder" grep alone cannot
+# catch (both __HOME__ and __AGENT_HOME__ substitute to *some* absolute path).
+@test "the rendered systemd unit sets HOME to the agent's own home, not the author's" {
+  nf_install_units_for_audit
+
+  local unit="${NF_TEST_TMP}/system-units/novel-forge-opencode.service"
+  [ -f "$unit" ]
+  grep -qxF "Environment=HOME=${NF_SERVICE_ACCOUNT_HOME}" "$unit"
+  run grep -c "Environment=HOME=${HOME}$" "$unit"
+  [ "$output" = "0" ]
+  run grep -rl '__AGENT_HOME__' "${NF_TEST_TMP}/user-units" "${NF_TEST_TMP}/system-units"
+  [ "$status" -ne 0 ]
+}
+
 @test "the ACL tooling guard refuses on Linux when setfacl is absent" {
   NF_OS=linux
   mkdir -p "${NF_TEST_TMP}/empty-bin"
@@ -1155,17 +1183,19 @@ nf_write_fake_opencode_help() {
 }
 
 @test "the 0.12.0 migration is registered after 0.11.0 in the real migration list" {
-  local versions=() entry
+  local versions=() entry i position_0_11_0=-1
   for entry in "${NF_MIGRATIONS[@]}"; do
     versions+=("${entry%%:*}")
   done
-  local last=$((${#versions[@]} - 1))
-  [ "${versions[$last]}" = "0.12.0" ]
-  [ "${versions[$((last - 1))]}" = "0.11.0" ]
+  for ((i = 0; i < ${#versions[@]}; i++)); do
+    [[ "${versions[$i]}" == "0.11.0" ]] && position_0_11_0=$i
+  done
+  [ "$position_0_11_0" -ge 0 ]
+  [ "${versions[$((position_0_11_0 + 1))]}" = "0.12.0" ]
 
   run pending_migrations 0.11.0
   [ "$status" -eq 0 ]
-  [ "$output" = "0.12.0:migrate_0_12_0_service_command" ]
+  [ "$(head -n 1 <<< "$output")" = "0.12.0:migrate_0_12_0_service_command" ]
 }
 
 @test "the 0.12.0 migration re-renders the systemd unit with the detected serve command and redeploys every skill" {
@@ -1211,5 +1241,78 @@ nf_write_fake_opencode_help() {
   [[ "$output" == *"neither 'web' nor 'serve'"* ]]
   run marker_get service_command_migration
   [ "$status" -ne 0 ]
+}
+
+# ─── 0.13.0: fix the never-successfully-started managed service ───────────
+
+@test "the 0.13.0 migration is registered after 0.12.0 in the real migration list" {
+  local versions=() entry
+  for entry in "${NF_MIGRATIONS[@]}"; do
+    versions+=("${entry%%:*}")
+  done
+  local last=$((${#versions[@]} - 1))
+  [ "${versions[$last]}" = "0.13.0" ]
+  [ "${versions[$((last - 1))]}" = "0.12.0" ]
+
+  run pending_migrations 0.12.0
+  [ "$status" -eq 0 ]
+  [ "$output" = "0.13.0:migrate_0_13_0_service_account_home" ]
+}
+
+@test "the 0.13.0 migration stages the credential before re-rendering and restarting the systemd unit" {
+  local log="${NF_TEST_TMP}/step-order.log"
+  NF_SERVICE_MANAGER=systemd
+  NF_OPENCODE_SERVICE_DIR="${NF_TEST_TMP}/system-services"
+  mkdir -p "$NF_OPENCODE_SERVICE_DIR"
+  : > "${NF_OPENCODE_SERVICE_DIR}/novel-forge-opencode.service"
+
+  nf_service_account_stage_opencode_credential() { printf 'credential\n' >> "$log"; }
+  install_opencode_systemd_service() { printf 'render\n' >> "$log"; }
+  nf_sa_priv() { printf 'nf_sa_priv %s\n' "$*" >> "$log"; }
+  nf_verify_opencode_service_systemd() { printf 'verify\n' >> "$log"; }
+
+  run migrate_0_13_0_service_account_home
+
+  [ "$status" -eq 0 ]
+  [ "$(< "$log")" = "$(printf 'credential\nrender\nnf_sa_priv systemctl restart novel-forge-opencode.service\nverify')" ]
+  [ "$(marker_get service_account_home_migration)" = "0.13.0" ]
+}
+
+@test "the 0.13.0 migration refuses when the credential cannot be staged, recording no completion" {
+  nf_service_account_stage_opencode_credential() {
+    NF_SA_FAIL_REASON=credential_stage_failed
+    NF_SA_FAIL_DETAIL="could not create the destination directory"
+    return 1
+  }
+
+  run migrate_0_13_0_service_account_home
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"could not create the destination directory"* ]]
+  run marker_get service_account_home_migration
+  [ "$status" -ne 0 ]
+}
+
+# Proves the migration actually re-renders an on-disk unit, not merely that
+# it calls a function named like it would: starts from a unit whose HOME=
+# still names the author's home (the exact pre-0.13.0 shape that crash-loops
+# forever) and asserts the installed file is rewritten to the agent's own
+# home afterward.
+@test "the 0.13.0 migration re-renders an existing unit from the author's HOME to the agent's own" {
+  nf_install_units_for_audit
+  local unit="${NF_TEST_TMP}/system-units/novel-forge-opencode.service"
+  sed_i "s|Environment=HOME=${NF_SERVICE_ACCOUNT_HOME}|Environment=HOME=${HOME}|" "$unit"
+  grep -qxF "Environment=HOME=${HOME}" "$unit"
+
+  NF_SERVICE_MANAGER=systemd
+  nf_service_account_stage_opencode_credential() { :; }
+  nf_verify_opencode_service_systemd() { :; }
+
+  run migrate_0_13_0_service_account_home
+
+  [ "$status" -eq 0 ]
+  grep -qxF "Environment=HOME=${NF_SERVICE_ACCOUNT_HOME}" "$unit"
+  run grep -c "Environment=HOME=${HOME}$" "$unit"
+  [ "$output" = "0" ]
 }
 

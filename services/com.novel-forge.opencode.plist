@@ -46,10 +46,33 @@
     <key>WorkingDirectory</key>
     <string>__NOVELS_DIR__</string>
 
+    <!-- __AGENT_HOME__ is NOT the same substitution as __HOME__ above, and
+         the two must never be unified back into one placeholder. Every
+         __HOME__ in this file names a location OpenCode only ever READS
+         from or EXECUTES (the binary, the env file sourced before exec,
+         PATH) — all of them are the author's real, already-granted paths.
+         HOME is different: OpenCode WRITES its own state there
+         (opencode.db among it) and calls chmod(2) on files it writes,
+         which requires OWNERSHIP, not merely the ACL write grant
+         service-account-isolation already places on the author's
+         ~/.local/share/opencode. Pointing HOME at the author's home
+         therefore does not degrade this daemon, it makes every start
+         fail: OpenCode opens the author's opencode.db under the service
+         account's identity, chmod's it, gets EPERM because the account
+         does not own that file, and exits — a container reproduction on
+         the systemd sibling of this unit confirmed exactly that failure
+         before this comment existed, and launchd's KeepAlive would retry
+         it forever the same way Restart=on-failure does there.
+         __AGENT_HOME__ is NF_SERVICE_ACCOUNT_HOME
+         (lib/service_account.sh): a directory this account OWNS outright,
+         created and chowned to it before this daemon is ever installed,
+         so its own chmod calls there succeed. A future edit that
+         "simplifies" HOME back to __HOME__ to match every other
+         substitution in this file reintroduces exactly this crash loop. -->
     <key>EnvironmentVariables</key>
     <dict>
         <key>HOME</key>
-        <string>__HOME__</string>
+        <string>__AGENT_HOME__</string>
         <key>NF_NOVELS_DIR</key>
         <string>__NOVELS_DIR__</string>
         <key>PATH</key>

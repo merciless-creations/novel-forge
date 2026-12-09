@@ -21,6 +21,7 @@ NF_MIGRATIONS=(
   "0.10.0:migrate_0_10_0_remove_ai_writers_workshop"
   "0.11.0:migrate_0_11_0_enforce_canon_os_boundary"
   "0.12.0:migrate_0_12_0_service_command"
+  "0.13.0:migrate_0_13_0_service_account_home"
 )
 
 migrate_0_2_0_adopt_install_marker() {
@@ -864,6 +865,81 @@ migrate_0_12_0_service_command() {
   fi
 
   marker_set "service_command_migration" "0.12.0"
+}
+
+# The managed OpenCode service has never successfully started on any install
+# that reached 0.11.0/0.12.0: Environment=HOME=__HOME__ pointed the service
+# account at the AUTHOR's home, OpenCode calls chmod(2) on its own state
+# file under that HOME, chmod requires ownership (an ACL write grant is not
+# enough), the file is author-owned, and every start exited EPERM in well
+# under a second with Restart=on-failure looping it forever — the unit's
+# ExecStartPre health probe passed every time, because the OS boundary
+# itself was never the defect. Fixed by pointing HOME at the service
+# account's own home (services/*'s new __AGENT_HOME__ substitution) and
+# giving the account its own copy of the provider credential, since it can
+# no longer reach the author's through its own HOME at all
+# (nf_service_account_stage_opencode_credential, lib/service_account.sh).
+# Reaches an existing install the same way migrate_0_12_0_service_command
+# does: re-rendering and reinstalling the unit is what makes an
+# already-installed, already-crash-looping unit pick up the corrected
+# substitution, guarded with `command -v` for the identical lib-only-
+# sourcing reason documented on migrate_0_11_0_enforce_canon_os_boundary.
+# The account itself is not re-provisioned here: it already exists on any
+# install old enough to need this migration, and nf_service_account_ensure()
+# has nothing to fix that staging the credential and re-rendering the unit
+# do not already cover.
+migrate_0_13_0_service_account_home() {
+  local label="com.novel-forge.opencode"
+
+  nf_migration_load_service_account_dependencies || {
+    echo "migrate_0_13_0: service_account.sh/metadata.sh could not be loaded" >&2
+    return 1
+  }
+
+  # Staged before the unit is restarted/reloaded below, so the first start
+  # under the corrected HOME already has a credential to find rather than
+  # crashing once more on a now-merely-different failure.
+  nf_service_account_stage_opencode_credential || {
+    echo "migrate_0_13_0: could not stage the OpenCode provider credential (${NF_SA_FAIL_REASON}): ${NF_SA_FAIL_DETAIL}" >&2
+    return 1
+  }
+
+  case "$NF_SERVICE_MANAGER" in
+    systemd)
+      if command -v install_opencode_systemd_service > /dev/null 2>&1 &&
+         [[ -e "${NF_OPENCODE_SERVICE_DIR}/novel-forge-opencode.service" ]]; then
+        install_opencode_systemd_service || return 1
+        # daemon-reload (inside install_opencode_systemd_service) updates
+        # systemd's stored unit definition, but the already-crash-looping
+        # unit this migration exists to fix keeps restarting on its stale
+        # (wrong-HOME) definition until explicitly restarted — identical
+        # reasoning to migrate_0_12_0_service_command's own restart step.
+        if command -v nf_sa_priv > /dev/null 2>&1; then
+          nf_sa_priv systemctl restart novel-forge-opencode.service || return 1
+        fi
+        command -v nf_verify_opencode_service_systemd > /dev/null 2>&1 &&
+          { nf_verify_opencode_service_systemd || return 1; }
+      fi
+      ;;
+    launchd)
+      # NOT executable or verifiable from this Linux development machine;
+      # see migrate_0_12_0_service_command's identical launchd branch for
+      # why the job has to be unloaded before a rewritten plist takes
+      # effect.
+      if command -v install_opencode_launchd_daemon > /dev/null 2>&1 &&
+         [[ -e "${NF_OPENCODE_SERVICE_DIR}/${label}.plist" ]]; then
+        if command -v nf_sa_priv > /dev/null 2>&1 &&
+           nf_sa_priv launchctl list "$label" > /dev/null 2>&1; then
+          nf_sa_priv launchctl unload "${NF_OPENCODE_SERVICE_DIR}/${label}.plist" || return 1
+        fi
+        install_opencode_launchd_daemon || return 1
+        command -v nf_verify_opencode_service_launchd > /dev/null 2>&1 &&
+          { nf_verify_opencode_service_launchd || return 1; }
+      fi
+      ;;
+  esac
+
+  marker_set "service_account_home_migration" "0.13.0"
 }
 
 # ─── Dispatcher ─────────────────────────────────────────────────────────────

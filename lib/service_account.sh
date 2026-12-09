@@ -42,6 +42,8 @@
 #                        or re-verified
 #   verification_failed  post-provisioning verification did not confirm the
 #                        intended account shape
+#   credential_stage_failed the account's own copy of the OpenCode provider
+#                        credential could not be written, owned, or secured
 #
 # shellcheck disable=SC2034
 
@@ -65,6 +67,9 @@ NF_SA_FAIL_DETAIL=""
 NF_SA_OWNERSHIP_STATE=""
 # "created" | "hardened" — set by nf_service_account_ensure() on success.
 NF_SERVICE_ACCOUNT_RESULT=""
+# "staged" | "absent" | "failed" — set by
+# nf_service_account_stage_opencode_credential() on every call.
+NF_SA_CREDENTIAL_STAGE_RESULT=""
 
 # ─── Privilege and tooling ──────────────────────────────────────────────────
 
@@ -594,6 +599,109 @@ nf_service_account_ensure_state_dir() {
   }
   marker_set owned_service_account_state_dir "$dir" || return 1
   marker_set owned_service_account_state_token "$token" || return 1
+}
+
+# ─── OpenCode credential staging ────────────────────────────────────────────
+#
+# The managed OpenCode service runs with HOME pointed at this account's own
+# state directory (setup.sh's __AGENT_HOME__ substitution — see
+# services/novel-forge-opencode.service's header), because OpenCode calls
+# chmod(2) on its own state files and chmod requires ownership, which an ACL
+# write grant on the author's XDG tree cannot satisfy. That leaves the
+# account unable to reach the credential `opencode auth login` wrote to the
+# AUTHOR's ${HOME}/.local/share/opencode/auth.json: it is no longer under
+# this account's own HOME at all. This stages a private copy so the managed
+# service has one of its own.
+#
+# This is a COPY, not a live link, and goes stale the moment the author
+# re-authenticates. There is no sync daemon and none is planned; the only
+# thing that refreshes the copy is re-running this function, which is why
+# install, --repair, and every upgrade (via migrate_0_13_0_service_account_
+# home) call it on every single run rather than once at provisioning time.
+#
+# Absence of a source credential is reported, not fatal: preflight already
+# refuses a fresh install over exactly that condition before any of this
+# runs, so the only way to reach this function with no credential present
+# is an existing install whose author later removed it — a --repair or
+# --upgrade should still finish and say so, not abort over a condition the
+# author may fix afterward with nothing more to reinstall.
+#
+# Idempotent: install -d/-m/-o on an already-correct directory only
+# re-asserts its shape, and the tmp-file-then-rename below overwrites
+# whatever copy a previous run staged.
+nf_service_account_stage_opencode_credential() {
+  local account="$NF_SERVICE_ACCOUNT_NAME"
+  local group="$NF_SERVICE_ACCOUNT_GROUP"
+  local home="$NF_SERVICE_ACCOUNT_HOME"
+  local source="${HOME}/.local/share/opencode/auth.json"
+  local dest_dir="${home}/.local/share/opencode"
+  local dest="${dest_dir}/auth.json"
+  local tmp="${dest}.$$"
+
+  NF_SA_CREDENTIAL_STAGE_RESULT=""
+  NF_SA_FAIL_REASON=""
+  NF_SA_FAIL_DETAIL=""
+
+  if [[ ! -f "$source" ]]; then
+    NF_SA_CREDENTIAL_STAGE_RESULT="absent"
+    log_warn "No OpenCode provider credential at ${source}; the managed service will start with none until you run 'opencode auth login' and re-run setup or --repair."
+    return 0
+  fi
+
+  # install -d only sets ownership/mode on the directory named, not on any
+  # parent component it creates mkdir -p-style alongside it (confirmed
+  # against a real run: .local and .local/share were left root-owned here
+  # before the chown -R below existed, and OpenCode then failed with EACCES
+  # creating .local/state next to the directory this stages into) — the
+  # whole ${home}/.local subtree has to be the account's, not merely this
+  # one directory, before the service ever starts.
+  nf_sa_priv install -d -o "$account" -g "$group" -m 700 "$dest_dir" || {
+    NF_SA_CREDENTIAL_STAGE_RESULT="failed"
+    NF_SA_FAIL_REASON="credential_stage_failed"
+    NF_SA_FAIL_DETAIL="could not create ${dest_dir}"
+    return 1
+  }
+  nf_sa_priv chown -R "${account}:${group}" "${home}/.local" || {
+    NF_SA_CREDENTIAL_STAGE_RESULT="failed"
+    NF_SA_FAIL_REASON="credential_stage_failed"
+    NF_SA_FAIL_DETAIL="could not set ${account} ownership on ${home}/.local"
+    return 1
+  }
+
+  # Staged under a temp name and locked down before the rename that makes it
+  # visible as auth.json, rather than copied directly over the final name:
+  # the credential is never reachable under its real filename at a mode
+  # wider than 600.
+  nf_sa_priv cp "$source" "$tmp" || {
+    NF_SA_CREDENTIAL_STAGE_RESULT="failed"
+    NF_SA_FAIL_REASON="credential_stage_failed"
+    NF_SA_FAIL_DETAIL="could not copy ${source}"
+    return 1
+  }
+  nf_sa_priv chown "${account}:${group}" "$tmp" || {
+    nf_sa_priv rm -f "$tmp"
+    NF_SA_CREDENTIAL_STAGE_RESULT="failed"
+    NF_SA_FAIL_REASON="credential_stage_failed"
+    NF_SA_FAIL_DETAIL="could not set ${account} ownership on the staged credential"
+    return 1
+  }
+  nf_sa_priv chmod 600 "$tmp" || {
+    nf_sa_priv rm -f "$tmp"
+    NF_SA_CREDENTIAL_STAGE_RESULT="failed"
+    NF_SA_FAIL_REASON="credential_stage_failed"
+    NF_SA_FAIL_DETAIL="could not set mode 600 on the staged credential"
+    return 1
+  }
+  nf_sa_priv mv -f "$tmp" "$dest" || {
+    nf_sa_priv rm -f "$tmp"
+    NF_SA_CREDENTIAL_STAGE_RESULT="failed"
+    NF_SA_FAIL_REASON="credential_stage_failed"
+    NF_SA_FAIL_DETAIL="could not move the staged credential into place at ${dest}"
+    return 1
+  }
+
+  NF_SA_CREDENTIAL_STAGE_RESULT="staged"
+  log_ok "Staged a copy of the OpenCode provider credential for ${account}."
 }
 
 # ─── novel-forge-status group (Task 1.7) ────────────────────────────────────

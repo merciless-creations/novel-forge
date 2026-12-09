@@ -23,6 +23,27 @@ Group=__SERVICE_ACCOUNT__
 # rewrite this unit already used for %h. None of this is systemd syntax.
 WorkingDirectory=__NOVELS_DIR__
 
+# __AGENT_HOME__ is NOT the same substitution as __HOME__ above, and the two
+# must never be unified back into one placeholder. Every __HOME__ in this
+# file names a location OpenCode only ever READS from or EXECUTES (the
+# binary, PATH, the EnvironmentFile loaded by systemd itself before the
+# User= switch) — all of them are the author's real, already-granted paths.
+# HOME= is different: OpenCode WRITES its own state there (opencode.db among
+# it) and calls chmod(2) on files it writes, which requires OWNERSHIP, not
+# merely the ACL write grant service-account-isolation already places on
+# the author's ${HOME}/.local/share/opencode. Pointing HOME= at the
+# author's home therefore does not degrade this unit, it makes every start
+# fail: OpenCode opens ${HOME}/.local/share/opencode/opencode.db under the
+# author's identity, chmod's it, gets EPERM because the account does not
+# own that file, and exits — which Restart=on-failure then retries forever,
+# the exact failure mode a container reproduction confirmed before this
+# comment existed. __AGENT_HOME__ is NF_SERVICE_ACCOUNT_HOME
+# (lib/service_account.sh): a directory this account OWNS outright, created
+# and chowned to it before this unit is ever installed, so its own chmod
+# calls there succeed. A future edit that "simplifies" HOME= back to
+# __HOME__ to match every other substitution in this file reintroduces
+# exactly this crash loop.
+
 # Task 4.1-4.3: refuses to let the managed service start if the OS boundary
 # does not verify. Runs as the same User=/Group= as ExecStart, i.e. as the
 # agent UID — verification only, per Task 4.5; see lib/health_probe.sh.
@@ -38,7 +59,7 @@ RestartSec=10
 # guarantee the author's non-administrator access depends on.
 UMask=0027
 
-Environment=HOME=__HOME__
+Environment=HOME=__AGENT_HOME__
 Environment=NF_NOVELS_DIR=__NOVELS_DIR__
 Environment=PATH=__HOME__/.opencode/bin:__HOME__/.local/bin:/usr/local/bin:/usr/bin:/bin
 

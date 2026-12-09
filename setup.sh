@@ -1855,7 +1855,11 @@ install_systemd_services() {
 # disclosed cost of running it as the service account rather than the
 # author. Every path substituted into the unit is the author's literal,
 # already-resolved absolute path (see services/novel-forge-opencode.service's
-# own header for why `%h` cannot be used once `User=` names the account).
+# own header for why `%h` cannot be used once `User=` names the account) —
+# except Environment=HOME=, which is deliberately the service account's own
+# home (NF_SERVICE_ACCOUNT_HOME), not the author's; see that same file's
+# header comment on __AGENT_HOME__ for why HOME is the one substitution
+# here that must never be the author's path.
 install_opencode_systemd_service() {
   local unit="${NF_OPENCODE_SERVICE_DIR}/novel-forge-opencode.service"
   local staged="${NF_CONFIG_DIR}/novel-forge-opencode.service.$$"
@@ -1873,6 +1877,7 @@ install_opencode_systemd_service() {
   sed_i "s|__SERVICE_ACCOUNT__|${account}|g" "$staged" || { rm -f "$staged"; return 1; }
   sed_i "s|__NOVELS_DIR__|${NF_NOVELS_DIR}|g" "$staged" || { rm -f "$staged"; return 1; }
   sed_i "s|__HOME__|${HOME}|g" "$staged" || { rm -f "$staged"; return 1; }
+  sed_i "s|__AGENT_HOME__|${NF_SERVICE_ACCOUNT_HOME}|g" "$staged" || { rm -f "$staged"; return 1; }
   sed_i "s|__HEALTH_LOG__|${NF_HEALTH_LOG_FILE}|g" "$staged" || { rm -f "$staged"; return 1; }
   sed_i "s|__OPENCODE_SERVE_COMMAND__|${serve_command}|g" "$staged" || { rm -f "$staged"; return 1; }
   sed_i "s|--port 4096|--port ${NF_OPENCODE_PORT}|" "$staged" || { rm -f "$staged"; return 1; }
@@ -1946,6 +1951,7 @@ write_opencode_launchd_daemon_plist() {
   sed "s|__HOME__|${HOME}|g" "${SCRIPT_DIR}/services/com.novel-forge.opencode.plist" > "$staged" || return 1
   sed_i "s|__SERVICE_ACCOUNT__|${account}|g" "$staged" || { rm -f "$staged"; return 1; }
   sed_i "s|__NOVELS_DIR__|${NF_NOVELS_DIR}|g" "$staged" || { rm -f "$staged"; return 1; }
+  sed_i "s|__AGENT_HOME__|${NF_SERVICE_ACCOUNT_HOME}|g" "$staged" || { rm -f "$staged"; return 1; }
   sed_i "s|__HEALTH_LOG__|${NF_HEALTH_LOG_FILE}|g" "$staged" || { rm -f "$staged"; return 1; }
   sed_i "s|__OPENCODE_SERVE_COMMAND__|${serve_command}|g" "$staged" || { rm -f "$staged"; return 1; }
   sed_i "s|--port 4096|--port ${NF_OPENCODE_PORT}|g" "$staged" || { rm -f "$staged"; return 1; }
@@ -2215,6 +2221,7 @@ fresh_install() {
   setup_novels_repo
   nf_capture_fresh_install_metadata_baseline || return 1
   nf_service_account_apply_acls || return 1
+  nf_service_account_stage_opencode_credential || return 1
   install_watcher
   install_services
   if ! run_install_verification; then
@@ -2367,6 +2374,7 @@ run_repair() {
   # must not be the first thing to grant an ACL against unrecorded state.
   nf_capture_fresh_install_metadata_baseline || return 1
   nf_service_account_apply_acls || return 1
+  nf_service_account_stage_opencode_credential || return 1
 
   install_services || return 1
   run_install_verification || return 1

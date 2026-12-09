@@ -292,3 +292,65 @@ build_minimal_path() {
   [ "$rc" -ne 0 ]
   [ "$NF_SA_OWNERSHIP_STATE" = "unowned" ]
 }
+
+# ─── OpenCode credential staging ────────────────────────────────────────────
+# Real throwaway account, real sudo-driven file ownership — the same
+# justification as every other test in this file: a chmod/chown ownership
+# claim cannot be proven by inspecting the code, only by a real kernel
+# answering a real stat(2) as a real, different UID.
+
+stage_fake_author_credential() {
+  mkdir -p "${HOME}/.local/share/opencode"
+  printf '%s\n' "$1" > "${HOME}/.local/share/opencode/auth.json"
+}
+
+@test "staging the OpenCode credential produces an agent-owned, mode-600 copy with identical content" {
+  nf_service_account_ensure
+  stage_fake_author_credential '{"anthropic":{"type":"api","key":"test-secret-value"}}'
+
+  local rc=0
+  nf_service_account_stage_opencode_credential || rc=$?
+  [ "$rc" -eq 0 ]
+  [ "$NF_SA_CREDENTIAL_STAGE_RESULT" = "staged" ]
+
+  local dest="${NF_SERVICE_ACCOUNT_HOME}/.local/share/opencode/auth.json"
+  sudo test -f "$dest"
+  [ "$(sudo stat -c '%U:%a' "$dest")" = "${NF_SERVICE_ACCOUNT_NAME}:600" ]
+  [ "$(sudo cat "$dest")" = "$(cat "${HOME}/.local/share/opencode/auth.json")" ]
+  # The proven-recipe pitfall this guards against: install -d only chowns the
+  # leaf directory it is told to create, leaving .local and .local/share
+  # root-owned unless something fixes them afterward, and OpenCode then fails
+  # with EACCES the moment it tries to create .local/state next to this.
+  [ "$(sudo stat -c '%U' "${NF_SERVICE_ACCOUNT_HOME}/.local")" = "$NF_SERVICE_ACCOUNT_NAME" ]
+  [ "$(sudo stat -c '%U' "${NF_SERVICE_ACCOUNT_HOME}/.local/share")" = "$NF_SERVICE_ACCOUNT_NAME" ]
+  [ "$(sudo stat -c '%U' "$(dirname "$dest")")" = "$NF_SERVICE_ACCOUNT_NAME" ]
+}
+
+@test "staging without an author credential is reported, not treated as a failure" {
+  nf_service_account_ensure
+
+  local rc=0
+  nf_service_account_stage_opencode_credential || rc=$?
+  [ "$rc" -eq 0 ]
+  [ "$NF_SA_CREDENTIAL_STAGE_RESULT" = "absent" ]
+  sudo test ! -e "${NF_SERVICE_ACCOUNT_HOME}/.local/share/opencode/auth.json"
+}
+
+@test "re-staging is idempotent and refreshes a changed author credential" {
+  nf_service_account_ensure
+  stage_fake_author_credential first-credential-value
+  nf_service_account_stage_opencode_credential
+  local dest="${NF_SERVICE_ACCOUNT_HOME}/.local/share/opencode/auth.json"
+  [ "$(sudo cat "$dest")" = first-credential-value ]
+
+  # The copy goes stale the moment the author re-authenticates; re-running
+  # (what install/--repair/every upgrade do) is the only thing that notices.
+  stage_fake_author_credential second-credential-value
+
+  local rc=0
+  nf_service_account_stage_opencode_credential || rc=$?
+  [ "$rc" -eq 0 ]
+  [ "$NF_SA_CREDENTIAL_STAGE_RESULT" = "staged" ]
+  [ "$(sudo cat "$dest")" = second-credential-value ]
+  [ "$(sudo stat -c '%U:%a' "$dest")" = "${NF_SERVICE_ACCOUNT_NAME}:600" ]
+}
