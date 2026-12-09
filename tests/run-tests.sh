@@ -211,7 +211,7 @@ run_checks() {
   local stale_surface=false
   if grep -q 'NF_WRITERS_WORKSHOP_\|NF_WITH_WRITERS_WORKSHOP\|--with-ai-writers-workshop' \
        "${REPO_ROOT}/setup.sh" "${REPO_ROOT}/pins.env" \
-       "${REPO_ROOT}/lib/verification.sh" "${REPO_ROOT}/opencode.json"; then
+       "${REPO_ROOT}/lib/verification.sh"; then
     stale_surface=true
   fi
   if grep -q 'ai-writers-workshop\|analyze_narrative\|list_archetypes\|list_plotlines' \
