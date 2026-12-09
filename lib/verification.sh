@@ -196,6 +196,29 @@ nf_verify_watcher_service_systemd() {
   log_ok "${service} is running"
 }
 
+# The managed OpenCode units send both stdout and stderr to NF_HEALTH_LOG_FILE
+# rather than to the journal, because a non-administrator author cannot read
+# the journal of a system unit. `systemctl status` therefore shows that the
+# process exited and never shows why. Any failure path reporting a service
+# problem must also surface that file: the evidence is already on disk, and
+# without this the author is told the editor would not start and given nothing
+# to act on.
+nf_report_service_log() {
+  local log="${NF_HEALTH_LOG_FILE:-}"
+  local lines="${NF_HEALTH_LOG_TAIL_LINES:-20}"
+  local tail_output
+
+  [[ -n "$log" ]] || return 0
+  if [[ -r "$log" ]]; then
+    tail_output="$(tail -n "$lines" "$log" 2> /dev/null)" || return 0
+  else
+    tail_output="$(nf_sa_priv tail -n "$lines" "$log" 2> /dev/null)" || return 0
+  fi
+  [[ -n "$tail_output" ]] || return 0
+  log_error "Last ${lines} lines of ${log}:"
+  log_error "$tail_output"
+}
+
 # enforce-canon-os-boundary Task 3.4: the managed OpenCode service may be
 # either the legacy per-login unit (an install Task Group 11 has not yet
 # migrated) or the new system unit this wave installs for a fresh install or
@@ -212,12 +235,14 @@ nf_verify_opencode_service_systemd() {
       [[ -n "$output" ]] || output="$(nf_sa_priv systemctl status --no-pager "$service" 2>&1)" || :
       log_error "${service} failed to start (system unit)."
       [[ -z "$output" ]] || log_error "$output"
+      nf_report_service_log
       return 1
     fi
     if ! nf_wait_for_service_settled nf_sa_priv systemctl is-active --quiet "$service"; then
       output="$(nf_sa_priv systemctl status --no-pager "$service" 2>&1)" || :
       log_error "${service} did not stay active within ${NF_SERVICE_SETTLE_TIMEOUT}s of starting (system unit)."
       [[ -z "$output" ]] || log_error "$output"
+      nf_report_service_log
       return 1
     fi
     log_ok "${service} is running (system unit, User=${NF_SERVICE_ACCOUNT_NAME:-?})"
@@ -228,12 +253,14 @@ nf_verify_opencode_service_systemd() {
     [[ -n "$output" ]] || output="$(systemctl --user status --no-pager "$service" 2>&1)" || :
     log_error "${service} failed to start."
     [[ -z "$output" ]] || log_error "$output"
+    nf_report_service_log
     return 1
   fi
   if ! nf_wait_for_service_settled systemctl --user is-active --quiet "$service"; then
     output="$(systemctl --user status --no-pager "$service" 2>&1)" || :
     log_error "${service} did not stay active within ${NF_SERVICE_SETTLE_TIMEOUT}s of starting."
     [[ -z "$output" ]] || log_error "$output"
+    nf_report_service_log
     return 1
   fi
   log_ok "${service} is running"
