@@ -24,6 +24,7 @@ run_setup_cli() {
       set -- "$@"
       source "$NF_TEST_SETUP" > /dev/null
       install_system_deps() { :; }
+      install_validator() { :; }
       nf_service_account_ensure() { NF_SERVICE_ACCOUNT_RESULT=hardened; }
       nf_service_account_apply_acls() { :; }
       nf_migrate_opencode_service_to_system_account() { :; }
@@ -119,6 +120,7 @@ make_installer_dir() {
       }
       restore_optional_component_selection() { :; }
       install_system_deps() { :; }
+      install_validator() { :; }
       nf_migrate_launchd_secret_loading() { :; }
       nf_import_shell_secrets() { :; }
       nf_cleanup_shell_secrets() { :; }
@@ -241,6 +243,7 @@ make_installer_dir() {
       nf_service_account_apply_acls() { :; }
       nf_migrate_opencode_service_to_system_account() { :; }
       install_system_deps() { : > "$NF_DEPS_PROBE"; }
+      install_validator() { :; }
       main
     '
 
@@ -259,6 +262,7 @@ make_installer_dir() {
       nf_service_account_apply_acls() { :; }
       nf_migrate_opencode_service_to_system_account() { :; }
       install_system_deps() { :; }
+      install_validator() { :; }
       install_validator() { : > "$NF_VALIDATOR_PROBE"; }
       main
     '
@@ -273,6 +277,7 @@ make_installer_dir() {
       set -- --upgrade
       source "$NF_TEST_SETUP" > /dev/null
       install_system_deps() { :; }
+      install_validator() { :; }
       install_validator() { : > "$NF_VALIDATOR_PROBE"; }
       main
     '
@@ -371,6 +376,7 @@ make_installer_dir() {
       run_preflight_checks() { :; }
       resolve_optional_components() { :; }
       install_system_deps() { :; }
+      install_validator() { :; }
       nf_service_account_provision() { :; }
       install_mcp_servers() { :; }
       configure_api_keys() { :; }
