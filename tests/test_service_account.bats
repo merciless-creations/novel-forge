@@ -179,8 +179,13 @@ account_locked() {
   else
     NF_SERVICE_ACCOUNT_HOME="/var/${NF_SA_TEST_ID}"
   fi
+  # root's primary group is named "root" on Linux but "wheel" on macOS (both
+  # GID 0); "root:root" is an unrecognised group there and chown refuses it
+  # outright, which failed this test before root ever owned anything.
+  local root_group="root"
+  [[ "$NF_OS" == "macos" ]] && root_group="wheel"
   sudo mkdir -p "$NF_SERVICE_ACCOUNT_HOME"
-  sudo chown root:root "$NF_SERVICE_ACCOUNT_HOME"
+  sudo chown "root:${root_group}" "$NF_SERVICE_ACCOUNT_HOME"
   sudo chmod 755 "$NF_SERVICE_ACCOUNT_HOME"
 
   local rc=0
