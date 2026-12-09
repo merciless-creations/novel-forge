@@ -55,7 +55,14 @@ STUB
 
 nf_sandbox_teardown() {
   [[ -n "${NF_TEST_TMP:-}" && "${NF_TEST_TMP}" == *"novel-forge-test."* ]] || return 0
-  rm -rf -- "${NF_TEST_TMP}"
+  # A test that created content with privilege -- the managed service's
+  # status directory is owned by the service account at mode 2750 -- leaves
+  # an unprivileged removal nothing it can do, and a teardown returning
+  # non-zero fails a test whose every assertion passed. The guard above is
+  # what makes escalating safe: it is the same path either way, and it is
+  # refused unless it carries the sandbox marker.
+  rm -rf -- "${NF_TEST_TMP}" 2> /dev/null && return 0
+  sudo rm -rf -- "${NF_TEST_TMP}"
 }
 
 nf_load_version_lib() {
