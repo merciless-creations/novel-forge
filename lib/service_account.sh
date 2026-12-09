@@ -169,17 +169,40 @@ nf_sa_group_gid() {
 
 # Reads a single-valued dscl attribute. dscl prints "Key: value" on one line
 # when the value needs no escaping (true for our plain hex-and-hyphen
-# tokens); the fallback branch handles the rarer multi-line form. This has
-# not been exercised against a real macOS directory node; see the service
-# account's own file header note in the implementation report.
+# tokens); the fallback branch handles the rarer multi-line form.
+#
+# A bare key name is not always echoed back bare: dscl resolves an
+# unqualified key against the Standard attribute dictionary first (RealName,
+# UserShell, Password, UniqueID, PrimaryGroupID and NFSHomeDirectory all
+# live there, and come back as plain "Key: value"), but a key with no
+# Standard entry — IsHidden is the one this file reads — is a Native
+# attribute, and dscl echoes those with the type qualifier attached even
+# though it was both written and requested using the bare name:
+# "dsAttrTypeNative:IsHidden: 1", not "IsHidden: 1". Confirmed against real
+# `dscl -read` transcripts (nixbld-style build users, and Apple Stack
+# Exchange's own "dsAttrTypeNative:IsHidden: 1" / "No such key" diagnostic)
+# rather than against a real macOS host here. Matching only the bare prefix
+# made this read silently return empty for IsHidden specifically — the
+# Standard attributes above were never affected, which is why only the
+# IsHidden-dependent hidden-account check ever failed. Checking for the key
+# preceded by either nothing or a "word:" qualifier is what makes the bare
+# and qualified forms read alike.
 nf_sa_dscl_read() {
   local path="$1"
   local key="$2"
 
-  dscl . -read "$path" "$key" 2>/dev/null | awk -v prefix="${key}: " '
+  dscl . -read "$path" "$key" 2>/dev/null | awk -v key="${key}" '
     NR == 1 {
-      if (index($0, prefix) == 1) {
-        print substr($0, length(prefix) + 1)
+      bare = key ": "
+      if (index($0, bare) == 1) {
+        print substr($0, length(bare) + 1)
+        found = 1
+        next
+      }
+      qualified = ":" bare
+      pos = index($0, qualified)
+      if (pos > 0) {
+        print substr($0, pos + length(qualified))
         found = 1
       }
       next
@@ -381,6 +404,32 @@ nf_sa_create_account_macos() {
 
   for g in admin wheel staff; do
     nf_sa_priv dseditgroup -o edit -d "$name" -t user "$g" > /dev/null 2>&1 || true
+  done
+
+  # Every caller grants this account ACLs (lib/platform.sh's chmod +a
+  # wrappers) within moments of this function returning, and chmod +a
+  # resolves the account name to its GeneratedUID through opendirectoryd —
+  # a lookup a record dscl just finished writing is not guaranteed to
+  # answer the instant dscl returns. Real-world dscl provisioning tools hit
+  # this same lag (Chef's own dscl user provider works around it with a
+  # multi-second sleep); waiting here, once, at the one place every macOS
+  # account this framework creates is born, is cheaper than chasing it back
+  # out of whichever grant happens to run first.
+  nf_sa_wait_account_resolvable "$name" || {
+    NF_SA_FAIL_DETAIL="created ${name} but it never became resolvable to opendirectoryd"
+    return 1
+  }
+}
+
+nf_sa_wait_account_resolvable() {
+  local name="$1"
+  local waited=0
+
+  nf_sa_priv dscacheutil -flushcache > /dev/null 2>&1 || true
+  while [[ -z "$(dscl . -read "/Users/${name}" GeneratedUID 2> /dev/null)" ]]; do
+    [[ $waited -ge 5 ]] && return 1
+    sleep 1
+    waited=$((waited + 1))
   done
 }
 
