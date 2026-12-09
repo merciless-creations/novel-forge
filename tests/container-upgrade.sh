@@ -734,24 +734,37 @@ main() {
   echo "=== The upgrade actually happened ==="
   local marker
   marker="$(in_container cat /home/novelist/.config/novel-forge/install-state 2> /dev/null)" || marker=""
-  if printf '%s\n' "$marker" | grep -qF 'framework_version=0.11.0'; then
-    pass "the marker records framework_version=0.11.0"
+  # Read the expected version out of the tree under test rather than naming
+  # one here. This assertion was written against 0.11.0 and went stale the
+  # moment 0.12.0 shipped, so it then failed on a correct upgrade -- the same
+  # failure shape as a real regression, and a diagnosis spent telling them apart.
+  local expected_version recorded_version
+  expected_version="$(awk -F'"' '/^NF_FRAMEWORK_VERSION=/ { print $2 }' "${REPO_ROOT}/lib/version.sh")"
+  recorded_version="$(printf '%s\n' "$marker" | grep '^framework_version=' | cut -d= -f2)" || recorded_version=""
+  if [[ -z "$expected_version" ]]; then
+    fail "could not read NF_FRAMEWORK_VERSION from ${REPO_ROOT}/lib/version.sh"
+  elif [[ "$recorded_version" == "$expected_version" ]]; then
+    pass "the marker records framework_version=${expected_version}"
   else
-    fail "the marker records framework_version=0.11.0"
+    fail "the marker records framework_version=${expected_version} (found: ${recorded_version:-<none>})"
   fi
-  if printf '%s\n' "$marker" | grep -qF 'enforce_canon_os_boundary_migration=0.11.0'; then
-    pass "the marker records the 0.11.0 migration's completion token (enforce_canon_os_boundary_migration=0.11.0)"
-  else
-    fail "the marker records the 0.11.0 migration's completion token (enforce_canon_os_boundary_migration=0.11.0)"
-  fi
-  # migrate_0_10_0_remove_ai_writers_workshop writes no dedicated completion
-  # key of its own (unlike every sibling migration in lib/migrations.sh:
-  # 0.6.0/0.7.0/0.8.0/0.9.0/0.11.0 each set one). The closest the marker
-  # gets is the generic last_migration bookkeeping run_migrations() writes
-  # for every step, which 0.11.0 running immediately afterward overwrites.
-  # Asserted here as what is actually true rather than invented: see this
-  # harness's final report for why that asymmetry is itself a finding.
-  note "lib/migrations.sh's migrate_0_10_0_remove_ai_writers_workshop writes no dedicated completion marker key of its own; its effects are verified structurally below instead (deployed files, removed MCP entry)."
+
+  # Every migration from the released version forward records a completion
+  # token of its own. Listing each one is what catches a migration that stops
+  # running: the framework version above is stamped by run_migrations() whether
+  # or not a given step did anything, so it cannot tell you that on its own.
+  local token
+  for token in \
+    "remove_ai_writers_workshop_migration=0.10.0" \
+    "enforce_canon_os_boundary_migration=0.11.0" \
+    "service_command_migration=0.12.0" \
+    "service_account_home_migration=0.13.0"; do
+    if printf '%s\n' "$marker" | grep -qF "$token"; then
+      pass "the marker records ${token}"
+    else
+      fail "the marker records ${token}"
+    fi
+  done
 
   assert_no_file "/home/novelist/.local/share/mcp-servers/ai_writers_workshop" \
     "the AI Writers Workshop checkout is absent"
