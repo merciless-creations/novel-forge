@@ -900,12 +900,22 @@ Uninstall is safe to rerun and skips what is already gone.
 Two different secrets are involved and they are not kept in the same place. Mixing them
 up is the usual cause of "I put my key in the file and review still does not work".
 
-**Your model provider's credential belongs to OpenCode, not to Novel Forge.** You
-create it with `opencode auth login`, OpenCode stores it wherever OpenCode stores
-things, and Novel Forge never holds a copy. All it does is run `opencode auth list` and
-read whether at least one credential came back, at preflight and again during
-verification. Putting an Anthropic or Copilot key in `~/.config/novel-forge/env` will
-not sign you in. Run `opencode auth login`.
+**Your model provider's credential belongs to OpenCode.** You create it with
+`opencode auth login` and OpenCode owns the original. Novel Forge never asks you for
+it, never writes it to its own secret file, and never prints it. To decide whether you
+are signed in at all it runs `opencode auth list` and reads whether at least one
+credential came back, at preflight and again during verification. Putting an Anthropic
+or Copilot key in `~/.config/novel-forge/env` will not sign you in. Run
+`opencode auth login`.
+
+**Setup does place one copy of it, and that copy does not refresh itself.** The editor
+runs as its own operating-system account, which cannot read files in your home
+directory, so setup copies `auth.json` into that account's own home — owned by the
+account, mode `600`, re-copied on every install, `--repair` and `--upgrade`. The
+consequence is the part worth remembering: if you sign in again, switch providers, or
+your credential is rotated, the editor service keeps using the copy taken last time
+until you run `bash setup.sh --repair`. Nothing synchronises it in the background. If
+reviews start failing some time after a re-login, that is almost certainly why.
 
 **The OpenAI key for Graphiti is the one credential Novel Forge stores.** Setup asks
 for it only if you chose Graphiti, and writes it to `~/.config/novel-forge/env` as
@@ -1005,6 +1015,18 @@ this affects only what you type yourself.
 It stopped before changing anything. Run `opencode auth login`, pick a provider, then
 run setup again. See [Before You Install](#before-you-install) for why it checks this
 first.
+</details>
+
+<details>
+<summary><strong>Reviews worked, then stopped after I signed in again</strong></summary>
+
+Run `bash setup.sh --repair`.
+
+The editor runs as its own operating-system account that cannot read your home
+directory, so setup gives it a copy of your OpenCode credential. The copy is taken
+during an install, `--repair` or `--upgrade` and is not kept in step afterwards. Sign
+in again, switch providers, or let a credential rotate, and the service is still
+presenting the old one. `--repair` re-copies it and restarts the services.
 </details>
 
 <details>
@@ -1189,9 +1211,12 @@ bash /tmp/novel-forge-installer/setup.sh --with-graphiti
 - **Docker on macOS**: Docker Desktop may need installing by hand from https://docker.com.
   Only Graphiti needs it.
 - **Credentials**: the model provider credential belongs to OpenCode and is created by
-  `opencode auth login`; Novel Forge never stores it. The only secret Novel Forge keeps
-  is the Graphiti `OPENAI_API_KEY`, in `~/.config/novel-forge/env` at mode `600`, never
-  in a shell profile. Edit that file and restart the services, or re-run
+  `opencode auth login`. Setup copies it into the managed service account's own home so
+  the editor can use it; that copy is refreshed only by an install, `--repair` or
+  `--upgrade`, so tell the user to run `setup.sh --repair` after any re-login or
+  provider change. The only secret Novel Forge asks for and stores itself is the
+  Graphiti `OPENAI_API_KEY`, in `~/.config/novel-forge/env` at mode `600`, never in a
+  shell profile. Edit that file and restart the services, or re-run
   `setup.sh --repair`.
 
 <!-- END LLM-READABLE INSTALL INSTRUCTIONS -->
