@@ -733,3 +733,43 @@ nf_run_ancestor_grant() {
   nf_run_ancestor_grant 'return 2'
   [[ "$output" == *"rc=1"* ]]
 }
+
+# ─── Privileged ancestor traverse for the status directory (setup.sh) ──────
+# A second implementation of the ancestor walk exists because a real
+# installation's status directory lives under /var/log, which the author
+# does not own. It carried none of the rules its sibling had, so on macOS it
+# asked for an entry on the read-only filesystem root and failed the
+# installation over access the account already had.
+
+nf_run_status_traverse() {
+  local can_body="$1"
+  run bash -c '
+    setup="$1"; body="$2"
+    set --
+    source "$setup" > /dev/null 2>&1
+    set +e +u +o pipefail
+    NF_OS=macos
+    nf_path_ancestors() { printf "/\n"; }
+    nf_sa_priv() { return 1; }
+    NF_PROBE_CALLS=0
+    eval "nf_acl_account_can() { NF_PROBE_CALLS=\$((NF_PROBE_CALLS+1)); ${body}; }"
+    rc=0
+    nf_health_probe_grant_ancestor_traverse_priv /some/leaf probe-acct 2>/dev/null || rc=$?
+    echo "rc=${rc}"
+  ' _ "${NF_REPO_ROOT}/setup.sh" "$can_body"
+}
+
+@test "the status traverse skips an ancestor the account can already walk through" {
+  nf_run_status_traverse 'return 0'
+  [[ "$output" == *"rc=0"* ]]
+}
+
+@test "the status traverse accepts a refusal on an ancestor it can prove is reachable" {
+  nf_run_status_traverse '[ "$NF_PROBE_CALLS" -ge 2 ]'
+  [[ "$output" == *"rc=0"* ]]
+}
+
+@test "the status traverse fails when a refused ancestor really is unreachable" {
+  nf_run_status_traverse 'return 1'
+  [[ "$output" == *"rc=1"* ]]
+}

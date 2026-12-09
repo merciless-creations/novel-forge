@@ -1416,16 +1416,31 @@ nf_verify_acl_grants() {
 # has no privileged variant of that primitive and this wave does not own
 # that file, so the one-line grant command it would otherwise issue is
 # reproduced here, routed through nf_sa_priv.
+# Applies the same rule as nf_acl_grant_ancestors_traverse, which this
+# cannot simply call: in a real installation the status directory sits under
+# /var/log, whose ancestors are not the author's to change, so every step
+# here goes through nf_sa_priv. The rule has to be repeated, so repeat all
+# of it -- an ancestor the account can already walk through needs no entry,
+# and the filesystem root is on a read-only volume on macOS, so asking for
+# one there failed the installation over access the account already had.
 nf_health_probe_grant_ancestor_traverse_priv() {
   local target="$1" account="$2"
   local dir
 
+  NF_ACL_FAIL_DETAIL=""
   while IFS= read -r dir; do
-    if [[ "$NF_OS" == "linux" ]]; then
-      nf_sa_priv setfacl -m "u:${account}:x" "$dir" || return 1
-    else
-      nf_sa_priv chmod +a "${account} allow search" "$dir" || return 1
+    if nf_acl_account_can "$account" x "$dir"; then
+      continue
     fi
+    if [[ "$NF_OS" == "linux" ]]; then
+      nf_sa_priv setfacl -m "u:${account}:x" "$dir" && continue
+    else
+      nf_sa_priv chmod +a "${account} allow search" "$dir" && continue
+    fi
+    # Refused. Only a problem if the account still cannot get through.
+    nf_acl_account_can "$account" x "$dir" && continue
+    NF_ACL_FAIL_DETAIL="could not grant traverse access on ${dir}"
+    return 1
   done < <(nf_path_ancestors "$target" "/")
 }
 
@@ -1448,7 +1463,7 @@ nf_health_probe_provision_status_dir() {
     return 1
   }
   nf_health_probe_grant_ancestor_traverse_priv "$NF_HEALTH_STATUS_DIR" "$account" || {
-    log_error "Could not grant ${account} traverse access to an ancestor of ${NF_HEALTH_STATUS_DIR}."
+    log_error "Could not grant ${account} traverse access to an ancestor of ${NF_HEALTH_STATUS_DIR}: ${NF_ACL_FAIL_DETAIL}"
     return 1
   }
   log_ok "Status directory ${NF_HEALTH_STATUS_DIR} ready (readable by ${status_group})"
