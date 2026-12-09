@@ -279,18 +279,19 @@ copy_v090_tree() {
   in_container chown -R novelist:novelist "$INSTALLER_DIR"
 }
 
-# Builds the validator from the source in THIS checkout, the same reasoning
-# tests/container-install.sh's stage_validator_artifact() uses — except here
-# the installer under test is v0.9.0, not HEAD. validator/ has not changed
-# between the two tags (confirmed: zero diff), so building from either
-# source produces the identical binary; HEAD's checkout is used only
-# because it is the one this harness already has on disk.
+# Builds the validator from the v0.9.0 source tree this harness already
+# extracted, stamped with v0.9.0's own pinned version — never from the
+# checkout this harness runs in. v0.9.0's setup refuses a validator whose
+# --version disagrees with its pin, so a HEAD-built binary is rejected the
+# moment HEAD's validator version moves ahead of the tag. It did not for a
+# long while, which is exactly why building from the wrong tree went
+# unnoticed: the test passed only while the two versions coincided.
 stage_validator_artifact_v090() {
   echo "Building the manuscript validator for the v0.9.0 install..."
   local version sha
-  version="$(grep '^NF_VALIDATOR_VERSION=' "${REPO_ROOT}/pins.env" | cut -d= -f2)"
+  version="$(grep '^NF_VALIDATOR_VERSION=' "${HOST_TMP}/v090/pins.env" | cut -d= -f2)"
   (
-    cd "${REPO_ROOT}/validator" &&
+    cd "${HOST_TMP}/v090/validator" &&
       CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY=off \
         go build -trimpath \
           -ldflags="-s -w -X github.com/merciless-creations/novel-forge/validator/internal/version.Build=${version}" \
