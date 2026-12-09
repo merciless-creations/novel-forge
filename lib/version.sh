@@ -9,7 +9,7 @@
 # is consumed by sourcing scripts, which shellcheck cannot see across.
 # shellcheck disable=SC2034
 
-NF_FRAMEWORK_VERSION="0.13.0"
+NF_FRAMEWORK_VERSION="1.0.0"
 NF_PRE_MARKER_VERSION="0.1.0"
 
 NF_CONFIG_DIR="${NF_CONFIG_DIR:-${HOME}/.config/novel-forge}"
