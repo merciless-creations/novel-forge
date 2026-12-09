@@ -648,11 +648,11 @@ run_head_upgrade() {
 
 # Runs the real upgrade exactly as a user would: no packages installed
 # ahead of time, nothing pre-staged beyond what copy_head_tree() just put on
-# disk. If it fails for the documented reason (setfacl missing — see the
-# final report's defect list), the exact remediation setup.sh itself prints
-# is applied once, in the container only, and the upgrade is retried. This
-# is not a second silent workaround: it is reported below as a found
-# defect either way, and the first, unmodified failure is what gets quoted.
+# disk. A missing setfacl once stopped the upgrade here, because
+# run_upgrade() did not install system dependencies; it does now, so this
+# branch should no longer fire. It is kept because retrying exercises the
+# rest of the migration chain rather than ending the run at its first step,
+# and the unmodified failure is recorded as a failure either way.
 run_upgrade_sequence() {
   echo ""
   echo "Running HEAD's bash setup.sh --upgrade over the v0.9.0 install..."
@@ -660,7 +660,7 @@ run_upgrade_sequence() {
 
   if [[ "$UPGRADE_STATUS" -ne 0 ]] && printf '%s' "$UPGRADE_OUTPUT" | grep -qF 'setfacl is missing'; then
     fail "a bare-machine 'bash setup.sh --upgrade' completes without manual intervention"
-    note "DEFECT: run_upgrade() never calls install_system_deps(), unlike fresh_install()/run_repair() (setup.sh); migrate_0_11_0_enforce_canon_os_boundary then fails closed on a missing 'acl' package (lib/migrations.sh: nf_migration_acl_tooling_present). Every v0.9.0 upgrader on a machine that never separately installed 'acl' hits this."
+    note "The upgrade stopped because setfacl was missing, so migrate_0_11_0_enforce_canon_os_boundary failed closed (lib/migrations.sh: nf_migration_acl_tooling_present). run_upgrade() installs system dependencies as of the fix for this, so start by checking that call and the 'acl' install inside it."
     note "Applying the exact remediation setup.sh printed (installing the 'acl' package) and re-running --upgrade, so the rest of this harness can still exercise the 0.10.0/0.11.0 migration mechanics. This is a workaround for a found defect, not evidence the defect is absent."
     in_container apt-get install --yes --no-install-recommends acl > /dev/null
     NF_ACL_WORKAROUND_APPLIED=true
@@ -802,16 +802,18 @@ main() {
     fail "all seven editorial skills are deployed (found ${skill_count})"
   fi
 
-  # Diagnostic only, not part of the task's required checklist: manuscript-
-  # processor/SKILL.md also changed between v0.9.0 and HEAD, but no
-  # migration between 0.9.0 and 0.11.0 redeploys it. Reported as a note
-  # (and in this harness's final written report) rather than a pass/fail,
-  # since the task does not ask this harness to gate on it.
+  # The skill count above cannot see stale content, and this is the skill
+  # that tells the agent to stage rather than write canon: an upgraded
+  # install still carrying the v0.9.0 copy would contradict the boundary the
+  # same upgrade just installed. This was a note while no migration
+  # redeployed skills; 0.12.0 and 0.13.0 do, so it is an assertion.
   docker cp "${CONTAINER}:${NOVELS_DIR}/.opencode/skills/manuscript-processor/SKILL.md" \
     "${HOST_TMP}/deployed-manuscript-processor.md" > /dev/null 2>&1 || true
   if [[ -f "${HOST_TMP}/deployed-manuscript-processor.md" ]] &&
-    ! cmp -s "${HOST_TMP}/deployed-manuscript-processor.md" "${REPO_ROOT}/templates/skills/manuscript-processor/SKILL.md"; then
-    note "DIAGNOSTIC: .opencode/skills/manuscript-processor/SKILL.md differs from the repository copy after --upgrade; no migration between 0.9.0 and 0.11.0 redeploys it (only --repair or a fresh install calls nf_deploy_editorial_payload broadly)."
+    cmp -s "${HOST_TMP}/deployed-manuscript-processor.md" "${REPO_ROOT}/templates/skills/manuscript-processor/SKILL.md"; then
+    pass "the manuscript-processor skill matches the repository copy"
+  else
+    fail "the manuscript-processor skill matches the repository copy"
   fi
 
   echo ""
