@@ -171,8 +171,13 @@ case "\$1" in
   load) exit 0 ;;
   list)
     printf 'x' >> "$calls"
+    # BSD wc (macOS) pads this count with leading spaces, unlike GNU wc; a
+    # bare case match on that string missed every arm here and fell through
+    # to the default every time, the same way the sibling systemd stub two
+    # tests up avoids it with "-eq" instead of a case. Arithmetic expansion
+    # normalizes either form before the match.
     count=\$(wc -c < "$calls")
-    case "\$count" in
+    case \$((count)) in
       1) exit 1 ;;
       2) printf '{\n\t"PID" = 4242;\n};\n'; exit 0 ;;
       *) printf '{\n\t"LastExitStatus" = 1;\n};\n'; exit 0 ;;
