@@ -29,7 +29,18 @@ setup() {
   # account cannot traverse, which fails every check below before any ACL
   # under test is consulted. /tmp happens to be world-traversable on a
   # developer machine, which is why this only ever showed up in CI.
-  nf_test_open_ancestors "$NF_TEST_TMP"
+  #
+  # nf_acl_grant_ancestors_traverse, not nf_test_open_ancestors: the latter
+  # only ever sets the "other" mode bit, which a directory the OS itself
+  # manages (macOS's per-user /var/folders/<xx>/<hash> temp root) need not
+  # honour the same way a plain mkdir'd directory does, and it swallows a
+  # refused chmod with `|| true` so a host where that bit never takes would
+  # fail every test below with no hint why. A named-account ACL entry is the
+  # same mechanism this file's own write/read grants are proven by, on
+  # exactly this macOS temp-root shape, by "traverse-only ancestor grants
+  # let the account reach a leaf through otherwise closed directories"
+  # below and by tests/verify-os-write-prevention.sh's identical call.
+  nf_acl_grant_ancestors_traverse "$NF_TEST_TMP" "$NF_ACL_TEST_ACCOUNT" "/"
   chmod 711 "$NF_TEST_TMP"
 
   NF_WORK="${NF_TEST_TMP}/work"

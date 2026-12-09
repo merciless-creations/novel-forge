@@ -251,7 +251,35 @@ nf_os_account_create() {
     sudo dscl . -create "/Users/${name}" PrimaryGroupID "$group_gid" || return 1
     sudo dscl . -create "/Users/${name}" NFSHomeDirectory /var/empty || return 1
     sudo dscl . -create "/Users/${name}" Password '*' || return 1
+    nf_os_account_wait_resolvable "$name" || return 1
   fi
+}
+
+# `chmod +a` resolves an account name to its GeneratedUID (GUID) through
+# opendirectoryd before it can write an ACE naming it, and a local record
+# dscl just created is not guaranteed to be resolvable by that path the
+# instant dscl returns — real-world provisioning tools (Chef's own dscl
+# user provider, among others) hit exactly this and work around it with a
+# flush or a wait. Every caller here immediately follows account creation
+# with an ACL grant naming the new account, so this blocks until the
+# directory service itself reports a GUID for it rather than letting that
+# race surface later as an unexplained "Permission denied" on whatever the
+# grant was supposed to protect. Unverified on real macOS: this has never
+# executed there before this host's account-creation suites were allowed
+# to run past nf_require_os_account_support's prior useradd-only skip.
+nf_os_account_wait_resolvable() {
+  local name="$1"
+  local waited=0
+
+  sudo dscacheutil -flushcache > /dev/null 2>&1 || true
+  while [[ -z "$(dscl . -read "/Users/${name}" GeneratedUID 2> /dev/null)" ]]; do
+    if [[ $waited -ge 5 ]]; then
+      echo "nf_os_account_wait_resolvable: ${name} never acquired a GeneratedUID" >&2
+      return 1
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
 }
 
 # Removes an account nf_os_account_create provisioned (or, for
