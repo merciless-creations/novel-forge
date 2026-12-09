@@ -1285,7 +1285,12 @@ brew install shellcheck bats-core go         # macOS
 ./tests/run-tests.sh pins       # pins.env describes a build of this tree
 ./tests/run-tests.sh unit       # bats suites
 ./tests/run-tests.sh container  # full install in a disposable Linux image
+./tests/run-tests.sh os-boundary  # write prevention proven as a real second account
+./tests/run-tests.sh upgrade      # the last release upgraded to this tree
 ```
+
+The last three need Docker, and `upgrade` also needs a model-provider credential in
+`NF_CONTAINER_AUTH_FILE`. None of them run in the default target.
 
 The `checks` target enforces rules about the shape of the repository rather than the
 behaviour of a function: payload must not sit at the root, every skill's frontmatter

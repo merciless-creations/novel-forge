@@ -252,6 +252,24 @@ run_checks() {
                 listing && NF == 0 { exit }' "${REPO_ROOT}/bin/novel-forge")
   [[ $status -eq 0 ]] && pass "documentation lists every author command"
 
+  # A target that exists but appears in no document is a target nobody runs.
+  # This list has grown three times and the documentation caught up late every
+  # time: os-boundary and upgrade were both undocumented for their whole lives.
+  # The arms matched here are the ones naming a single target, so the default,
+  # the help flag, and the unknown-target catch-all are left out on purpose.
+  local target
+  while IFS= read -r target; do
+    if ! grep -Fq "run-tests.sh ${target}" "${REPO_ROOT}/README.md"; then
+      fail "test target '${target}' is not documented in README.md"
+      status=1
+    fi
+  done < <(awk 'match($0, /^[[:space:]]+[a-z-]+\) run_[a-z_]+ \|\|/) {
+                  sub(/^[[:space:]]+/, "")
+                  sub(/\).*/, "")
+                  print
+                }' "${REPO_ROOT}/tests/run-tests.sh")
+  [[ $status -eq 0 ]] && pass "documentation lists every test target"
+
   # The upgrade guide tells the reader which version this installer provides, so
   # they can compare it against what --status reports. That number went stale the
   # moment a migration landed without anyone opening the README. Comparing it to
