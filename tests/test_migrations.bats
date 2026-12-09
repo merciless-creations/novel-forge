@@ -927,7 +927,9 @@ nf_migration_test_account_setup() {
   # and including $HOME, but $HOME's own parent here is the sandbox's
   # mktemp root, which defaults to mode 700 and sits outside that grant
   # chain entirely; tests/test_acl_grants.bats already carries this exact
-  # fix for the identical reason.
+  # fix for the identical reason. macOS additionally needs an access-list
+  # entry on that chain, which the helper applies.
+  nf_test_open_ancestors "$NF_TEST_TMP"
   chmod 711 "$NF_TEST_TMP"
   NF_MIGRATION_TEST_ID="nf-mig-$$"
   export NF_TEST_SA_CLEANUP_NAME="$NF_MIGRATION_TEST_ID"

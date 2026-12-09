@@ -412,10 +412,27 @@ nf_os_account_create_foreign() {
   fi
 }
 
+# Opens every ancestor of $1 so a throwaway account can reach a sandbox
+# built under the runner's temporary root.
+#
+# The access-list entry is not a belt-and-braces duplicate of the mode bit
+# above it. macOS gives each login a private /var/folders/<xx>/<hash>/T/
+# chain that the OS itself manages, and those directories do not grant
+# another account traverse from the "other" execute bit the way a plain
+# mkdir'd directory does; an entry naming a principal is honoured where the
+# bit is not. "everyone" rather than the account under test because the
+# callers that need this most run before the account exists: the account is
+# created by the migration they are exercising, so there is no name to put
+# in an entry yet. Linux needs only the bit, which is why this failed on
+# one platform alone.
 nf_test_open_ancestors() {
   local dir="$1"
   while [[ "$dir" != "/" && -n "$dir" ]]; do
     chmod o+x "$dir" 2> /dev/null || sudo chmod o+x "$dir" 2> /dev/null || true
+    if [[ "$(uname -s)" == "Darwin" ]]; then
+      chmod +a "everyone allow search" "$dir" 2> /dev/null \
+        || sudo chmod +a "everyone allow search" "$dir" 2> /dev/null || true
+    fi
     dir="$(dirname "$dir")"
   done
 }

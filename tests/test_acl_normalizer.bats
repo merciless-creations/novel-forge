@@ -20,6 +20,9 @@ setup() {
 
   NF_NORM_TEST_ACCOUNT="nf-test-norm-${BATS_TEST_NUMBER:-0}-$$"
   nf_os_account_create "$NF_NORM_TEST_ACCOUNT"
+  # macOS manages the runner's temporary root and does not grant another
+  # account traverse through it from a mode bit alone; see the helper.
+  nf_test_open_ancestors "$NF_TEST_TMP"
   chmod 711 "$NF_TEST_TMP"
 
   export NF_SERVICE_ACCOUNT_NAME="$NF_NORM_TEST_ACCOUNT"
