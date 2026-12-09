@@ -28,9 +28,11 @@ openspec/changes/     Specifications for work that is planned or in progress
 
 ## Working here
 
-Run `./tests/run-tests.sh` before proposing a change. It runs ShellCheck and `bash -n` over every shell source, then the repository checks, then every Bats suite. Targets are `lint`, `checks`, `unit`, and `all`. The same targets run in CI on Linux and macOS.
+Run `./tests/run-tests.sh` before proposing a change. The default target runs ShellCheck and `bash -n` over every shell source, then the repository checks, then the pin check, then every Bats suite; each is also available alone as `lint`, `checks`, `pins`, and `unit`. Three further targets need Docker and are excluded from the default: `container` installs the framework end to end in a disposable image, `os-boundary` runs the write-prevention battery as a real second account, and `upgrade` installs the last released version and upgrades it to this tree.
 
-The `checks` target enforces rules about the shape of the repository rather than the behaviour of a function: payload must not sit at the root, every skill's frontmatter `name` must equal its directory, and every deployed skill must appear in the README.
+CI runs `unit` on Linux and macOS, and `lint`, `checks`, `container`, and `os-boundary` on Linux alone. It never runs `upgrade`, which needs a model-provider credential in `NF_CONTAINER_AUTH_FILE`, so the upgrade path is proven only when someone runs it by hand. A green CI run says nothing about the macOS half of any target but `unit`.
+
+The `checks` target enforces rules about the shape of the repository rather than the behaviour of a function. It is where a claim in the documentation gets pinned to the code behind it: that payload does not sit at the root, that every skill's frontmatter `name` equals its directory, that every deployed skill and reference appears in the README, that the README states the framework version this tree ships. When you find a documented claim that has drifted from the code, fix the claim and add the check that would have caught it.
 
 Every suite runs against a sandboxed `HOME`. No test may touch a real installation.
 
