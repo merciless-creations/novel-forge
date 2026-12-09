@@ -150,6 +150,17 @@ nf_file_mode() {
   stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"
 }
 
+# The same disagreement, for paths only root can read. Both carry sudo
+# because every caller asks about a file the service account owns at mode
+# 600 inside a directory chain at mode 700.
+nf_sudo_file_owner() {
+  sudo stat -c '%U' "$1" 2>/dev/null || sudo stat -f '%Su' "$1"
+}
+
+nf_sudo_file_owner_mode() {
+  sudo stat -c '%U:%a' "$1" 2>/dev/null || sudo stat -f '%Su:%Lp' "$1"
+}
+
 nf_fake_legacy_install() {
   local novels="${NF_NOVELS_DIR}"
 

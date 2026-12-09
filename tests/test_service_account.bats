@@ -320,15 +320,15 @@ stage_fake_author_credential() {
 
   local dest="${NF_SERVICE_ACCOUNT_HOME}/.local/share/opencode/auth.json"
   sudo test -f "$dest"
-  [ "$(sudo stat -c '%U:%a' "$dest")" = "${NF_SERVICE_ACCOUNT_NAME}:600" ]
+  [ "$(nf_sudo_file_owner_mode "$dest")" = "${NF_SERVICE_ACCOUNT_NAME}:600" ]
   [ "$(sudo cat "$dest")" = "$(cat "${HOME}/.local/share/opencode/auth.json")" ]
   # The proven-recipe pitfall this guards against: install -d only chowns the
   # leaf directory it is told to create, leaving .local and .local/share
   # root-owned unless something fixes them afterward, and OpenCode then fails
   # with EACCES the moment it tries to create .local/state next to this.
-  [ "$(sudo stat -c '%U' "${NF_SERVICE_ACCOUNT_HOME}/.local")" = "$NF_SERVICE_ACCOUNT_NAME" ]
-  [ "$(sudo stat -c '%U' "${NF_SERVICE_ACCOUNT_HOME}/.local/share")" = "$NF_SERVICE_ACCOUNT_NAME" ]
-  [ "$(sudo stat -c '%U' "$(dirname "$dest")")" = "$NF_SERVICE_ACCOUNT_NAME" ]
+  [ "$(nf_sudo_file_owner "${NF_SERVICE_ACCOUNT_HOME}/.local")" = "$NF_SERVICE_ACCOUNT_NAME" ]
+  [ "$(nf_sudo_file_owner "${NF_SERVICE_ACCOUNT_HOME}/.local/share")" = "$NF_SERVICE_ACCOUNT_NAME" ]
+  [ "$(nf_sudo_file_owner "$(dirname "$dest")")" = "$NF_SERVICE_ACCOUNT_NAME" ]
 }
 
 @test "staging without an author credential is reported, not treated as a failure" {
@@ -357,5 +357,5 @@ stage_fake_author_credential() {
   [ "$rc" -eq 0 ]
   [ "$NF_SA_CREDENTIAL_STAGE_RESULT" = "staged" ]
   [ "$(sudo cat "$dest")" = second-credential-value ]
-  [ "$(sudo stat -c '%U:%a' "$dest")" = "${NF_SERVICE_ACCOUNT_NAME}:600" ]
+  [ "$(nf_sudo_file_owner_mode "$dest")" = "${NF_SERVICE_ACCOUNT_NAME}:600" ]
 }
