@@ -909,9 +909,11 @@ or Copilot key in `~/.config/novel-forge/env` will not sign you in. Run
 `opencode auth login`.
 
 **Setup does place one copy of it, and that copy does not refresh itself.** The editor
-runs as its own operating-system account, which cannot read files in your home
-directory, so setup copies `auth.json` into that account's own home — owned by the
-account, mode `600`, re-copied on every install, `--repair` and `--upgrade`. The
+runs as its own operating-system account, and that account is granted access to exactly
+the paths it needs — your novels repository and the OpenCode binary — and to nothing
+else in your home directory, OpenCode's own credential store included. So setup copies
+`auth.json` into that account's own home — owned by the account, mode `600`, re-copied
+on every install, `--repair` and `--upgrade`. The
 consequence is the part worth remembering: if you sign in again, switch providers, or
 your credential is rotated, the editor service keeps using the copy taken last time
 until you run `bash setup.sh --repair`. Nothing synchronises it in the background. If
